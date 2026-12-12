@@ -2,7 +2,7 @@
 
 use tking_core::Session;
 use tking_ui::{Ui, UiConfig};
-use tking_vt_sys::Rgb;
+use tking_vt_sys::{CursorStyle, Rgb};
 
 fn ui() -> Ui {
     Ui::new(UiConfig::default()).expect("a system monospace font")
@@ -113,6 +113,46 @@ fn grid_size_follows_cell_metrics_and_padding() {
         padded.grid_size(10 * cell.cell_width, 4 * cell.cell_height),
         (10 - 1, 4 - 1)
     );
+}
+
+#[test]
+fn glyphs_follow_the_cell_grid() {
+    let mut ui = ui();
+    let cell = ui.cell_metrics();
+    let mut session = Session::new(80, 4).expect("session");
+    session.feed(b"00000000000000000000000000000000");
+    let scene = ui.build(&mut session, 800, 200).expect("scene");
+    let widths: Vec<f32> = scene.glyphs.iter().map(|quad| quad.x).collect();
+    eprintln!("cell_width={} xs={:?}", cell.cell_width, &widths[..6]);
+    for (index, quad) in scene.glyphs.iter().enumerate() {
+        let column = (quad.x / cell.cell_width as f32).round() as usize;
+        assert_eq!(
+            column, index,
+            "glyph {index} is at x={} not its cell",
+            quad.x
+        );
+    }
+}
+
+#[test]
+fn bar_cursor_is_a_thin_stroke() {
+    let mut ui = ui();
+    let cell = ui.cell_metrics();
+    let mut session = Session::new(20, 4).expect("session");
+    session.feed(b"abc");
+    session
+        .set_cursor(CursorStyle::Bar, false)
+        .expect("bar cursor style");
+
+    let scene = ui.build(&mut session, 200, 100).expect("scene");
+    let bar = scene
+        .solids
+        .iter()
+        .find(|quad| quad.height == cell.cell_height as f32 && quad.width < cell.cell_width as f32)
+        .expect("a thin bar cursor");
+    assert_eq!(bar.x, 3.0 * cell.cell_width as f32);
+    assert_eq!(bar.width, 2.0);
+    assert_eq!(bar.height, cell.cell_height as f32);
 }
 
 #[test]

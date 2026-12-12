@@ -330,7 +330,15 @@ impl Ui {
             && cursor.visible
             && cursor.in_viewport
         {
-            push_cursor(scene, &cursor, cursor_color, origin, cell_w, cell_h);
+            push_cursor(
+                scene,
+                &cursor,
+                cursor_color,
+                origin,
+                cell_w,
+                cell_h,
+                self.scale,
+            );
         }
 
         Ok(overflow)
@@ -352,7 +360,12 @@ impl Ui {
         let baseline = self.cell.baseline as f32;
         let start_x = self.padding as f32 + run.start as f32 * cell_w;
         let shaped = self.shaper.shape(&self.font, &run.text);
-        let width = shaped.advance.max(cell_w);
+        let span_cells: usize = shaped
+            .glyphs
+            .iter()
+            .map(|glyph| (glyph.advance / cell_w).round().max(0.0) as usize)
+            .sum();
+        let width = span_cells.max(1) as f32 * cell_w;
 
         if style.underline_style() != GhosttySgrUnderline::None {
             let color = match style.underline() {
@@ -392,12 +405,12 @@ impl Ui {
         }
 
         let color = if style.inverse() { bg } else { fg };
-        let mut pen = start_x;
+        let mut cells = 0usize;
         for glyph in &shaped.glyphs {
             match self.glyph(glyph.glyph_id) {
                 GlyphLookup::Quad(entry) => {
-                    let x = pen + glyph.x + entry.left as f32;
-                    let y = row_top + baseline - glyph.y - entry.top as f32;
+                    let x = (start_x + cells as f32 * cell_w + glyph.x + entry.left as f32).round();
+                    let y = (row_top + baseline - glyph.y - entry.top as f32).round();
                     let quad = GlyphQuad {
                         x,
                         y,
@@ -415,7 +428,7 @@ impl Ui {
                 GlyphLookup::Blank => {}
                 GlyphLookup::Full => *overflow = true,
             }
-            pen += glyph.advance;
+            cells += (glyph.advance / cell_w).round().max(0.0) as usize;
         }
     }
 
@@ -547,9 +560,11 @@ fn push_cursor(
     origin: f32,
     cell_w: f32,
     cell_h: f32,
+    scale: f32,
 ) {
     let x = origin + cursor.x as f32 * cell_w;
     let y = origin + cursor.y as f32 * cell_h;
+    let stroke = (scale * 2.0).round().max(1.0);
     let mut push = |x: f32, y: f32, width: f32, height: f32| {
         scene.solids.push(SolidQuad {
             x,
@@ -561,13 +576,13 @@ fn push_cursor(
     };
     match cursor.style {
         CursorStyle::Block => push(x, y, cell_w, cell_h),
-        CursorStyle::Bar => push(x, y, 2.0, cell_h),
-        CursorStyle::Underline => push(x, y + cell_h - 2.0, cell_w, 2.0),
+        CursorStyle::Bar => push(x, y, stroke, cell_h),
+        CursorStyle::Underline => push(x, y + cell_h - stroke, cell_w, stroke),
         CursorStyle::BlockHollow => {
-            push(x, y, cell_w, 1.0);
-            push(x, y + cell_h - 1.0, cell_w, 1.0);
-            push(x, y, 1.0, cell_h);
-            push(x + cell_w - 1.0, y, 1.0, cell_h);
+            push(x, y, cell_w, stroke);
+            push(x, y + cell_h - stroke, cell_w, stroke);
+            push(x, y, stroke, cell_h);
+            push(x + cell_w - stroke, y, stroke, cell_h);
         }
     }
 }
