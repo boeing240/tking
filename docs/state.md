@@ -56,6 +56,10 @@ dark title bar.
   - Released as `v0.1.1` from a tag push; `release.yml` no longer overwrites
     published assets (a re-run uploads only missing files), so a changed
     build needs a new version and tag.
+  - Verified: tag run 48991795703 published `v0.1.1` (checksums pass, the exe
+    is window-subsystem, `--version` prints 0.1.1, `--check-update` sees no
+    newer release); a repeated dispatch kept the same asset ids and logged
+    `already published under v0.1.1; keeping it` for all three files.
   - Verified: the release exe reports PE subsystem 2 (GUI) and owns one
     visible window, while the debug build still shows the extra console
     window; `--version`, `--help` and an unknown flag print through a
