@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use tking_core::{Action, CommandSpec, Config, Pty, PtySize, PtySystem, Session};
+use tking_core::{Action, CommandSpec, Config, Pty, PtySize, PtySystem, Session, Version};
 use tking_pty::WinPtySystem;
 use tking_ui::{Ui, UiConfig};
 use tking_vt_sys::PasteOutcome;
@@ -19,7 +19,7 @@ use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use winit::window::{Window, WindowId};
 
 use crate::d3d11::SwapChain;
-use crate::{clipboard, input};
+use crate::{clipboard, input, update};
 
 const INITIAL_COLS: u16 = 80;
 const INITIAL_ROWS: u16 = 24;
@@ -30,6 +30,8 @@ enum UserEvent {
     Output(Vec<u8>),
     /// The child's output stream closed.
     Exited,
+    /// A newer release is available.
+    Update(update::Update),
 }
 
 /// Run the terminal until the window closes.
@@ -111,6 +113,7 @@ struct State {
     cols: u16,
     rows: u16,
     title: Option<String>,
+    update: Option<Version>,
     mods: ModifiersState,
     config: Config,
     quit: bool,
@@ -165,6 +168,7 @@ impl State {
         session.attach_writer(writer)?;
 
         let mut reader = pty.try_clone_reader()?;
+        let update_proxy = proxy.clone();
         std::thread::spawn(move || {
             let mut buffer = [0u8; 8192];
             loop {
@@ -183,6 +187,15 @@ impl State {
             let _ = proxy.send_event(UserEvent::Exited);
         });
 
+        if config.update_check {
+            let url = config.update_url.clone();
+            std::thread::spawn(move || {
+                if let Ok(Some(update)) = update::check(&url) {
+                    let _ = update_proxy.send_event(UserEvent::Update(update));
+                }
+            });
+        }
+
         Ok(State {
             window,
             gpu,
@@ -192,6 +205,7 @@ impl State {
             cols: INITIAL_COLS,
             rows: INITIAL_ROWS,
             title: None,
+            update: None,
             mods: ModifiersState::empty(),
             config,
             quit: false,
@@ -206,6 +220,10 @@ impl State {
         match event {
             UserEvent::Output(bytes) => self.session.feed(&bytes),
             UserEvent::Exited => {}
+            UserEvent::Update(update) => {
+                self.update = Some(update.latest);
+                self.update_title();
+            }
         }
         self.dirty = true;
         self.window.request_redraw();
@@ -460,9 +478,10 @@ impl State {
     }
 
     fn update_title(&mut self) {
-        let Some(title) = self.session.title() else {
-            return;
-        };
+        let mut title = self.session.title().unwrap_or_else(|| "tking".to_owned());
+        if let Some(version) = self.update {
+            title = format!("{title} — update {version} available");
+        }
         if self.title.as_deref() == Some(title.as_str()) {
             return;
         }
@@ -471,7 +490,7 @@ impl State {
     }
 }
 
-fn load_config() -> Config {
+pub fn load_config() -> Config {
     let Some(path) = config_path() else {
         return Config::default();
     };

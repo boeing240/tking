@@ -10,7 +10,7 @@ Ordered milestones. Each one must leave the repository in a buildable state.
 | M3 | Fonts | done | Discovery on Windows, shaping, glyph atlas rasterization; cell metrics exposed |
 | M4 | Window + D3D11 | done | winit window, D3D11 renderer (ADR 0008) draws background, cells, cursor; resizing; DPI |
 | M5 | Usable terminal | done | Keyboard (layout-aware, IME for Cyrillic), selection + copy, paste, scrollback, keybindings, Ghostty-compatible config |
-| M6 | Windows release | planned | Installer, signed binary, auto-update check; CI on GitHub Actions |
+| M6 | Windows release | done | Installer, signed binary, auto-update check; CI on GitHub Actions |
 | M7 | macOS | planned | Metal renderer, CoreText discovery, app bundle |
 | M8 | Linux | planned | Vulkan or GL renderer, fontconfig discovery, packages |
 
@@ -41,6 +41,12 @@ releases, auto-repeat, IME commits), paste through
 `ghostty_terminal_paste`, tracked-ref selection with word/line gestures and
 formatter copy, viewport scrollback, and a Ghostty-syntax config file with
 keybindings — see ADR 0009.
+
+M6 closed with a per-user Rust installer (`crates/setup`), zip and
+`SHA256SUMS` artifacts from `cargo xtask release`, optional Authenticode
+signing through `signtool` or PowerShell, a WinHTTP update check with a
+configurable endpoint, and GitHub Actions for CI and tagged releases — see
+ADR 0010.
 
 ## Backlog
 

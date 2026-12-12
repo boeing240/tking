@@ -1,0 +1,79 @@
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    env:
+      TKING_CERT_SHA1: ${{ secrets.TKING_CERT_SHA1 }}
+      TKING_PFX_BASE64: ${{ secrets.TKING_PFX_BASE64 }}
+      TKING_PFX_PASSWORD: ${{ secrets.TKING_PFX_PASSWORD }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Rust GNU host
+        run: |
+          rustup toolchain install stable-x86_64-pc-windows-gnu --profile minimal --component rustfmt --component clippy
+          rustup default stable-x86_64-pc-windows-gnu
+
+      - name: MinGW linker
+        shell: pwsh
+        run: |
+          if (Test-Path C:\msys64\mingw64\bin) {
+            "C:\msys64\mingw64\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          } else {
+            choco install mingw --no-progress -y
+            "C:\ProgramData\mingw64\mingw64\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          }
+
+      - name: Vendor libghostty-vt
+        run: cargo xtask dist
+
+      - name: Test
+        run: cargo test --workspace
+
+      - name: Build artifacts
+        run: cargo xtask release
+
+      - name: Prepare certificate
+        if: env.TKING_PFX_BASE64 != ''
+        shell: pwsh
+        run: |
+          $path = Join-Path $env:RUNNER_TEMP tking.pfx
+          [IO.File]::WriteAllBytes($path, [Convert]::FromBase64String($env:TKING_PFX_BASE64))
+          "TKING_PFX=$path" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
+      - name: Sign
+        if: env.TKING_PFX_BASE64 != '' || env.TKING_CERT_SHA1 != ''
+        shell: pwsh
+        run: |
+          $files = Get-ChildItem dist -Filter *.exe | ForEach-Object { $_.FullName }
+          cargo xtask sign --strict $files
+
+      - name: Checksums
+        run: cargo xtask checksums
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: tking-windows
+          path: |
+            dist/*.zip
+            dist/*.exe
+            dist/SHA256SUMS
+
+      - name: GitHub Release
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $files = Get-ChildItem dist\* -Include *.zip,*.exe,SHA256SUMS | ForEach-Object { $_.FullName }
+          gh release create $env:GITHUB_REF_NAME $files --generate-notes --title $env:GITHUB_REF_NAME

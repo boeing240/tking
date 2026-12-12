@@ -5,8 +5,8 @@
 
 ## Goal
 
-M6 — Windows release: installer, signed binary, auto-update check, CI on
-GitHub Actions. M0–M5 are complete.
+M7 — macOS: Metal renderer, CoreText discovery, app bundle. M0–M6 are
+complete.
 
 ## Done
 
@@ -18,38 +18,34 @@ GitHub Actions. M0–M5 are complete.
 - [x] **M3**: fonts (ADR 0007)
 - [x] **M4**: window + D3D11 renderer (ADR 0008)
 - [x] **M5**: usable terminal (ADR 0009)
-  - `crates/vt-sys`: `ghostty_terminal_scroll_viewport` + scrollbar,
-    tracked grid refs (`TrackedRef`), selection install/word/line/contains,
-    formatter text, `terminal_scroll_viewport`; FFI for selection and
-    formatter.
-  - `crates/core`: `KeyInput` + `Session::key` (encoder synced per event),
-    `paste`, `scroll`, `scroll_to_bottom`, `scrollbar`,
-    `set_scrollback_lines`, selection API (`begin/extend/end`, word, line,
-    text, `selection_cells`), and `config` (Ghostty-syntax subset, defaults,
-    binding lookup).
-  - `crates/app`: winit key mapping with logical and numpad-navigation
-    fallbacks, IME commit, Win32 clipboard read/write, wheel and page
-    scrolling, mouse drag/word/line selection, config loading from
-    `%APPDATA%\tking\config`, actions (paste, copy, scroll, font size, quit).
-  - `crates/ui`: selection highlight by inverting resolved cell colors,
-    `cell_at`, `set_font_size`.
-  - Tests: 19 core (keys, paste, scroll, selection, config), 2 clipboard
-    (including a cross-process write), 3 pty e2e (typed keys, Cyrillic paste),
-    6 scene, 3 offscreen D3D11.
-  - Manual: typed `echo hello`, pasted `привет tking` with `Ctrl+Shift+V`,
-    dragged a selection (inverted), copied it with `Ctrl+Insert`, scrolled a
-    `dir /b` listing with the wheel, and ran with a config
-    (`font-size = 18`, `keybind = ctrl+shift+x=copy_to_clipboard`) that
-    resized the grid and remapped copy.
+- [x] **M6**: Windows release (ADR 0010)
+  - Version `0.1.0`; `tking --version`, `--help`, `--check-update`.
+  - `tking-core::update`: `Version` parse/compare and `release_tag`
+    (JSON scanner), 7 tests; config keys `update-check`, `update-url`.
+  - `crates/app::update`: WinHTTP GET with 5 s timeouts, background thread at
+    startup, `— update X available` in the title, silent failures; 4 tests
+    against a local HTTP stub (200/404/500).
+  - `xtask`: `package` (stage + zip), `setup` (payload-embedded installer),
+    `checksums`, `release`, `sign` (signtool or PowerShell).
+  - `crates/setup`: per-user install to `%LOCALAPPDATA%\Programs\tking`,
+    Start Menu shortcut via `IShellLinkW`, `HKCU` uninstall entry, silent and
+    `--dir` flags, uninstall through a `%TEMP%` helper.
+  - CI: `.github/workflows/ci.yml` (fmt, clippy, tests) and `release.yml`
+    (tag/manual build, optional signing, GitHub Release).
+  - Verified: fmt, clippy `-D warnings`, `cargo test --workspace` green;
+    `dist/tking-0.1.0-x86_64-pc-windows-gnu.zip` (exe + DLL + licenses);
+    install → shortcut/registry/run → uninstall leaves nothing; self-signed
+    Authenticode signature accepted by `Get-AuthenticodeSignature`; release
+    window runs for 5 s with empty stderr.
 
 ## In progress
 
-Nothing. M6 has not started.
+Nothing. M7 has not started.
 
 ## Next step
 
-Plan M6: installer (MSIX or WiX), code signing, update check, CI matrix on
-GitHub Actions.
+Plan M7: Metal renderer, CoreText font discovery, `.app` bundle, and the
+macOS side of the update check (no WinHTTP there).
 
 ## Pitfalls / notes
 
@@ -127,16 +123,36 @@ GitHub Actions.
   because they need an installed monospaced system font and a D3D11 device.
 - `PrintWindow(hwnd, hdc, 2)` captures the D3D11 flip-model window;
   `Graphics.CopyFromScreen` fails in this non-interactive session.
+- Windows `CreateProcess` searches `System32` before `PATH`, so xtask's `tar`
+  is `bsdtar` (writes real zips) while Git Bash's `tar` is GNU tar (writes a
+  plain tar even with `-a` and a `.zip` name). Inspect archives with
+  `C:\Windows\System32\tar.exe`, not the shell's `tar`.
+- MSYS Bash rewrites a `/S` argument into `S:/`; call the installer with
+  `--silent` from Git Bash.
+- Uninstall must not delete the running executable: the installer copies
+  itself to `%TEMP%` and that helper removes the directory, retrying until
+  the files unlock. `cmd /C ... & rmdir` raced the lock and left
+  `uninstall.exe` behind.
+- Rust quotes inner quotes with backslashes; a `cmd /C` line that contains a
+  quoted path must go through `CommandExt::raw_arg`, not `arg`.
+- `windows` 0.58: `IShellLinkW::SetPath` takes one argument (the two-argument
+  form is the ANSI interface), `HKEY` lives in `Win32::System::Registry`, and
+  `CLSID_ShellLink` is `Win32::UI::Shell::ShellLink`.
+- The repository is private: `api.github.com/.../releases/latest` answers 404
+  without a token. The update check treats 404 as "no release" and stays
+  silent; `tking --check-update` says "no newer release".
+- CI (GNU host + MinGW on `windows-latest`) cannot be exercised locally; the
+  first real run is a push to `main`.
 
 ## Files touched
 
-- `crates/vt-sys/`: `build.rs`, `src/ffi.rs`, `src/terminal.rs`,
-  `src/selection.rs`, `src/lib.rs`
-- `crates/core/`: `src/input.rs`, `src/config.rs`, `src/session.rs`,
-  `src/lib.rs`
-- `crates/app/`: `src/input.rs`, `src/clipboard.rs`, `src/app.rs`,
-  `src/lib.rs`, `tests/clipboard.rs`, `Cargo.toml`
-- `crates/ui/`: `src/lib.rs`
-- `crates/pty/tests/e2e.rs`
-- `docs/plans/m5.md`, `docs/decisions/0009-input-selection-config.md`,
+- `crates/core/`: `src/update.rs`, `src/config.rs`, `src/lib.rs`
+- `crates/app/`: `src/update.rs`, `src/main.rs`, `src/app.rs`, `src/lib.rs`,
+  `tests/update.rs`, `Cargo.toml`
+- `crates/setup/`: `Cargo.toml`, `build.rs`, `src/main.rs`
+- `xtask/`: `src/package.rs`, `src/sign.rs`, `src/main.rs`
+- `vendor/libghostty-vt-LICENSE.txt`
+- `.github/workflows/ci.yml`, `.github/workflows/release.yml`
+- `Cargo.toml`, `Cargo.lock`, `.gitignore`, `README.md`
+- `docs/plans/m6.md`, `docs/decisions/0010-windows-release.md`,
   `docs/state.md`, `docs/ROADMAP.md`, `docs/architecture.md`

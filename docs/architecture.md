@@ -5,18 +5,22 @@
 ```
 +-----------------------------------------------------------+
 | crates/app      platform adapters (Win32 now, macOS/Linux) |
-|   winit window, D3D11 renderer, clipboard, IME, config     |
+|   winit window, D3D11 renderer, clipboard, IME, config,    |
+|   WinHTTP update check                                     |
 +-----------------------------------------------------------+
 | crates/ui       render-state -> scene (quads, glyphs)      |
 |   OS-free; no GPU calls, testable headlessly               |
 +-----------------------------------------------------------+
 | crates/core     session logic, no OS APIs                  |
-|   terminal session, input encoding, selection, scrollback  |
+|   terminal session, input encoding, selection, scrollback, |
+|   version comparison and release manifest                  |
 +-----------------------------------------------------------+
 | crates/font     discovery, shaping, glyph atlas            |
 | crates/vt-sys   FFI to libghostty-vt (C ABI)               |
 +-----------------------------------------------------------+
 | vendor/libghostty-vt   built with Zig from the vt-1.1.0 tag |
++-----------------------------------------------------------+
+| crates/setup    per-user installer (not part of the app)   |
 +-----------------------------------------------------------+
 ```
 
@@ -114,6 +118,31 @@
 `Config`; `crates/app` reads `%APPDATA%\tking\config`, reports bad lines on
 stderr, and applies font size, padding and scrollback at startup. Font-size
 bindings reload the font and atlas at runtime.
+
+## Release and updates
+
+- `cargo xtask package` builds `tking-app` in release mode, stages
+  `dist/tking-<version>-x86_64-pc-windows-gnu/` (exe, DLL, README,
+  `libghostty-vt` license) and zips it; `cargo xtask setup` builds
+  `crates/setup` with `TKING_SETUP_PAYLOAD` pointing at that stage, which
+  embeds the files with `include_bytes!`; `cargo xtask checksums` writes
+  `dist/SHA256SUMS`. `cargo xtask release` runs all three.
+- `crates/setup` is a separate binary: it copies the payload to
+  `%LOCALAPPDATA%\Programs\tking`, creates a Start Menu shortcut through
+  `IShellLinkW`, registers `HKCU\...\Uninstall\tking`, and installs
+  `uninstall.exe`. Uninstall spawns a temporary helper in `%TEMP%` that
+  deletes the installation after the original process exits, so the running
+  executable never blocks removal. No administrator rights are needed.
+- `cargo xtask sign` signs artifacts with `signtool.exe` when present and
+  falls back to PowerShell's `Set-AuthenticodeSignature`. It is skipped (or
+  fails with `--strict`) when no certificate is configured.
+- The update check is split: `tking_core::Version` and `release_tag` parse
+  and compare the release; `crates/app::update` performs the WinHTTP GET on a
+  background thread. The result only changes the window title; errors are
+  silent. `tking --check-update` runs the same code synchronously.
+- CI mirrors the local flow on `windows-latest` with the GNU host and
+  MinGW, installing `libghostty-vt` through `cargo xtask dist` (no Zig), and
+  publishes the zip, the installer and the checksums on a `v*` tag.
 
 ## Renderer
 

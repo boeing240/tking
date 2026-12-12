@@ -9,7 +9,9 @@
 //! Configuration lives in `vendor/versions.toml`.
 
 mod download;
+mod package;
 mod pins;
+mod sign;
 mod status;
 mod vendor;
 
@@ -27,6 +29,11 @@ fn main() -> ExitCode {
         Some("build-vt") => vendor::build_vt(&root, &rest),
         Some("dist") => vendor::unpack_dist(&root, &rest),
         Some("vendor-status") => status::print_status(&root),
+        Some("package") => package::package(&root, &rest),
+        Some("setup") => package::setup(&root, &rest),
+        Some("checksums") => package::checksums(&root, &rest),
+        Some("release") => package::release(&root, &rest),
+        Some("sign") => sign::sign(&root, &rest),
         Some("help") | Some("-h") | Some("--help") | None => {
             print_help();
             return ExitCode::SUCCESS;
@@ -52,8 +59,16 @@ tking workspace tasks
   cargo xtask build-vt        build libghostty-vt with Zig (needs `cargo xtask vendor`)
   cargo xtask dist            unpack the official prebuilt Windows zip instead of building
   cargo xtask vendor-status   show what is vendored, built and pinned
+  cargo xtask package         build the release binary and write dist/*.zip
+  cargo xtask setup           build dist/tking-setup-VERSION.exe from the package
+  cargo xtask checksums       write dist/SHA256SUMS over the zip and setup exe
+  cargo xtask release         package, setup and checksums in one go
+  cargo xtask sign [--strict] <file>...
+                              sign artifacts (TKING_PFX, TKING_CERT_SHA1 or
+                              TKING_CERT_SUBJECT; skipped when unset)
 
 Zig is found on PATH or in $TKING_ZIG (path to zig.exe or its directory).
+Signing uses signtool.exe when available, otherwise PowerShell.
 "
     );
 }

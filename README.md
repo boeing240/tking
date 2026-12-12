@@ -6,20 +6,56 @@ Ghostty). Windows first, with macOS and Linux planned.
 
 ## Status
 
-M0 complete: toolchain, pinned vendoring of `libghostty-vt` 1.1.0, a
-hand-written FFI layer (`crates/vt-sys`) and a minimal session
-(`crates/core`) that links against the vendored library and passes tests.
-No window yet. See [`docs/state.md`](docs/state.md).
+M0–M6 are complete: a usable Windows terminal with an installer and an
+update check. See [`docs/ROADMAP.md`](docs/ROADMAP.md) and
+[`docs/state.md`](docs/state.md).
+
+## Install (Windows)
+
+Run `tking-setup-<version>.exe`. It installs for the current user only — no
+administrator rights — into `%LOCALAPPDATA%\Programs\tking`, adds a Start Menu
+shortcut and registers an uninstall entry.
+
+```
+tking-setup.exe                 install
+tking-setup.exe /S              install silently
+tking-setup.exe --dir=PATH      install elsewhere
+tking-setup.exe --no-shortcut   skip the Start Menu shortcut
+tking-setup.exe --uninstall     remove the installation
+```
+
+A portable `tking-<version>-x86_64-pc-windows-gnu.zip` with `tking.exe` and
+`ghostty-vt.dll` is published next to the installer; unpack and run.
+
+## Command line
+
+```
+tking                 open the terminal
+tking --check-update  ask the update endpoint for a newer release
+tking --version       print the version
+tking --help          print usage
+```
+
+The app checks for a newer release on startup in the background and appends
+`— update X available` to the window title. Configure it in
+`%APPDATA%\tking\config`:
+
+```
+update-check = true
+update-url = https://api.github.com/repos/boeing240/tking/releases/latest
+```
 
 ## Layout
 
 ```
 crates/core    platform-independent session logic (no OS APIs)
 crates/vt-sys  hand-written FFI bindings to libghostty-vt + build script
-crates/font    font discovery, shaping, glyph rasterization      (planned)
-crates/ui      renderer and windowing abstractions               (planned)
-crates/app     platform adapters and binary (Windows first)      (planned)
-xtask          cargo-xtask: vendor / build-vt / dist / vendor-status
+crates/font    font discovery, shaping, glyph rasterization
+crates/ui      render state -> scene (quads, glyphs), OS-free
+crates/app     winit window, D3D11 renderer, PTY wiring, clipboard, update check
+crates/setup   per-user Windows installer
+crates/pty     ConPTY shell launcher
+xtask          cargo-xtask: vendor / build-vt / dist / package / setup / sign
 vendor         versions.toml (pins); dist/ and build/ are generated
 docs           state, roadmap, architecture, decisions (ADRs)
 ```
@@ -30,21 +66,36 @@ Requirements:
 
 - Rust: any recent `rustup`; `rust-toolchain.toml` pins the GNU host
   (`x86_64-pc-windows-gnu`) — no Visual Studio needed.
-- Zig **0.17.x** for building `libghostty-vt` (found on `PATH`, via
-  `TKING_ZIG`, or in `%LOCALAPPDATA%\zig\zig-x86_64-windows-0.17.0`).
+- Zig **0.17.x** for building `libghostty-vt` from source (found on `PATH`,
+  via `TKING_ZIG`, or in `%LOCALAPPDATA%\zig\zig-x86_64-windows-0.17.0`).
 - `curl` and `tar` (both ship with Windows 10+).
 
 ```sh
 cargo xtask vendor       # download + verify + unpack libghostty-vt 1.1.0
 cargo xtask build-vt     # zig build into vendor/build/libghostty-vt
 cargo test               # links against the vendored library
+cargo run -p tking-app   # debug build with the window
 ```
 
 `cargo xtask dist` installs the official prebuilt Windows archive instead of
 building from source; `cargo xtask vendor-status` shows what is in place.
 
+## Release
+
+```sh
+cargo xtask release      # release build -> dist/*.zip, dist/tking-setup-*.exe, SHA256SUMS
+cargo xtask sign --strict dist/*.exe
+```
+
+Signing needs `TKING_PFX` + `TKING_PFX_PASSWORD`, `TKING_CERT_SHA1` or
+`TKING_CERT_SUBJECT`; without a certificate the command reports that signing
+was skipped. `signtool.exe` is used when available, otherwise PowerShell's
+`Set-AuthenticodeSignature`. CI (`.github/workflows/release.yml`) builds and
+publishes the same artifacts on a `v*` tag.
+
 ## Licensing
 
 `tking` is an independent project. It is not affiliated with or endorsed by the
 Ghostty project and does not use Ghostty branding. `libghostty-vt` is MIT
-licensed; its license is redistributed with the vendored sources.
+licensed; its license is redistributed with the vendored sources and in the
+release archive.

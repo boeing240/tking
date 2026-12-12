@@ -4,5 +4,6 @@ pub mod app;
 pub mod clipboard;
 pub mod d3d11;
 pub mod input;
+pub mod update;
 
-pub use app::run;
+pub use app::{load_config, run};

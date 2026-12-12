@@ -53,8 +53,13 @@ pub struct Config {
     pub font_size: f32,
     pub padding: u32,
     pub scrollback_lines: usize,
+    pub update_check: bool,
+    pub update_url: String,
     pub bindings: Vec<Binding>,
 }
+
+/// The GitHub release endpoint the update check queries by default.
+pub const DEFAULT_UPDATE_URL: &str = "https://api.github.com/repos/boeing240/tking/releases/latest";
 
 impl Default for Config {
     fn default() -> Config {
@@ -62,6 +67,8 @@ impl Default for Config {
             font_size: 14.0,
             padding: 0,
             scrollback_lines: DEFAULT_SCROLLBACK_LINES,
+            update_check: true,
+            update_url: DEFAULT_UPDATE_URL.to_owned(),
             bindings: default_bindings(),
         }
     }
@@ -95,6 +102,8 @@ impl Config {
                 "scrollback-lines" => {
                     parse_count(value).map(|lines| config.scrollback_lines = lines)
                 }
+                "update-check" => parse_bool(value).map(|check| config.update_check = check),
+                "update-url" => parse_url(value).map(|url| config.update_url = url),
                 "keybind" => apply_keybind(&mut config, value),
                 _ => Err(format!("unknown setting `{name}`")),
             };
@@ -137,6 +146,22 @@ fn parse_count(value: &str) -> Result<usize, String> {
     value
         .parse()
         .map_err(|_| format!("`{value}` is not a number"))
+}
+
+fn parse_bool(value: &str) -> Result<bool, String> {
+    match value {
+        "true" => Ok(true),
+        "false" => Ok(false),
+        _ => Err(format!("`{value}` is not `true` or `false`")),
+    }
+}
+
+fn parse_url(value: &str) -> Result<String, String> {
+    if value.starts_with("https://") || value.starts_with("http://") {
+        Ok(value.to_owned())
+    } else {
+        Err(format!("`{value}` is not an http or https URL"))
+    }
 }
 
 fn apply_keybind(config: &mut Config, value: &str) -> Result<(), String> {
@@ -345,6 +370,27 @@ pub fn default_bindings() -> Vec<Binding> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn update_check_defaults_and_overrides() {
+        let config = Config::default();
+        assert!(config.update_check);
+        assert_eq!(config.update_url, DEFAULT_UPDATE_URL);
+
+        let (config, errors) =
+            Config::parse("update-check = false\nupdate-url = https://example.com/latest\n");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert!(!config.update_check);
+        assert_eq!(config.update_url, "https://example.com/latest");
+    }
+
+    #[test]
+    fn bad_update_settings_are_reported() {
+        let (config, errors) = Config::parse("update-check = sometimes\nupdate-url = ftp://x\n");
+        assert!(config.update_check);
+        assert_eq!(config.update_url, DEFAULT_UPDATE_URL);
+        assert_eq!(errors.len(), 2, "{errors:?}");
+    }
 
     #[test]
     fn defaults_cover_paste_and_copy() {
