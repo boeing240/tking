@@ -135,6 +135,8 @@ struct State {
     quit: bool,
     cursor: PhysicalPosition<f64>,
     dragging: bool,
+    drag_moved: bool,
+    press_cell: (u16, u32),
     click: Option<(Instant, PhysicalPosition<f64>, u8)>,
     dirty: bool,
     focused: bool,
@@ -243,6 +245,8 @@ impl State {
             quit: false,
             cursor: PhysicalPosition::new(0.0, 0.0),
             dragging: false,
+            drag_moved: false,
+            press_cell: (0, 0),
             click: None,
             dirty: true,
             focused: true,
@@ -378,6 +382,9 @@ impl State {
             return;
         }
         let (x, y) = self.cell_at(position);
+        if (x, y) != self.press_cell {
+            self.drag_moved = true;
+        }
         if let Err(err) = self.session.extend_selection(x, y) {
             eprintln!("tking: {err}");
             return;
@@ -400,10 +407,19 @@ impl State {
                     eprintln!("tking: {err}");
                 }
                 self.dragging = count == 1;
+                self.drag_moved = false;
+                self.press_cell = (x, y);
             }
             ElementState::Released => {
-                self.session.end_selection();
+                let plain_click = self.dragging && !self.drag_moved;
                 self.dragging = false;
+                if plain_click {
+                    if let Err(err) = self.session.clear_selection() {
+                        eprintln!("tking: {err}");
+                    }
+                } else {
+                    self.session.end_selection();
+                }
             }
         }
         self.dirty = true;
