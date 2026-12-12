@@ -2,6 +2,7 @@
 
 use tking_core::Session;
 use tking_ui::{Ui, UiConfig};
+use tking_vt_sys::Rgb;
 
 fn ui() -> Ui {
     Ui::new(UiConfig::default()).expect("a system monospace font")
@@ -124,4 +125,55 @@ fn scale_change_reloads_the_font() {
         after.cell_width > before.cell_width && after.cell_height > before.cell_height,
         "2x scale must grow the cells: {before:?} -> {after:?}"
     );
+}
+
+#[test]
+fn selection_uses_the_configured_colors() {
+    let selection_bg = Rgb { r: 1, g: 2, b: 3 };
+    let selection_fg = Rgb { r: 9, g: 8, b: 7 };
+    let mut ui = Ui::new(UiConfig {
+        selection_background: Some(selection_bg),
+        selection_foreground: Some(selection_fg),
+        ..Default::default()
+    })
+    .expect("ui");
+    let cell = ui.cell_metrics();
+    let mut session = Session::new(20, 4).expect("session");
+    session.feed(b"ab");
+    session.begin_selection(0, 0).expect("selection anchor");
+    session.extend_selection(1, 0).expect("selection end");
+
+    let scene = ui.build(&mut session, 200, 100).expect("scene");
+    let selected: Vec<_> = scene
+        .solids
+        .iter()
+        .filter(|quad| quad.color == selection_bg)
+        .collect();
+    assert_eq!(selected.len(), 2, "one background per selected cell");
+    assert_eq!(selected[0].width, cell.cell_width as f32);
+    assert!(
+        scene.glyphs.iter().all(|quad| quad.color == selection_fg),
+        "default-colored text takes the selection foreground"
+    );
+}
+
+#[test]
+fn padding_is_logical_and_follows_the_scale() {
+    let mut ui = Ui::new(UiConfig {
+        padding: 4,
+        ..Default::default()
+    })
+    .expect("ui");
+    assert_eq!(ui.padding(), 4);
+    ui.set_scale(2.0).expect("scale");
+    assert_eq!(ui.padding(), 8, "logical padding scales with the DPI");
+}
+
+#[test]
+fn an_unknown_font_family_falls_back_to_the_default() {
+    let ui = Ui::new(UiConfig {
+        font_family: Some("No Such Font 12345".to_owned()),
+        ..Default::default()
+    });
+    assert!(ui.is_ok(), "a missing family must not break startup");
 }

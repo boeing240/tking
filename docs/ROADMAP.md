@@ -11,7 +11,7 @@ Ordered milestones. Each one must leave the repository in a buildable state.
 | M4 | Window + D3D11 | done | winit window, D3D11 renderer (ADR 0008) draws background, cells, cursor; resizing; DPI |
 | M5 | Usable terminal | done | Keyboard (layout-aware, IME for Cyrillic), selection + copy, paste, scrollback, keybindings, Ghostty-compatible config |
 | M6 | Windows release | done | Installer, signed binary, auto-update check; CI on GitHub Actions |
-| M7 | Appearance | planned | Built-in popular themes with a good default, configurable colors, fonts and cursor; dark title bar |
+| M7 | Appearance | done | Built-in popular themes with a good default, configurable colors, fonts and cursor; dark title bar |
 
 Repository bootstrap (layout, docs, ADRs, GitHub remote) is done; it is not a
 milestone of its own.
@@ -46,6 +46,11 @@ M6 closed with a per-user Rust installer (`crates/setup`), zip and
 signing through `signtool` or PowerShell, a WinHTTP update check with a
 configurable endpoint, and GitHub Actions for CI and tagged releases — see
 ADR 0010.
+
+M7 closed with eight built-in themes applied through the terminal's palette
+and default colors, Ghostty-shaped color/font/cursor config keys, selection
+colors and logical padding in `crates/ui`, and a DWM dark title bar plus a
+blinking cursor in `crates/app` — see ADR 0011.
 
 ## Backlog
 

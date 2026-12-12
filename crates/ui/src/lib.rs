@@ -54,14 +54,20 @@ impl From<VtError> for UiError {
 }
 
 /// Tunables for [`Ui`].
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct UiConfig {
     /// Font size in logical pixels at scale 1.0.
     pub font_size: f32,
     /// Physical pixels per logical pixel.
     pub scale: f32,
-    /// Space kept free around the grid, in physical pixels.
+    /// Space kept free around the grid, in logical pixels.
     pub padding: u32,
+    /// Preferred font family; falls back to the built-in list when missing.
+    pub font_family: Option<String>,
+    /// Background of selected cells; `None` swaps the cell colors instead.
+    pub selection_background: Option<Rgb>,
+    /// Foreground of selected default-colored cells.
+    pub selection_foreground: Option<Rgb>,
     /// Side of the square glyph atlas, in pixels.
     pub atlas_size: u32,
 }
@@ -72,6 +78,9 @@ impl Default for UiConfig {
             font_size: 14.0,
             scale: 1.0,
             padding: 0,
+            font_family: None,
+            selection_background: None,
+            selection_foreground: None,
             atlas_size: 1024,
         }
     }
@@ -89,14 +98,24 @@ pub struct Ui {
     atlas_generation: u64,
     font_size: f32,
     scale: f32,
+    padding_logical: u32,
     padding: u32,
+    selection_background: Option<Rgb>,
+    selection_foreground: Option<Rgb>,
+    cursor_visible: bool,
 }
 
 impl Ui {
-    /// Load the default monospaced font at `config.font_size * config.scale`.
+    /// Load the configured font (or the default monospaced one) at
+    /// `config.font_size * config.scale`.
     pub fn new(config: UiConfig) -> Result<Ui, UiError> {
         let db = FontDatabase::new();
-        let face = db.resolve_default().ok_or(UiError::NoFont)?;
+        let face = config
+            .font_family
+            .as_deref()
+            .and_then(|family| db.resolve(&[family]))
+            .or_else(|| db.resolve_default())
+            .ok_or(UiError::NoFont)?;
         let scale = if config.scale.is_finite() && config.scale > 0.0 {
             config.scale
         } else {
@@ -115,7 +134,11 @@ impl Ui {
             atlas_generation: 0,
             font_size: config.font_size,
             scale,
-            padding: config.padding,
+            padding_logical: config.padding,
+            padding: physical_padding(config.padding, scale),
+            selection_background: config.selection_background,
+            selection_foreground: config.selection_foreground,
+            cursor_visible: true,
         })
     }
 
@@ -144,6 +167,11 @@ impl Ui {
         self.atlas_generation
     }
 
+    /// Show or hide the cursor; the app hides it while blinking.
+    pub fn set_cursor_visible(&mut self, visible: bool) {
+        self.cursor_visible = visible;
+    }
+
     /// Reload the font for a new DPI scale, discarding the atlas.
     pub fn set_scale(&mut self, scale: f32) -> Result<(), UiError> {
         if !scale.is_finite() || scale <= 0.0 || (scale - self.scale).abs() < f32::EPSILON {
@@ -153,6 +181,7 @@ impl Ui {
         self.font = font;
         self.cell = self.font.cell_metrics();
         self.scale = scale;
+        self.padding = physical_padding(self.padding_logical, scale);
         self.atlas.clear();
         self.atlas_generation += 1;
         Ok(())
@@ -251,7 +280,13 @@ impl Ui {
                     .copied()
                     .unwrap_or(false)
                 {
-                    std::mem::swap(&mut fg, &mut bg);
+                    (fg, bg) = selected_colors(
+                        fg,
+                        bg,
+                        default_fg,
+                        self.selection_background,
+                        self.selection_foreground,
+                    );
                 }
                 if bg != default_bg {
                     scene.solids.push(SolidQuad {
@@ -291,6 +326,7 @@ impl Ui {
         }
 
         if let Some(cursor) = cursor
+            && self.cursor_visible
             && cursor.visible
             && cursor.in_viewport
         {
@@ -415,6 +451,28 @@ struct Run {
     start: u16,
     key: RunKey,
     text: String,
+}
+
+fn physical_padding(padding: u32, scale: f32) -> u32 {
+    (padding as f32 * scale).round() as u32
+}
+
+/// Colors of a selected cell: the theme's selection pair replaces the default
+/// background, while explicitly colored text keeps its foreground.
+fn selected_colors(
+    fg: Rgb,
+    bg: Rgb,
+    default_fg: Rgb,
+    selection_background: Option<Rgb>,
+    selection_foreground: Option<Rgb>,
+) -> (Rgb, Rgb) {
+    match (selection_background, selection_foreground) {
+        (Some(selection_bg), Some(selection_fg)) => {
+            let fg = if fg == default_fg { selection_fg } else { fg };
+            (fg, selection_bg)
+        }
+        _ => (bg, fg),
+    }
 }
 
 fn empty_scene(width: u32, height: u32, atlas_generation: u64) -> Scene {

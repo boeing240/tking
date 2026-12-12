@@ -4,11 +4,12 @@ use std::io::{self, Write};
 use std::sync::{Arc, Mutex};
 
 use tking_vt_sys::{
-    GhosttyPoint, GhosttySelection, KeyEncoder, KeyEvent, PasteOutcome, RenderState, Result,
-    Terminal, TerminalCallbacks, TrackedRef,
+    CursorStyle, GhosttyPoint, GhosttySelection, KeyEncoder, KeyEvent, PasteOutcome, RenderState,
+    Result, Terminal, TerminalCallbacks, TrackedRef,
 };
 
 use crate::input::KeyInput;
+use crate::theme::Theme;
 
 /// Default scrollback kept by a session.
 pub const DEFAULT_SCROLLBACK_LINES: usize = 10_000;
@@ -129,6 +130,27 @@ impl Session {
     /// Replace the scrollback limit, in lines.
     pub fn set_scrollback_lines(&mut self, lines: usize) -> Result<()> {
         self.terminal.set_scrollback_max_lines(lines)?;
+        self.render.update(&self.terminal)
+    }
+
+    /// Apply a theme: the 16 ANSI colors on top of the library palette, plus
+    /// the default background, foreground and cursor colors.
+    ///
+    /// Indices 16-255 keep the library's generated palette.
+    pub fn apply_theme(&mut self, theme: &Theme) -> Result<()> {
+        let mut palette = self.terminal.palette_default()?;
+        palette[..theme.ansi.len()].copy_from_slice(&theme.ansi);
+        self.terminal.set_palette(&palette)?;
+        self.terminal.set_color_background(theme.background)?;
+        self.terminal.set_color_foreground(theme.foreground)?;
+        self.terminal.set_color_cursor(theme.cursor)?;
+        self.render.update(&self.terminal)
+    }
+
+    /// Set the cursor shape and blink used when a program does not pick one.
+    pub fn set_cursor(&mut self, style: CursorStyle, blink: bool) -> Result<()> {
+        self.terminal.set_default_cursor_style(style)?;
+        self.terminal.set_default_cursor_blink(blink)?;
         self.render.update(&self.terminal)
     }
 
@@ -292,6 +314,37 @@ mod tests {
         assert_eq!(lines[0], "hello");
         assert_eq!(lines[1], "world");
         assert_eq!(session.cursor().expect("cursor"), (5, 1));
+    }
+
+    #[test]
+    fn theme_colors_reach_the_snapshot() {
+        let mut fresh = Session::new(20, 4).expect("create session");
+        let default_palette = fresh
+            .render_mut()
+            .expect("render snapshot")
+            .palette()
+            .expect("palette");
+
+        let mut session = Session::new(20, 4).expect("create session");
+        let theme = crate::theme::builtin(crate::theme::DEFAULT_THEME).expect("default theme");
+        session.apply_theme(&theme).expect("apply theme");
+        session
+            .set_cursor(CursorStyle::Bar, true)
+            .expect("set cursor");
+
+        let render = session.render_mut().expect("render snapshot");
+        assert_eq!(render.background().expect("background"), theme.background);
+        assert_eq!(render.foreground().expect("foreground"), theme.foreground);
+        assert_eq!(
+            render.cursor_color().expect("cursor color"),
+            Some(theme.cursor)
+        );
+        let palette = render.palette().expect("palette");
+        assert_eq!(&palette[..16], &theme.ansi[..], "the 16 ANSI colors");
+        assert_eq!(&palette[16..], &default_palette[16..], "16-255 are kept");
+        let cursor = render.cursor().expect("cursor").expect("visible cursor");
+        assert_eq!(cursor.style, CursorStyle::Bar);
+        assert!(cursor.blinking);
     }
 
     #[test]

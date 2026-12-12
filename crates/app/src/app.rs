@@ -19,10 +19,11 @@ use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use winit::window::{Window, WindowId};
 
 use crate::d3d11::SwapChain;
-use crate::{clipboard, input, update};
+use crate::{clipboard, input, titlebar, update};
 
 const INITIAL_COLS: u16 = 80;
 const INITIAL_ROWS: u16 = 24;
+const BLINK_INTERVAL: Duration = Duration::from_millis(500);
 
 /// What the PTY reader thread sends to the UI thread.
 enum UserEvent {
@@ -93,13 +94,19 @@ impl ApplicationHandler<UserEvent> for App {
             } => state.mouse_left(press),
             WindowEvent::MouseWheel { delta, .. } => state.mouse_wheel(delta),
             WindowEvent::Ime(Ime::Commit(text)) => state.ime_commit(&text),
-            WindowEvent::Focused(false) => state.modifiers_changed(Modifiers::default()),
+            WindowEvent::Focused(focused) => state.focused(focused),
             WindowEvent::RedrawRequested => state.redraw(),
             _ => {}
         }
         if self.state.as_ref().is_some_and(|state| state.quit) {
             self.state = None;
             event_loop.exit();
+        }
+    }
+
+    fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        if let Some(state) = &mut self.state {
+            state.about_to_wait(event_loop);
         }
     }
 }
@@ -121,6 +128,9 @@ struct State {
     dragging: bool,
     click: Option<(Instant, PhysicalPosition<f64>, u8)>,
     dirty: bool,
+    focused: bool,
+    blink_visible: bool,
+    blink_at: Instant,
 }
 
 impl State {
@@ -137,6 +147,9 @@ impl State {
             scale,
             font_size: config.font_size,
             padding: config.padding,
+            font_family: config.font_family.clone(),
+            selection_background: Some(config.theme.selection_background),
+            selection_foreground: Some(config.theme.selection_foreground),
             ..Default::default()
         })?;
 
@@ -149,10 +162,13 @@ impl State {
             RawWindowHandle::Win32(handle) => handle.hwnd.get(),
             _ => return Err("the window has no Win32 handle".into()),
         };
+        titlebar::set_dark(hwnd, config.theme.is_dark());
         let gpu = SwapChain::new(hwnd, width, height)?;
 
         let mut session = Session::new(INITIAL_COLS, INITIAL_ROWS)?;
         session.set_scrollback_lines(config.scrollback_lines)?;
+        session.apply_theme(&config.theme)?;
+        session.set_cursor(config.cursor_style, config.cursor_blink)?;
         let system = WinPtySystem;
         let mut pty = system.spawn(
             &CommandSpec {
@@ -213,6 +229,9 @@ impl State {
             dragging: false,
             click: None,
             dirty: true,
+            focused: true,
+            blink_visible: true,
+            blink_at: Instant::now() + BLINK_INTERVAL,
         })
     }
 
@@ -231,6 +250,49 @@ impl State {
 
     fn modifiers_changed(&mut self, modifiers: Modifiers) {
         self.mods = modifiers.state();
+    }
+
+    fn focused(&mut self, focused: bool) {
+        self.focused = focused;
+        if !focused {
+            self.mods = ModifiersState::empty();
+        }
+        self.show_cursor(true);
+    }
+
+    fn show_cursor(&mut self, visible: bool) {
+        if self.blink_visible == visible {
+            return;
+        }
+        self.blink_visible = visible;
+        self.ui.set_cursor_visible(visible);
+        self.dirty = true;
+        self.window.request_redraw();
+    }
+
+    fn cursor_blinks(&mut self) -> bool {
+        let Ok(render) = self.session.render_mut() else {
+            return false;
+        };
+        render
+            .cursor()
+            .ok()
+            .flatten()
+            .is_some_and(|cursor| cursor.visible && cursor.blinking && cursor.in_viewport)
+    }
+
+    fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        if !self.focused || !self.cursor_blinks() {
+            self.show_cursor(true);
+            event_loop.set_control_flow(ControlFlow::Wait);
+            return;
+        }
+        let now = Instant::now();
+        if now >= self.blink_at {
+            self.blink_at = now + BLINK_INTERVAL;
+            self.show_cursor(!self.blink_visible);
+        }
+        event_loop.set_control_flow(ControlFlow::WaitUntil(self.blink_at));
     }
 
     fn key(&mut self, event: winit::event::KeyEvent) {

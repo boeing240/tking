@@ -37,6 +37,15 @@ impl Theme {
         *self.ansi.get_mut(index)? = color;
         Some(())
     }
+
+    /// Whether the background is dark enough for a dark title bar.
+    pub fn is_dark(&self) -> bool {
+        let background = self.background;
+        let luminance = 0.2126 * background.r as f32
+            + 0.7152 * background.g as f32
+            + 0.0722 * background.b as f32;
+        luminance < 128.0
+    }
 }
 
 impl fmt::Display for Theme {
@@ -256,6 +265,17 @@ mod tests {
         assert_eq!(parse_color("#12345"), None);
         assert_eq!(parse_color("nope"), None);
         assert_eq!(parse_color("#gggggg"), None);
+    }
+
+    #[test]
+    fn every_dark_theme_is_dark_and_latte_is_not() {
+        for name in THEME_NAMES
+            .iter()
+            .filter(|name| **name != "catppuccin-latte")
+        {
+            assert!(builtin(name).unwrap().is_dark(), "{name} should be dark");
+        }
+        assert!(!builtin("catppuccin-latte").unwrap().is_dark());
     }
 
     #[test]
