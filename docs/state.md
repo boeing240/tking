@@ -5,9 +5,9 @@
 
 ## Goal
 
-M7 — Appearance: built-in themes (Catppuccin Mocha by default), a better
-font default, configurable colors, palette, cursor and font family, and a
-dark title bar.
+M7 — Appearance: complete (themes, font family, cursor, padding and the
+dark title bar). The next milestone comes from the backlog; the extensions
+plugin mechanism needs an ADR before any code.
 
 ## Done
 
@@ -71,22 +71,42 @@ dark title bar.
     install → shortcut/registry/run → uninstall leaves nothing; self-signed
     Authenticode signature accepted by `Get-AuthenticodeSignature`; release
     window runs for 5 s with empty stderr.
+- [x] **M7**: appearance (ADR 0011)
+  - `tking_core::theme`: 8 built-in themes (Catppuccin Mocha default, Latte,
+    Tokyo Night, Dracula, Nord, Gruvbox Dark, Solarized Dark, One Dark),
+    `#rgb`/`#rrggbb` parsing and `Theme::is_dark`.
+  - Config: `theme`, `background`, `foreground`, `cursor-color`,
+    `selection-background`, `selection-foreground`, `palette = 0=#rrggbb`
+    (0-15), `font-family`, `cursor-style`, `cursor-blink`; theme and colors
+    resolve after the file is read, so their order does not matter.
+  - `Session::apply_theme` writes the 16 ANSI colors over the library
+    palette (16-255 kept) plus the default background, foreground and cursor
+    color; `Session::set_cursor` sets the default shape and blink.
+  - `UiConfig` gained `font-family` (unknown family falls back to the built-in
+    list), theme selection colors and logical padding; selected cells use the
+    theme's selection pair, explicitly colored text keeps its color.
+  - The app applies all of it before the first frame, asks DWM for a dark
+    title bar when the theme background is dark, and blinks the cursor every
+    500 ms while focused and while the program wants a blinking cursor.
+  - Verified: fmt, clippy `-D warnings` and `cargo test --workspace` green;
+    release screenshots show Catppuccin Mocha (dark background, theme ANSI
+    colors, dark title bar) and Catppuccin Latte (light background, light
+    title bar); a config saved with a UTF-8 BOM now parses (the first Latte
+    capture silently used the default theme until the BOM was stripped);
+    `cursor-blink = true` in a focused window alternates the cursor every
+    500 ms (8 captures, 2 distinct frames) and idles at ~0.05 s CPU per 3 s.
 - [x] M7 (macOS) and M8 (Linux) moved to the backlog; extensions added to
   the backlog as a plugin mechanism (WASM sandbox, declared capabilities).
 
 ## In progress
 
-M7 — Appearance: the theme model (`crates/core/src/theme.rs`, 8 built-in
-themes, Catppuccin Mocha default), the config keys (`theme`, `font-family`,
-colors, `palette`, `cursor-style`, `cursor-blink`, default padding 8) and the
-`vt-sys` color/cursor setters are in. The app/UI wiring (apply the theme,
-font family and cursor at startup, dark title bar) is not done yet.
+Nothing. M7 is complete.
 
 ## Next step
 
-M7: wire the config into `crates/ui` and `crates/app` (theme → render state
-colors, font family → discovery, cursor style/blink, title bar), then verify
-with tests and screenshots.
+Pick the next backlog item. Extensions need an ADR before implementation;
+tabs/splits and search are the alternatives.
+
 ## Pitfalls / notes
 
 - `release.yml` publishes a GitHub Release on a tag push **and** on
@@ -207,17 +227,21 @@ with tests and screenshots.
   silent; `tking --check-update` says "no newer release".
 - CI (GNU host + MinGW on `windows-latest`) cannot be exercised locally; the
   first real run is a push to `main`.
+- `UiConfig` is no longer `Copy` (it holds `Option<String>` for the font
+  family); build it once and pass it by value.
+- A theme is applied once at startup: OSC 4/10/11/12 from the program still
+  override it, but editing the config needs a restart.
+- The dark title bar needs `DWMWA_USE_IMMERSIVE_DARK_MODE` (attribute 20) and
+  the `Win32_Graphics_Dwm` feature; Windows before 1809 returns an error that
+  is ignored.
+- Windows PowerShell 5.1 writes UTF-8 **with a BOM** (`Set-Content -Encoding
+  utf8`); `Config::parse` strips the BOM so the first line still parses.
+  Scripts that write the config should use `UTF8Encoding($false)` anyway.
 
 ## Files touched
 
-- `crates/core/`: `src/update.rs`, `src/config.rs`, `src/lib.rs`
-- `crates/setup/`: `Cargo.toml`, `build.rs`, `src/main.rs`
-- `crates/app/`: `src/update.rs`, `src/main.rs`, `src/app.rs`, `src/lib.rs`,
-  `tests/update.rs`, `Cargo.toml`
-- `crates/setup/`: `Cargo.toml`, `build.rs`, `src/main.rs`
-- `xtask/`: `src/package.rs`, `src/sign.rs`, `src/main.rs`
-- `vendor/libghostty-vt-LICENSE.txt`
-- `.github/workflows/ci.yml`, `.github/workflows/release.yml`
-- `Cargo.toml`, `Cargo.lock`, `.gitignore`, `README.md`
-- `docs/plans/m6.md`, `docs/decisions/0010-windows-release.md`,
+- `crates/core/`: `src/theme.rs`, `src/session.rs`
+- `crates/ui/`: `src/lib.rs`, `tests/scene.rs`
+- `crates/app/`: `src/app.rs`, `src/titlebar.rs`, `src/lib.rs`, `Cargo.toml`
+- `docs/decisions/0011-appearance.md`, `docs/plans/m7.md`,
   `docs/state.md`, `docs/ROADMAP.md`, `docs/architecture.md`

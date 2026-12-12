@@ -86,6 +86,7 @@ impl Default for Config {
 impl Config {
     /// Parse config text, collecting one error per unusable line.
     pub fn parse(text: &str) -> (Config, Vec<ConfigError>) {
+        let text = text.strip_prefix('\u{feff}').unwrap_or(text);
         let mut config = Config::default();
         let mut errors = Vec::new();
         let mut theme_name: Option<String> = None;
@@ -523,6 +524,73 @@ keybind = shift+page_up=scroll_lines:-10
             config.action_for(GhosttyKey::PageUp, GHOSTTY_MODS_SHIFT),
             Some(Action::ScrollLines(-10))
         );
+    }
+
+    #[test]
+    fn theme_and_color_keys_resolve_after_the_file_is_read() {
+        let text = "\
+theme = Nord
+background = #000000
+foreground = fff
+cursor-color = #123456
+selection-background = #654321
+selection-foreground = #abcdef
+palette = 1 = #010203
+palette = 15 = #0f0f0f
+cursor-style = bar
+cursor-blink = true
+font-family = Consolas
+window-padding-y = 3
+";
+        let (config, errors) = Config::parse(text);
+        assert!(errors.is_empty(), "{errors:?}");
+
+        let nord = theme::builtin("nord").expect("nord");
+        assert_eq!(config.theme.name, "nord");
+        assert_eq!(
+            config.theme.background,
+            theme::parse_color("#000000").unwrap()
+        );
+        assert_eq!(
+            config.theme.foreground,
+            theme::parse_color("#ffffff").unwrap()
+        );
+        assert_eq!(config.theme.cursor, theme::parse_color("#123456").unwrap());
+        assert_eq!(
+            config.theme.selection_background,
+            theme::parse_color("#654321").unwrap()
+        );
+        assert_eq!(
+            config.theme.selection_foreground,
+            theme::parse_color("#abcdef").unwrap()
+        );
+        assert_eq!(config.theme.ansi[1], theme::parse_color("#010203").unwrap());
+        assert_eq!(
+            config.theme.ansi[15],
+            theme::parse_color("#0f0f0f").unwrap()
+        );
+        assert_eq!(config.theme.ansi[0], nord.ansi[0], "untouched slots stay");
+        assert_eq!(config.cursor_style, CursorStyle::Bar);
+        assert!(config.cursor_blink);
+        assert_eq!(config.font_family.as_deref(), Some("Consolas"));
+        assert_eq!(config.padding, 3);
+    }
+
+    #[test]
+    fn bad_theme_and_color_lines_are_reported() {
+        let text = "theme = neon\nbackground = #zzzzzz\npalette = 16 = #000000\npalette = x = #000000\ncursor-style = wide\n";
+        let (config, errors) = Config::parse(text);
+        assert_eq!(errors.len(), 5, "{errors:?}");
+        assert_eq!(config.theme.name, theme::DEFAULT_THEME);
+        assert_eq!(config.cursor_style, CursorStyle::Block);
+    }
+
+    #[test]
+    fn a_utf8_bom_does_not_break_the_first_line() {
+        let (config, errors) = Config::parse("\u{feff}theme = dracula\nfont-size = 15\n");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(config.theme.name, "dracula");
+        assert_eq!(config.font_size, 15.0);
     }
 
     #[test]
