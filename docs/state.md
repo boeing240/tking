@@ -32,16 +32,27 @@ ConPTY.
     `echo tking-e2e` through `Session::write`, feeds the pty output back and
     finds the line on the grid.
   - Green: `cargo test --workspace`, `clippy -D warnings`, `fmt --check`.
+  - Committed as `5c5ff9a` and pushed to `origin/main`.
 
 ## In progress
 
-Nothing; M3 has not started.
+M3 plan is written and **awaiting user approval**; no M3 code exists yet.
+Proposed stack:
+
+- discovery: `fontdb 0.24` (scans `%SYSTEMROOT%\Fonts` plus user font dirs;
+  no registry/DirectWrite). Default family order: Cascadia Mono, Cascadia
+  Code, Consolas, Lucida Console, Courier New, then any monospaced face.
+- shaping + rasterization: `swash 0.2.10` (GSUB/GPOS, USE, Arabic, variable
+  fonts, hinting, subpixel, COLR/CBDT/sbix) — one parser for both.
+- metrics: `cell_width` = advance('0'), `cell_height` =
+  ceil(ascent + descent + leading), baseline = ascent.
+- atlas: CPU alpha atlas with shelf packing and a glyph cache; GPU upload
+  belongs to M4.
 
 ## Next step
 
-Plan M3: font discovery on Windows (DirectWrite vs scanning `C:\Windows\Fonts`),
-shaping (rustybuzz/swash vs HarfBuzz), glyph atlas rasterization, cell
-metrics, and the `crates/font` trait surface for `crates/ui`.
+On approval, create `crates/font` (`tking-font`) and wire it into the
+workspace, then implement discovery (step 1–2 of the proposed plan).
 
 ## Pitfalls / notes
 
