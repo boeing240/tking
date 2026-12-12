@@ -108,18 +108,30 @@ and the milestones after it are in `docs/plans/ghostty-parity.md`.
   Released as `v0.2.1` (run 48997841904, tag on `e013a97`): checksums pass,
   the unpacked exe prints `0.2.1`, and `ls` lists the home directory from the
   release artifact.
+- [x] Rendering fixes found while planning M8 (release `0.2.2`):
+  - Glyphs are placed on the cell grid. The grid is `ceil(advance)` wide while
+    text used the raw advance, so text drifted left of the grid by about a
+    cell per 11 characters and the cursor looked offset to the right; a
+    regression test asserts every glyph sits in its own cell.
+  - Glyph quads are pixel-snapped, and the render target is an sRGB view over
+    a plain `UNORM` buffer, so coverage blends in linear space; thin light
+    strokes read crisper and solid colors stay byte-exact.
+  - The bar, underline and hollow cursor strokes scale with the DPI; `block`
+    stays the default and `cursor-style = bar` gives a thin bar.
+  - The window caption, border and caption text take the theme colors, so the
+    frame and the terminal are one surface instead of two shades of dark.
 - [x] M7 (macOS) and M8 (Linux) moved to the backlog; extensions added to
   the backlog as a plugin mechanism (WASM sandbox, declared capabilities).
 
 ## In progress
 
-Nothing. M7 is complete.
+M8 — window chrome: the themed frame colors are done, the icon, the title
+policy and rounded corners are left.
 
 ## Next step
 
-M8: implement the plan in `docs/plans/m8-window-chrome.md` (icon asset,
-runtime and exe icons, title policy, DWM caption colors and rounded
-corners), then verify and release `0.3.0`.
+M8: draw `assets/tking.ico`, set the runtime and exe icons, add `title` and
+`title-from-shell`, add `DWMWCP_ROUND`, then verify and release `0.3.0`.
 
 ## Pitfalls / notes
 
