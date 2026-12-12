@@ -228,6 +228,32 @@ milestones after it are in `docs/plans/ghostty-parity.md`.
     passes on the downloaded zip and setup exe, the unpacked exe reports PE
     subsystem 2 and `tking 0.4.0`, and it opens one window titled `tking`
     that renders PowerShell; CI run 49024995587 is green.
+- [x] Window header (ADR 0015)
+  - The window is frameless (`with_decorations(false)`) and
+    `DwmExtendFrameIntoClientArea` keeps the DWM shadow and the 1 px frame.
+  - `crates/ui::frame` gained `Header`, `HeaderLayout`, `HeaderHit` and
+    `CaptionButton`; `UiConfig.tab_bar_height` became `header_height`
+    (36 logical px), the header is always drawn, and the tabs are rounded,
+    separated, hoverable blocks with a close button, a `+` button and vector
+    window controls at the right.
+  - `crates/app` maps header hits to actions, drags the window from empty
+    header space (`drag_window`), resizes from a 5 px edge band
+    (`drag_resize_window`), toggles maximize on a double click and asks
+    `confirm-close-surface` before the close control or `Alt+F4` kills a
+    running child.
+  - Verified: fmt, clippy `-D warnings` and `cargo test --workspace` green;
+    window captures show one and three tabs, a hovered tab and `+`, the red
+    close control, the restore glyph when maximized, a tab closing, a 560 px
+    window with shrunk tabs and no close buttons, and the app exiting from
+    its own close control. Clicks were driven with posted
+    `WM_MOUSEMOVE`/`WM_LBUTTONDOWN`/`WM_LBUTTONUP` because the session has no
+    input desktop; dragging, edge resizing and double-click maximize still
+    need a manual check.
+  - Released as `v0.5.0` from a tag push (run 49030977077, CI run
+    49030965851): `sha256sum -c` passes on the downloaded zip and setup exe,
+    the unpacked exe reports PE subsystem 2 and `tking 0.5.0`, and it opens
+    one window that draws the header, adds tabs from `+`, maximizes from its
+    own control and exits from its own close control.
 
 ## In progress
 
@@ -238,16 +264,21 @@ None. M10 is next.
 M10: write `docs/plans/m10.md` (find bar, OSC 8 links, OSC 52 consent policy)
 from the gap analysis, then implement it.
 
-## Next step
-
-M10: write `docs/plans/m10.md` (find bar, OSC 8 links, OSC 52 consent policy)
-from the gap analysis, then implement it.
-
 ## Pitfalls / notes
 
-- A tab strip takes `30 * scale` physical pixels at the top only when there
-  is more than one tab; each pane keeps the configured padding inside its
-  rectangle, so neighbors are separated by `2 * padding`.
+- A frameless winit window answers `HTCLIENT` for every point (checked with
+  `WM_NCHITTEST`), so the resize edges and the caption drag are the app's own
+  work: a 5 px band starts `drag_resize_window`, empty header space starts
+  `drag_window` (a native `SC_MOVE`), and DWM's shadow needs
+  `DwmExtendFrameIntoClientArea` with 1 px margins.
+- `Ui::header_layout` is the single source of header geometry: the app
+  hit-tests with it and `Ui::fill_header` draws the same `HeaderLayout`.
+  Changing one side only moves clicks off the pixels.
+- `HeaderLayout::hit` lets a tab's close button win over the tab, and a tab
+  narrower than three close buttons gets a zero-width close rect, so nothing
+  invisible is clickable.
+- The header is drawn with one tab too, because it is also the window's drag
+  handle; the tab strip of M9 appeared only with two or more tabs.
 - `Workspace::visible_rects` returns one full-area rect when zoomed; hidden
   tabs and zoomed-out panes keep their old grid size until the next layout
   pass (tab switch, unzoom, window resize, font change).
