@@ -224,6 +224,10 @@ milestones after it are in `docs/plans/ghostty-parity.md`.
     the window in this session (`foreground=0`, disconnected input desktop),
     so the visual pass drove the same methods through a temporary debug hook
     that was removed before the commit; the chords still need a manual check.
+  - Released as `v0.4.0` from a tag push (run 49024998008): `sha256sum -c`
+    passes on the downloaded zip and setup exe, the unpacked exe reports PE
+    subsystem 2 and `tking 0.4.0`, and it opens one window titled `tking`
+    that renders PowerShell; CI run 49024995587 is green.
 
 ## In progress
 
