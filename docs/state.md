@@ -105,6 +105,9 @@ and the milestones after it are in `docs/plans/ghostty-parity.md`.
   overrides the shell; the default is `powershell.exe` started in
   `%USERPROFILE%`, with `cmd.exe` as the fallback when PowerShell cannot
   start, so `ls` and the other PowerShell aliases work out of the box.
+  Released as `v0.2.1` (run 48997841904, tag on `e013a97`): checksums pass,
+  the unpacked exe prints `0.2.1`, and `ls` lists the home directory from the
+  release artifact.
 - [x] M7 (macOS) and M8 (Linux) moved to the backlog; extensions added to
   the backlog as a plugin mechanism (WASM sandbox, declared capabilities).
 
