@@ -10,8 +10,8 @@ then macOS and Linux, so the same tool works everywhere.
 ## Done
 
 - Decisions recorded in `docs/decisions/0001-…` and `0002-…`.
-- Repository skeleton: layout, docs, git repo with `origin`
-  (`git@github.com:boeing240/tking.git`).
+- Repository skeleton: layout, docs, git repo pushed to
+  `https://github.com/boeing240/tking` (private, `main`).
 
 ## In progress
 
