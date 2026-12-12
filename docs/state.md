@@ -145,6 +145,13 @@ M8: draw `assets/tking.ico`, set the runtime and exe icons, add `title` and
 - Assets are immutable per tag: the workflow uploads only files missing from
   the release. Fixing a published build means bumping the workspace version,
   committing and pushing a new tag; `--clobber` is deliberately gone.
+- `v0.2.2` is a tag whose release run failed at the Test step and published
+  nothing; the corrected build is `0.2.3`. A red release run leaves a tag
+  behind, so check the run before calling a release done.
+- An sRGB render target view over the flip-model `UNORM` swap-chain buffer is
+  rejected by WARP (`CreateRenderTargetView: 0x80070057`) although a hardware
+  driver accepts it; the offscreen renderer test runs on WARP, which is where
+  the difference shows.
 - The installer hides its console only when the console belongs to the setup
   process alone (`GetConsoleProcessList`); started from a shell, it keeps the
   shell's console. A double-click ends with a message box that offers to
