@@ -4,13 +4,15 @@
 //! the glyph atlas, and turns a [`Session`] snapshot into a [`Scene`] of
 //! pixel-space quads. The GPU backend lives in `crates/app`.
 
+pub mod frame;
 pub mod scene;
 
 use std::fmt;
 
+pub use frame::{Frame, PaneView, TabStrip, tab_rects};
 pub use scene::{GlyphQuad, Scene, SolidQuad};
 
-use tking_core::Session;
+use tking_core::{PaneId, Rect, Session};
 use tking_font::{
     AtlasEntry, CellMetrics, Font, FontDatabase, FontError, GlyphAtlas, GlyphImage, Rasterizer,
     Shaper,
@@ -71,6 +73,13 @@ pub struct UiConfig {
     pub selection_foreground: Option<Rgb>,
     /// Side of the square glyph atlas, in pixels.
     pub atlas_size: u32,
+    /// Background behind the panes; the active tab is filled with it too.
+    pub background: Rgb,
+    /// Default text color; the tab strip shades are blended from this and the
+    /// background.
+    pub foreground: Rgb,
+    /// Tab strip height in logical pixels; 0 hides the strip.
+    pub tab_bar_height: u32,
 }
 
 impl Default for UiConfig {
@@ -83,6 +92,13 @@ impl Default for UiConfig {
             selection_background: None,
             selection_foreground: None,
             atlas_size: 1024,
+            background: Rgb::default(),
+            foreground: Rgb {
+                r: 255,
+                g: 255,
+                b: 255,
+            },
+            tab_bar_height: 30,
         }
     }
 }
@@ -103,6 +119,10 @@ pub struct Ui {
     padding: u32,
     selection_background: Option<Rgb>,
     selection_foreground: Option<Rgb>,
+    background: Rgb,
+    foreground: Rgb,
+    tab_bar_height_logical: u32,
+    tab_bar_height: u32,
     cursor_visible: bool,
 }
 
@@ -139,6 +159,10 @@ impl Ui {
             padding: physical_padding(config.padding, scale),
             selection_background: config.selection_background,
             selection_foreground: config.selection_foreground,
+            background: config.background,
+            foreground: config.foreground,
+            tab_bar_height_logical: config.tab_bar_height,
+            tab_bar_height: physical_padding(config.tab_bar_height, scale),
             cursor_visible: true,
         })
     }
@@ -151,6 +175,11 @@ impl Ui {
     /// Space kept free around the grid, in physical pixels.
     pub fn padding(&self) -> u32 {
         self.padding
+    }
+
+    /// Tab strip height in physical pixels; 0 hides the strip.
+    pub fn tab_bar_height(&self) -> u32 {
+        self.tab_bar_height
     }
 
     /// Current physical pixels per logical pixel.
@@ -183,6 +212,7 @@ impl Ui {
         self.cell = self.font.cell_metrics();
         self.scale = scale;
         self.padding = physical_padding(self.padding_logical, scale);
+        self.tab_bar_height = physical_padding(self.tab_bar_height_logical, scale);
         self.atlas.clear();
         self.atlas_generation += 1;
         Ok(())
@@ -232,45 +262,87 @@ impl Ui {
         (col as u16, row as u32)
     }
 
-    /// Build a scene from the session's current render state.
+    /// Build a scene from one session's render state over the whole window.
     pub fn build(
         &mut self,
         session: &mut Session,
         width: u32,
         height: u32,
     ) -> Result<Scene, UiError> {
+        let mut frame = Frame {
+            width,
+            height,
+            panes: vec![PaneView {
+                id: PaneId(0),
+                rect: Rect {
+                    x: 0,
+                    y: 0,
+                    width,
+                    height,
+                },
+                session,
+                focused: true,
+            }],
+            tabs: None,
+        };
+        self.build_frame(&mut frame)
+    }
+
+    /// Build one scene for the window: the tab strip, then every pane
+    /// translated into its rectangle.
+    ///
+    /// The atlas is shared by the panes and the strip, so an atlas overflow
+    /// rebuilds the whole frame instead of a single pane.
+    pub fn build_frame(&mut self, frame: &mut Frame<'_>) -> Result<Scene, UiError> {
         for attempt in 0..2 {
-            let mut scene = empty_scene(width, height, self.atlas_generation);
-            let overflowed = self.fill(&mut scene, session)?;
-            if !overflowed || attempt == 1 {
+            let mut scene = Scene {
+                width: frame.width,
+                height: frame.height,
+                background: self.background,
+                solids: Vec::new(),
+                glyphs: Vec::new(),
+                atlas_generation: self.atlas_generation,
+            };
+            let mut overflow = false;
+            if let Some(tabs) = &frame.tabs {
+                self.fill_tabs(&mut scene, tabs, &mut overflow);
+            }
+            for pane in &mut frame.panes {
+                self.fill_pane(&mut scene, pane, &mut overflow)?;
+            }
+            if !overflow || attempt == 1 {
                 return Ok(scene);
             }
             // Every atlas coordinate in the discarded scene is stale now.
             self.atlas.clear();
             self.atlas_generation += 1;
         }
-        Ok(empty_scene(width, height, self.atlas_generation))
+        unreachable!("the second attempt returns the scene")
     }
 
-    fn fill(&mut self, scene: &mut Scene, session: &mut Session) -> Result<bool, UiError> {
-        let (cols, rows) = session.size()?;
-        let selected = session.selection_cells(cols, rows);
-        let render = session.render_mut()?;
+    fn fill_pane(
+        &mut self,
+        scene: &mut Scene,
+        pane: &mut PaneView<'_>,
+        overflow: &mut bool,
+    ) -> Result<(), UiError> {
+        let (cols, rows) = pane.session.size()?;
+        let selected = pane.session.selection_cells(cols, rows);
+        let render = pane.session.render_mut()?;
         let default_bg = render.background()?;
         let default_fg = render.foreground()?;
         let palette = render.palette()?;
         let cursor = render.cursor()?;
         let cursor_color = render.cursor_color()?.unwrap_or(default_fg);
 
-        scene.background = default_bg;
         let cell_w = self.cell.cell_width as f32;
         let cell_h = self.cell.cell_height as f32;
-        let origin = self.padding as f32;
-        let mut overflow = false;
+        let origin_x = pane.rect.x as f32 + self.padding as f32;
+        let origin_y = pane.rect.y as f32 + self.padding as f32;
 
         for y in 0..rows {
             let cells = render.row_cells(y)?;
-            let row_top = origin + y as f32 * cell_h;
+            let row_top = origin_y + y as f32 * cell_h;
             let mut run: Option<Run> = None;
 
             for (x, cell) in cells.iter().enumerate() {
@@ -291,7 +363,7 @@ impl Ui {
                 }
                 if bg != default_bg {
                     scene.solids.push(SolidQuad {
-                        x: origin + x as f32 * cell_w,
+                        x: origin_x + x as f32 * cell_w,
                         y: row_top,
                         width: cell_w,
                         height: cell_h,
@@ -311,7 +383,7 @@ impl Ui {
                         }
                     }
                     Some(ch) => {
-                        self.flush_run(scene, run.take(), row_top, &palette, &mut overflow);
+                        self.flush_run(scene, run.take(), row_top, origin_x, &palette, overflow);
                         run = Some(Run {
                             start: x as u16,
                             key,
@@ -319,14 +391,15 @@ impl Ui {
                         });
                     }
                     None => {
-                        self.flush_run(scene, run.take(), row_top, &palette, &mut overflow);
+                        self.flush_run(scene, run.take(), row_top, origin_x, &palette, overflow);
                     }
                 }
             }
-            self.flush_run(scene, run.take(), row_top, &palette, &mut overflow);
+            self.flush_run(scene, run.take(), row_top, origin_x, &palette, overflow);
         }
 
         if let Some(cursor) = cursor
+            && pane.focused
             && self.cursor_visible
             && cursor.visible
             && cursor.in_viewport
@@ -335,14 +408,107 @@ impl Ui {
                 scene,
                 &cursor,
                 cursor_color,
-                origin,
+                (origin_x, origin_y),
                 cell_w,
                 cell_h,
                 self.scale,
             );
         }
 
-        Ok(overflow)
+        Ok(())
+    }
+
+    fn fill_tabs(&mut self, scene: &mut Scene, tabs: &TabStrip<'_>, overflow: &mut bool) {
+        let height = self.tab_bar_height;
+        if height == 0 || tabs.titles.is_empty() {
+            return;
+        }
+        let background = self.background;
+        let foreground = self.foreground;
+        let strip = blend(background, foreground, 0.08);
+        let border = blend(background, foreground, 0.28);
+        let inactive_text = blend(background, foreground, 0.65);
+        let inset = (6.0 * self.scale).round().max(2.0) as u32;
+
+        scene.solids.push(SolidQuad {
+            x: 0.0,
+            y: 0.0,
+            width: scene.width as f32,
+            height: height as f32,
+            color: strip,
+        });
+
+        let rects = tab_rects(scene.width, tabs.titles.len(), height, self.scale);
+        let baseline =
+            height.saturating_sub(self.cell.cell_height) as f32 / 2.0 + self.cell.baseline as f32;
+        for (index, (title, rect)) in tabs.titles.iter().zip(rects).enumerate() {
+            let active = index == tabs.active;
+            if active {
+                scene.solids.push(SolidQuad {
+                    x: rect.x as f32,
+                    y: 0.0,
+                    width: rect.width as f32,
+                    height: height as f32,
+                    color: background,
+                });
+            }
+            if index > 0 {
+                scene.solids.push(SolidQuad {
+                    x: rect.x as f32,
+                    y: 0.0,
+                    width: 1.0,
+                    height: height as f32,
+                    color: border,
+                });
+            }
+            let max_width = rect.width.saturating_sub(inset * 2) as f32;
+            let max_chars = (max_width / self.cell.cell_width as f32).floor() as usize;
+            let text = truncate(title, max_chars);
+            let color = if active { foreground } else { inactive_text };
+            self.push_text(
+                scene,
+                TextRun {
+                    text: &text,
+                    x: rect.x as f32 + inset as f32,
+                    baseline,
+                    color,
+                    max_width,
+                },
+                overflow,
+            );
+        }
+
+        scene.solids.push(SolidQuad {
+            x: 0.0,
+            y: height as f32 - 1.0,
+            width: scene.width as f32,
+            height: 1.0,
+            color: border,
+        });
+    }
+
+    fn push_text(&mut self, scene: &mut Scene, run: TextRun<'_>, overflow: &mut bool) {
+        let shaped = self.shaper.shape(&self.font, run.text);
+        let mut advance = 0.0f32;
+        for glyph in &shaped.glyphs {
+            if advance + glyph.advance.max(0.0) > run.max_width + 0.5 {
+                break;
+            }
+            match self.glyph(glyph.glyph_id) {
+                GlyphLookup::Quad(entry) => scene.glyphs.push(GlyphQuad {
+                    x: (run.x + advance + glyph.x + entry.left as f32).round(),
+                    y: (run.baseline - glyph.y - entry.top as f32).round(),
+                    width: entry.width as f32,
+                    height: entry.height as f32,
+                    u: entry.x as f32,
+                    v: entry.y as f32,
+                    color: run.color,
+                }),
+                GlyphLookup::Blank => {}
+                GlyphLookup::Full => *overflow = true,
+            }
+            advance += glyph.advance.max(0.0);
+        }
     }
 
     fn flush_run(
@@ -350,6 +516,7 @@ impl Ui {
         scene: &mut Scene,
         run: Option<Run>,
         row_top: f32,
+        origin_x: f32,
         palette: &[Rgb; 256],
         overflow: &mut bool,
     ) {
@@ -359,7 +526,7 @@ impl Ui {
         let bg = run.key.bg;
         let cell_w = self.cell.cell_width as f32;
         let baseline = self.cell.baseline as f32;
-        let start_x = self.padding as f32 + run.start as f32 * cell_w;
+        let start_x = origin_x + run.start as f32 * cell_w;
         let shaped = self.shaper.shape(&self.font, &run.text);
         let span_cells: usize = shaped
             .glyphs
@@ -466,6 +633,14 @@ enum GlyphLookup {
     Full,
 }
 
+struct TextRun<'a> {
+    text: &'a str,
+    x: f32,
+    baseline: f32,
+    color: Rgb,
+    max_width: f32,
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct RunKey {
     style: Style,
@@ -483,6 +658,32 @@ fn physical_padding(padding: u32, scale: f32) -> u32 {
     (padding as f32 * scale).round() as u32
 }
 
+/// Mix two colors; `amount` 0 keeps `from`, 1 gives `to`.
+fn blend(from: Rgb, to: Rgb, amount: f32) -> Rgb {
+    let mix = |a: u8, b: u8| {
+        (a as f32 + (b as f32 - a as f32) * amount)
+            .round()
+            .clamp(0.0, 255.0) as u8
+    };
+    Rgb {
+        r: mix(from.r, to.r),
+        g: mix(from.g, to.g),
+        b: mix(from.b, to.b),
+    }
+}
+
+fn truncate(title: &str, max_chars: usize) -> String {
+    if max_chars == 0 {
+        return String::new();
+    }
+    if title.chars().count() <= max_chars {
+        return title.to_owned();
+    }
+    let mut text: String = title.chars().take(max_chars - 1).collect();
+    text.push('…');
+    text
+}
+
 /// Colors of a selected cell: the theme's selection pair replaces the default
 /// background, while explicitly colored text keeps its foreground.
 fn selected_colors(
@@ -498,17 +699,6 @@ fn selected_colors(
             (fg, selection_bg)
         }
         _ => (bg, fg),
-    }
-}
-
-fn empty_scene(width: u32, height: u32, atlas_generation: u64) -> Scene {
-    Scene {
-        width,
-        height,
-        background: Rgb::default(),
-        solids: Vec::new(),
-        glyphs: Vec::new(),
-        atlas_generation,
     }
 }
 
@@ -570,13 +760,13 @@ fn push_cursor(
     scene: &mut Scene,
     cursor: &tking_vt_sys::Cursor,
     color: Rgb,
-    origin: f32,
+    origin: (f32, f32),
     cell_w: f32,
     cell_h: f32,
     scale: f32,
 ) {
-    let x = origin + cursor.x as f32 * cell_w;
-    let y = origin + cursor.y as f32 * cell_h;
+    let x = origin.0 + cursor.x as f32 * cell_w;
+    let y = origin.1 + cursor.y as f32 * cell_h;
     let stroke = (scale * 2.0).round().max(1.0);
     let mut push = |x: f32, y: f32, width: f32, height: f32| {
         scene.solids.push(SolidQuad {

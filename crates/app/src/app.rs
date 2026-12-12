@@ -1,14 +1,18 @@
 //! The window, the event loop and the PTY wiring.
 
+use std::collections::HashMap;
 use std::error::Error;
 use std::io::Read;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use tking_core::{Action, CommandSpec, Config, Pty, PtySize, PtySystem, Session, Version};
+use tking_core::{
+    Action, CommandSpec, Config, PaneId, Pty, PtySize, PtySystem, Rect, Session, SplitAxis,
+    SplitDirection, Version, Workspace,
+};
 use tking_pty::WinPtySystem;
-use tking_ui::{Ui, UiConfig};
+use tking_ui::{Frame, PaneView, TabStrip, Ui, UiConfig, tab_rects};
 use tking_vt_sys::PasteOutcome;
 use windows::Win32::UI::WindowsAndMessaging::HICON;
 use winit::application::ApplicationHandler;
@@ -20,7 +24,7 @@ use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use winit::window::{Window, WindowId};
 
 use crate::d3d11::SwapChain;
-use crate::{clipboard, icon, input, titlebar, update};
+use crate::{clipboard, dialog, icon, input, titlebar, update};
 
 const INITIAL_COLS: u16 = 80;
 const INITIAL_ROWS: u16 = 24;
@@ -31,12 +35,12 @@ const FALLBACK_SHELL: &str = "cmd.exe";
 /// icon instead of a generic one.
 const APP_USER_MODEL_ID: &str = "boeing240.tking";
 
-/// What the PTY reader thread sends to the UI thread.
+/// What the PTY reader threads send to the UI thread.
 enum UserEvent {
-    /// Bytes produced by the child.
-    Output(Vec<u8>),
-    /// The child's output stream closed.
-    Exited,
+    /// Bytes produced by the child of `pane`.
+    Output(PaneId, Vec<u8>),
+    /// The child of `pane` closed its output stream.
+    Exited(PaneId),
     /// A newer release is available.
     Update(update::Update),
 }
@@ -79,6 +83,9 @@ impl ApplicationHandler<UserEvent> for App {
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
         if matches!(event, WindowEvent::CloseRequested) {
+            if let Some(state) = &mut self.state {
+                state.shutdown();
+            }
             self.state = None;
             event_loop.exit();
             return;
@@ -99,6 +106,11 @@ impl ApplicationHandler<UserEvent> for App {
                 button: MouseButton::Left,
                 ..
             } => state.mouse_left(press),
+            WindowEvent::MouseInput {
+                state: press,
+                button: MouseButton::Middle,
+                ..
+            } => state.mouse_middle(press),
             WindowEvent::MouseWheel { delta, .. } => state.mouse_wheel(delta),
             WindowEvent::Ime(Ime::Commit(text)) => state.ime_commit(&text),
             WindowEvent::Focused(focused) => state.focused(focused),
@@ -106,6 +118,9 @@ impl ApplicationHandler<UserEvent> for App {
             _ => {}
         }
         if self.state.as_ref().is_some_and(|state| state.quit) {
+            if let Some(state) = &mut self.state {
+                state.shutdown();
+            }
             self.state = None;
             event_loop.exit();
         }
@@ -118,16 +133,27 @@ impl ApplicationHandler<UserEvent> for App {
     }
 }
 
+/// One terminal surface: its VT state and the child it drives.
+struct Surface {
+    session: Session,
+    pty: Box<dyn Pty>,
+    exited: bool,
+}
+
 struct State {
+    proxy: EventLoopProxy<UserEvent>,
     window: Arc<Window>,
     gpu: SwapChain,
     ui: Ui,
-    session: Session,
-    pty: Box<dyn Pty>,
+    workspace: Workspace,
+    surfaces: HashMap<PaneId, Surface>,
     /// The window and taskbar icons; the window uses them for its lifetime.
     _icons: (Option<HICON>, Option<HICON>),
-    cols: u16,
-    rows: u16,
+    /// Where the panes are drawn, from the last layout pass.
+    pane_rects: Vec<(PaneId, Rect)>,
+    /// Tab hit areas, empty when the strip is hidden.
+    tab_rects: Vec<Rect>,
+    strip_height: u32,
     title: Option<String>,
     update: Option<Version>,
     mods: ModifiersState,
@@ -137,6 +163,7 @@ struct State {
     dragging: bool,
     drag_moved: bool,
     press_cell: (u16, u32),
+    press_pane: Option<PaneId>,
     click: Option<(Instant, PhysicalPosition<f64>, u8)>,
     dirty: bool,
     focused: bool,
@@ -163,12 +190,14 @@ impl State {
             font_family: config.font_family.clone(),
             selection_background: Some(config.theme.selection_background),
             selection_foreground: Some(config.theme.selection_foreground),
+            background: config.theme.background,
+            foreground: config.theme.foreground,
             ..Default::default()
         })?;
 
         let cell = ui.cell_metrics();
-        let width = INITIAL_COLS as u32 * cell.cell_width;
-        let height = INITIAL_ROWS as u32 * cell.cell_height;
+        let width = INITIAL_COLS as u32 * cell.cell_width + ui.padding() * 2;
+        let height = INITIAL_ROWS as u32 * cell.cell_height + ui.padding() * 2;
         let _ = window.request_inner_size(PhysicalSize::new(width, height));
 
         let hwnd = match window.window_handle()?.as_raw() {
@@ -181,63 +210,18 @@ impl State {
         let icons = icon::apply(hwnd);
         let gpu = SwapChain::new(hwnd, width, height)?;
 
-        let mut session = Session::new(INITIAL_COLS, INITIAL_ROWS)?;
-        session.set_scrollback_lines(config.scrollback_lines)?;
-        session.apply_theme(&config.theme)?;
-        session.set_cursor(config.cursor_style, config.cursor_blink)?;
-        let system = WinPtySystem;
-        let size = PtySize {
-            cols: INITIAL_COLS,
-            rows: INITIAL_ROWS,
-        };
-        let mut pty = match system.spawn(&shell_command(&config), size) {
-            Ok(pty) => pty,
-            Err(err) if config.command.is_none() => {
-                system.spawn(&fallback_shell(), size).map_err(|_| err)?
-            }
-            Err(err) => return Err(err.into()),
-        };
-        let writer = pty.take_writer()?;
-        session.attach_writer(writer)?;
-
-        let mut reader = pty.try_clone_reader()?;
-        let update_proxy = proxy.clone();
-        std::thread::spawn(move || {
-            let mut buffer = [0u8; 8192];
-            loop {
-                match reader.read(&mut buffer) {
-                    Ok(0) | Err(_) => break,
-                    Ok(count) => {
-                        if proxy
-                            .send_event(UserEvent::Output(buffer[..count].to_vec()))
-                            .is_err()
-                        {
-                            return;
-                        }
-                    }
-                }
-            }
-            let _ = proxy.send_event(UserEvent::Exited);
-        });
-
-        if config.update_check {
-            let url = config.update_url.clone();
-            std::thread::spawn(move || {
-                if let Ok(Some(update)) = update::check(&url) {
-                    let _ = update_proxy.send_event(UserEvent::Update(update));
-                }
-            });
-        }
-
-        Ok(State {
+        let (workspace, _first) = Workspace::new();
+        let mut state = State {
+            proxy,
             window,
             gpu,
             ui,
-            session,
-            pty,
+            workspace,
+            surfaces: HashMap::new(),
             _icons: icons,
-            cols: INITIAL_COLS,
-            rows: INITIAL_ROWS,
+            pane_rects: Vec::new(),
+            tab_rects: Vec::new(),
+            strip_height: 0,
             title: None,
             update: None,
             mods: ModifiersState::empty(),
@@ -247,19 +231,44 @@ impl State {
             dragging: false,
             drag_moved: false,
             press_cell: (0, 0),
+            press_pane: None,
             click: None,
             dirty: true,
             focused: true,
             blink_visible: true,
             blink_at: Instant::now() + BLINK_INTERVAL,
             trace: std::env::var_os("TKING_TRACE").is_some(),
-        })
+        };
+        state.apply_layout();
+        if state.surfaces.is_empty() {
+            return Err("no terminal could be started".into());
+        }
+
+        if state.config.update_check {
+            let url = state.config.update_url.clone();
+            let update_proxy = state.proxy.clone();
+            std::thread::spawn(move || {
+                if let Ok(Some(update)) = update::check(&url) {
+                    let _ = update_proxy.send_event(UserEvent::Update(update));
+                }
+            });
+        }
+
+        Ok(state)
     }
 
     fn user_event(&mut self, event: UserEvent) {
         match event {
-            UserEvent::Output(bytes) => self.session.feed(&bytes),
-            UserEvent::Exited => {}
+            UserEvent::Output(pane, bytes) => {
+                if let Some(surface) = self.surfaces.get_mut(&pane) {
+                    surface.session.feed(&bytes);
+                }
+            }
+            UserEvent::Exited(pane) => {
+                if let Some(surface) = self.surfaces.get_mut(&pane) {
+                    surface.exited = true;
+                }
+            }
             UserEvent::Update(update) => {
                 self.update = Some(update.latest);
                 self.update_title();
@@ -292,7 +301,11 @@ impl State {
     }
 
     fn cursor_blinks(&mut self) -> bool {
-        let Ok(render) = self.session.render_mut() else {
+        let pane = self.workspace.focused_pane();
+        let Some(surface) = self.surfaces.get_mut(&pane) else {
+            return false;
+        };
+        let Ok(render) = surface.session.render_mut() else {
             return false;
         };
         render
@@ -324,7 +337,10 @@ impl State {
             self.perform(action);
             return;
         }
-        if let Err(err) = self.session.key(&input::key_input(&event, self.mods)) {
+        let pane = self.workspace.focused_pane();
+        if let Some(surface) = self.surfaces.get_mut(&pane)
+            && let Err(err) = surface.session.key(&input::key_input(&event, self.mods))
+        {
             eprintln!("tking: {err}");
         }
     }
@@ -338,16 +354,283 @@ impl State {
         match action {
             Action::Paste => self.paste_from_clipboard(),
             Action::Copy => self.copy_selection(),
-            Action::ScrollPageUp => self.scroll_by(-(self.rows as isize)),
-            Action::ScrollPageDown => self.scroll_by(self.rows as isize),
-            Action::ScrollLines(lines) => self.scroll_by(lines),
-            Action::ScrollTop => self.scroll_to_top(),
-            Action::ScrollBottom => self.scroll_to_bottom(),
+            Action::ScrollPageUp => self.scroll_focused_page(-1),
+            Action::ScrollPageDown => self.scroll_focused_page(1),
+            Action::ScrollLines(lines) => self.scroll_focused(lines),
+            Action::ScrollTop => self.scroll_focused_top(),
+            Action::ScrollBottom => self.scroll_focused_bottom(),
             Action::IncreaseFontSize(step) => self.set_font_size(self.ui.font_size() + step),
             Action::DecreaseFontSize(step) => self.set_font_size(self.ui.font_size() - step),
             Action::ResetFontSize => self.set_font_size(self.config.font_size),
+            Action::NewTab => self.new_tab(),
+            Action::CloseSurface => self.close_focused_surface(),
+            Action::NewSplit(axis) => self.new_split(axis),
+            Action::GotoSplit(direction) => self.goto_split(direction),
+            Action::ResizeSplit(direction, cells) => self.resize_split(direction, cells),
+            Action::ToggleSplitZoom => {
+                self.workspace.toggle_zoom();
+                self.apply_layout();
+                self.refresh();
+            }
+            Action::GotoTab(number) => {
+                if self.workspace.goto_tab(number) {
+                    self.after_tab_change();
+                }
+            }
+            Action::LastTab => {
+                if self.workspace.last_tab() {
+                    self.after_tab_change();
+                }
+            }
+            Action::NextTab => {
+                if self.workspace.next_tab() {
+                    self.after_tab_change();
+                }
+            }
+            Action::PreviousTab => {
+                if self.workspace.previous_tab() {
+                    self.after_tab_change();
+                }
+            }
             Action::Quit => self.quit = true,
         }
+    }
+
+    fn new_tab(&mut self) {
+        self.workspace.new_tab();
+        self.apply_layout();
+        if self.workspace.tab_count() == 0 {
+            self.quit = true;
+            return;
+        }
+        self.refresh();
+    }
+
+    fn new_split(&mut self, axis: SplitAxis) {
+        if self.workspace.new_split(axis).is_some() {
+            self.apply_layout();
+            self.refresh();
+        }
+    }
+
+    fn after_tab_change(&mut self) {
+        self.apply_layout();
+        self.refresh();
+    }
+
+    fn goto_split(&mut self, direction: SplitDirection) {
+        let (area, min_width, min_height) = self.split_area();
+        if self.workspace.focus(direction, area, min_width, min_height) {
+            self.refresh();
+        }
+    }
+
+    fn resize_split(&mut self, direction: SplitDirection, cells: u16) {
+        let cell = self.ui.cell_metrics();
+        let amount = cells as u32
+            * match direction {
+                SplitDirection::Left | SplitDirection::Right => cell.cell_width,
+                _ => cell.cell_height,
+            };
+        let (area, min_width, min_height) = self.split_area();
+        if self
+            .workspace
+            .resize(direction, amount, area, min_width, min_height)
+        {
+            self.apply_layout();
+            self.refresh();
+        }
+    }
+
+    fn close_focused_surface(&mut self) {
+        let pane = self.workspace.focused_pane();
+        if !self.confirm_close(pane) {
+            return;
+        }
+        self.close_pane(pane);
+    }
+
+    fn confirm_close(&self, pane: PaneId) -> bool {
+        if !self.config.confirm_close_surface {
+            return true;
+        }
+        let running = self
+            .surfaces
+            .get(&pane)
+            .is_some_and(|surface| !surface.exited);
+        !running || dialog::confirm_close()
+    }
+
+    fn close_pane(&mut self, pane: PaneId) {
+        let effect = self.workspace.close_surface(pane);
+        if !effect.pane_closed {
+            return;
+        }
+        self.close_surface_handle(pane);
+        if effect.window_empty {
+            self.quit = true;
+            return;
+        }
+        self.apply_layout();
+        self.refresh();
+    }
+
+    fn close_tab(&mut self, index: usize) {
+        if index >= self.workspace.tab_count() {
+            return;
+        }
+        let live = self.workspace.tabs()[index]
+            .layout
+            .panes()
+            .iter()
+            .any(|pane| {
+                self.surfaces
+                    .get(pane)
+                    .is_some_and(|surface| !surface.exited)
+            });
+        if self.config.confirm_close_surface && live && !dialog::confirm_close() {
+            return;
+        }
+        let panes = self.workspace.close_tab(index);
+        for pane in panes {
+            self.close_surface_handle(pane);
+        }
+        if self.workspace.tab_count() == 0 {
+            self.quit = true;
+            return;
+        }
+        self.apply_layout();
+        self.refresh();
+    }
+
+    fn close_surface_handle(&mut self, pane: PaneId) {
+        if let Some(mut surface) = self.surfaces.remove(&pane) {
+            let _ = surface.pty.kill();
+        }
+    }
+
+    fn shutdown(&mut self) {
+        for (_, mut surface) in self.surfaces.drain() {
+            let _ = surface.pty.kill();
+        }
+    }
+
+    fn spawn_surface(&mut self, pane: PaneId, cols: u16, rows: u16) -> Result<(), Box<dyn Error>> {
+        let mut session = Session::new(cols, rows)?;
+        session.set_scrollback_lines(self.config.scrollback_lines)?;
+        session.apply_theme(&self.config.theme)?;
+        session.set_cursor(self.config.cursor_style, self.config.cursor_blink)?;
+
+        let system = WinPtySystem;
+        let size = PtySize { cols, rows };
+        let mut pty = match system.spawn(&shell_command(&self.config), size) {
+            Ok(pty) => pty,
+            Err(err) if self.config.command.is_none() => {
+                system.spawn(&fallback_shell(), size).map_err(|_| err)?
+            }
+            Err(err) => return Err(err.into()),
+        };
+        let writer = pty.take_writer()?;
+        session.attach_writer(writer)?;
+
+        let mut reader = pty.try_clone_reader()?;
+        let proxy = self.proxy.clone();
+        std::thread::spawn(move || {
+            let mut buffer = [0u8; 8192];
+            loop {
+                match reader.read(&mut buffer) {
+                    Ok(0) | Err(_) => break,
+                    Ok(count) => {
+                        if proxy
+                            .send_event(UserEvent::Output(pane, buffer[..count].to_vec()))
+                            .is_err()
+                        {
+                            return;
+                        }
+                    }
+                }
+            }
+            let _ = proxy.send_event(UserEvent::Exited(pane));
+        });
+
+        self.surfaces.insert(
+            pane,
+            Surface {
+                session,
+                pty,
+                exited: false,
+            },
+        );
+        Ok(())
+    }
+
+    fn split_area(&self) -> (Rect, u32, u32) {
+        let size = self.window.inner_size();
+        let cell = self.ui.cell_metrics();
+        let area = Rect {
+            x: 0,
+            y: self.strip_height,
+            width: size.width,
+            height: size.height.saturating_sub(self.strip_height),
+        };
+        (area, cell.cell_width * 2, cell.cell_height * 2)
+    }
+
+    fn apply_layout(&mut self) {
+        let size = self.window.inner_size();
+        let tabs = self.workspace.tab_count();
+        self.strip_height = if tabs > 1 {
+            self.ui.tab_bar_height()
+        } else {
+            0
+        };
+        let cell = self.ui.cell_metrics();
+        let area = Rect {
+            x: 0,
+            y: self.strip_height,
+            width: size.width,
+            height: size.height.saturating_sub(self.strip_height),
+        };
+        let min_width = cell.cell_width * 2;
+        let min_height = cell.cell_height * 2;
+        self.pane_rects = self.workspace.visible_rects(area, min_width, min_height);
+        self.tab_rects = if self.strip_height > 0 {
+            tab_rects(size.width, tabs, self.strip_height, self.ui.scale())
+        } else {
+            Vec::new()
+        };
+
+        let rects = self.pane_rects.clone();
+        for (pane, rect) in rects {
+            let (cols, rows) = self.ui.grid_size(rect.width, rect.height);
+            let Some(surface) = self.surfaces.get_mut(&pane) else {
+                if let Err(err) = self.spawn_surface(pane, cols, rows) {
+                    eprintln!("tking: {err}");
+                    self.workspace.close_surface(pane);
+                    self.apply_layout();
+                    return;
+                }
+                continue;
+            };
+            if surface.session.size().ok() == Some((cols, rows)) {
+                continue;
+            }
+            let cell = self.ui.cell_metrics();
+            if let Err(err) = surface
+                .session
+                .resize(cols, rows, cell.cell_width, cell.cell_height)
+            {
+                eprintln!("tking: {err}");
+            }
+            if let Err(err) = surface.pty.resize(PtySize { cols, rows }) {
+                eprintln!("tking: {err}");
+            }
+        }
+    }
+
+    fn refresh(&mut self) {
+        self.dirty = true;
+        self.window.request_redraw();
     }
 
     fn paste_from_clipboard(&mut self) {
@@ -355,7 +638,11 @@ impl State {
             eprintln!("tking: the clipboard holds no text");
             return;
         };
-        match self.session.paste(&text, false) {
+        let pane = self.workspace.focused_pane();
+        let Some(surface) = self.surfaces.get_mut(&pane) else {
+            return;
+        };
+        match surface.session.paste(&text, false) {
             Ok(PasteOutcome::Unsafe) => eprintln!("tking: paste refused, it could run commands"),
             Ok(_) => {}
             Err(err) => eprintln!("tking: {err}"),
@@ -363,17 +650,46 @@ impl State {
     }
 
     fn copy_selection(&mut self) {
-        match self.session.selection_text() {
+        let pane = self.workspace.focused_pane();
+        let Some(surface) = self.surfaces.get_mut(&pane) else {
+            return;
+        };
+        match surface.session.selection_text() {
             Ok(text) if !text.is_empty() => clipboard::write_text(&text),
             Ok(_) => {}
             Err(err) => eprintln!("tking: {err}"),
         }
     }
 
-    fn cell_at(&self, position: PhysicalPosition<f64>) -> (u16, u32) {
-        let size = self.window.inner_size();
-        self.ui
-            .cell_at(position.x, position.y, size.width, size.height)
+    fn pane_at(&self, position: PhysicalPosition<f64>) -> Option<(PaneId, u16, u32)> {
+        let (pane, rect) = self
+            .pane_rects
+            .iter()
+            .find(|(_, rect)| rect.contains(position.x, position.y))?;
+        let (x, y) = self.ui.cell_at(
+            position.x - rect.x as f64,
+            position.y - rect.y as f64,
+            rect.width,
+            rect.height,
+        );
+        Some((*pane, x, y))
+    }
+
+    fn tab_at(&self, position: PhysicalPosition<f64>) -> Option<usize> {
+        if position.y >= self.strip_height as f64 {
+            return None;
+        }
+        self.tab_rects
+            .iter()
+            .position(|rect| rect.contains(position.x, position.y))
+    }
+
+    fn activate_tab(&mut self, index: usize) {
+        if index == self.workspace.active_index() {
+            return;
+        }
+        self.workspace.goto_tab(index + 1);
+        self.after_tab_change();
     }
 
     fn cursor_moved(&mut self, position: PhysicalPosition<f64>) {
@@ -381,27 +697,50 @@ impl State {
         if !self.dragging {
             return;
         }
-        let (x, y) = self.cell_at(position);
+        let Some(pane) = self.press_pane else {
+            return;
+        };
+        let Some((found, x, y)) = self.pane_at(position) else {
+            return;
+        };
+        if found != pane {
+            self.drag_moved = true;
+            return;
+        }
         if (x, y) != self.press_cell {
             self.drag_moved = true;
         }
-        if let Err(err) = self.session.extend_selection(x, y) {
+        let Some(surface) = self.surfaces.get_mut(&pane) else {
+            return;
+        };
+        if let Err(err) = surface.session.extend_selection(x, y) {
             eprintln!("tking: {err}");
             return;
         }
-        self.dirty = true;
-        self.window.request_redraw();
+        self.refresh();
     }
 
     fn mouse_left(&mut self, press: ElementState) {
         match press {
             ElementState::Pressed => {
-                let (x, y) = self.cell_at(self.cursor);
+                if let Some(index) = self.tab_at(self.cursor) {
+                    self.activate_tab(index);
+                    return;
+                }
+                let Some((pane, x, y)) = self.pane_at(self.cursor) else {
+                    return;
+                };
+                if self.workspace.focus_pane(pane) {
+                    self.update_title();
+                }
                 let count = self.next_click_count();
+                let Some(surface) = self.surfaces.get_mut(&pane) else {
+                    return;
+                };
                 let result = match count {
-                    2 => self.session.select_word_at(x, y),
-                    3 => self.session.select_line_at(x, y),
-                    _ => self.session.begin_selection(x, y),
+                    2 => surface.session.select_word_at(x, y),
+                    3 => surface.session.select_line_at(x, y),
+                    _ => surface.session.begin_selection(x, y),
                 };
                 if let Err(err) = result {
                     eprintln!("tking: {err}");
@@ -409,21 +748,33 @@ impl State {
                 self.dragging = count == 1;
                 self.drag_moved = false;
                 self.press_cell = (x, y);
+                self.press_pane = Some(pane);
             }
             ElementState::Released => {
                 let plain_click = self.dragging && !self.drag_moved;
                 self.dragging = false;
-                if plain_click {
-                    if let Err(err) = self.session.clear_selection() {
-                        eprintln!("tking: {err}");
+                if let Some(pane) = self.press_pane.take()
+                    && let Some(surface) = self.surfaces.get_mut(&pane)
+                {
+                    if plain_click {
+                        if let Err(err) = surface.session.clear_selection() {
+                            eprintln!("tking: {err}");
+                        }
+                    } else {
+                        surface.session.end_selection();
                     }
-                } else {
-                    self.session.end_selection();
                 }
             }
         }
-        self.dirty = true;
-        self.window.request_redraw();
+        self.refresh();
+    }
+
+    fn mouse_middle(&mut self, press: ElementState) {
+        if press == ElementState::Pressed
+            && let Some(index) = self.tab_at(self.cursor)
+        {
+            self.close_tab(index);
+        }
     }
 
     fn next_click_count(&mut self) -> u8 {
@@ -449,38 +800,66 @@ impl State {
                 (position.y / self.ui.cell_metrics().cell_height as f64) as isize
             }
         };
-        if lines != 0 {
-            self.scroll_by(-lines);
-        }
-    }
-
-    fn scroll_by(&mut self, delta: isize) {
-        if let Err(err) = self.session.scroll(delta) {
-            eprintln!("tking: {err}");
+        if lines == 0 {
             return;
         }
-        self.dirty = true;
-        self.window.request_redraw();
-    }
-
-    fn scroll_to_top(&mut self) {
-        let offset = match self.session.scrollbar() {
-            Ok(scrollbar) => scrollbar.offset as isize,
-            Err(err) => {
-                eprintln!("tking: {err}");
-                return;
-            }
+        let Some((pane, _, _)) = self.pane_at(self.cursor) else {
+            return;
         };
-        self.scroll_by(-offset);
+        self.scroll_pane(pane, -lines);
     }
 
-    fn scroll_to_bottom(&mut self) {
-        if let Err(err) = self.session.scroll_to_bottom() {
+    fn scroll_focused_page(&mut self, direction: isize) {
+        let pane = self.workspace.focused_pane();
+        let rows = self
+            .surfaces
+            .get(&pane)
+            .and_then(|surface| surface.session.size().ok())
+            .map_or(1, |(_, rows)| rows) as isize;
+        self.scroll_pane(pane, direction * rows);
+    }
+
+    fn scroll_focused(&mut self, delta: isize) {
+        let pane = self.workspace.focused_pane();
+        self.scroll_pane(pane, delta);
+    }
+
+    fn scroll_focused_top(&mut self) {
+        let pane = self.workspace.focused_pane();
+        let offset = match self.surfaces.get(&pane) {
+            Some(surface) => match surface.session.scrollbar() {
+                Ok(scrollbar) => scrollbar.offset as isize,
+                Err(err) => {
+                    eprintln!("tking: {err}");
+                    return;
+                }
+            },
+            None => return,
+        };
+        self.scroll_pane(pane, -offset);
+    }
+
+    fn scroll_focused_bottom(&mut self) {
+        let pane = self.workspace.focused_pane();
+        let Some(surface) = self.surfaces.get_mut(&pane) else {
+            return;
+        };
+        if let Err(err) = surface.session.scroll_to_bottom() {
             eprintln!("tking: {err}");
             return;
         }
-        self.dirty = true;
-        self.window.request_redraw();
+        self.refresh();
+    }
+
+    fn scroll_pane(&mut self, pane: PaneId, delta: isize) {
+        let Some(surface) = self.surfaces.get_mut(&pane) else {
+            return;
+        };
+        if let Err(err) = surface.session.scroll(delta) {
+            eprintln!("tking: {err}");
+            return;
+        }
+        self.refresh();
     }
 
     fn set_font_size(&mut self, font_size: f32) {
@@ -488,16 +867,18 @@ impl State {
             eprintln!("tking: {err}");
             return;
         }
-        self.sync_grid();
-        self.dirty = true;
-        self.window.request_redraw();
+        self.apply_layout();
+        self.refresh();
     }
 
     fn ime_commit(&mut self, text: &str) {
         if text.is_empty() {
             return;
         }
-        if let Err(err) = self.session.write(text.as_bytes()) {
+        let pane = self.workspace.focused_pane();
+        if let Some(surface) = self.surfaces.get_mut(&pane)
+            && let Err(err) = surface.session.write(text.as_bytes())
+        {
             eprintln!("tking: {err}");
         }
     }
@@ -506,46 +887,31 @@ impl State {
         if let Err(err) = self.gpu.resize(size.width, size.height) {
             eprintln!("tking: {err}");
         }
-        self.sync_grid();
-        self.dirty = true;
-        self.window.request_redraw();
+        self.apply_layout();
+        self.refresh();
     }
 
     fn scale_changed(&mut self, scale_factor: f64) {
         if let Err(err) = self.ui.set_scale(scale_factor as f32) {
             eprintln!("tking: {err}");
         }
-        self.sync_grid();
-        self.dirty = true;
-        self.window.request_redraw();
-    }
-
-    fn sync_grid(&mut self) {
-        let size = self.window.inner_size();
-        let (cols, rows) = self.ui.grid_size(size.width, size.height);
-        if (cols, rows) == (self.cols, self.rows) {
-            return;
-        }
-        self.cols = cols;
-        self.rows = rows;
-        let cell = self.ui.cell_metrics();
-        if let Err(err) = self
-            .session
-            .resize(cols, rows, cell.cell_width, cell.cell_height)
-        {
-            eprintln!("tking: {err}");
-        }
-        if let Err(err) = self.pty.resize(PtySize { cols, rows }) {
-            eprintln!("tking: {err}");
-        }
+        self.apply_layout();
+        self.refresh();
     }
 
     fn redraw(&mut self) {
-        let render_dirty = self
-            .session
-            .render_mut()
-            .map(|render| render.dirty().unwrap_or(true))
-            .unwrap_or(true);
+        let visible: Vec<PaneId> = self.pane_rects.iter().map(|(pane, _)| *pane).collect();
+        let mut render_dirty = false;
+        for pane in &visible {
+            if let Some(surface) = self.surfaces.get_mut(pane) {
+                let dirty = surface
+                    .session
+                    .render_mut()
+                    .map(|render| render.dirty().unwrap_or(true))
+                    .unwrap_or(true);
+                render_dirty |= dirty;
+            }
+        }
         if !self.dirty && !render_dirty {
             return;
         }
@@ -553,13 +919,43 @@ impl State {
         let start = Instant::now();
 
         let size = self.window.inner_size();
-        let scene = match self.ui.build(&mut self.session, size.width, size.height) {
-            Ok(scene) => scene,
-            Err(err) => {
-                eprintln!("tking: {err}");
-                return;
+        let titles: Vec<String> = (0..self.workspace.tab_count())
+            .map(|index| self.tab_title(index))
+            .collect();
+        let tabs = (titles.len() > 1).then(|| TabStrip {
+            titles: &titles,
+            active: self.workspace.active_index(),
+        });
+
+        let scene = {
+            let focused = self.workspace.focused_pane();
+            let rects: HashMap<PaneId, Rect> = self.pane_rects.iter().copied().collect();
+            let mut panes = Vec::with_capacity(self.pane_rects.len());
+            for (pane, surface) in self.surfaces.iter_mut() {
+                if let Some(rect) = rects.get(pane) {
+                    panes.push(PaneView {
+                        id: *pane,
+                        rect: *rect,
+                        session: &mut surface.session,
+                        focused: *pane == focused,
+                    });
+                }
+            }
+            let mut frame = Frame {
+                width: size.width,
+                height: size.height,
+                panes,
+                tabs,
+            };
+            match self.ui.build_frame(&mut frame) {
+                Ok(scene) => scene,
+                Err(err) => {
+                    eprintln!("tking: {err}");
+                    return;
+                }
             }
         };
+
         let built = start.elapsed();
         if let Err(err) = self.gpu.draw(&self.ui, &scene) {
             eprintln!("tking: {err}");
@@ -579,16 +975,36 @@ impl State {
                 scene.glyphs.len()
             );
         }
-        if let Ok(render) = self.session.render_mut() {
-            let _ = render.clean();
+        for pane in &visible {
+            if let Some(surface) = self.surfaces.get_mut(pane)
+                && let Ok(render) = surface.session.render_mut()
+            {
+                let _ = render.clean();
+            }
         }
         self.update_title();
     }
 
+    fn tab_title(&self, index: usize) -> String {
+        let tab = &self.workspace.tabs()[index];
+        let surface = self.surfaces.get(&tab.focused);
+        let mut title = surface
+            .and_then(|surface| surface.session.title())
+            .filter(|title| !title.is_empty())
+            .unwrap_or_else(|| self.config.title.clone());
+        if surface.is_some_and(|surface| surface.exited) {
+            title.push_str(" (exited)");
+        }
+        title
+    }
+
     fn update_title(&mut self) {
         let base = if self.config.title_from_shell {
-            self.session
-                .title()
+            let pane = self.workspace.focused_pane();
+            self.surfaces
+                .get(&pane)
+                .and_then(|surface| surface.session.title())
+                .filter(|title| !title.is_empty())
                 .unwrap_or_else(|| self.config.title.clone())
         } else {
             self.config.title.clone()

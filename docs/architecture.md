@@ -13,7 +13,7 @@
 +-----------------------------------------------------------+
 | crates/core     session logic, no OS APIs                  |
 |   terminal session, input encoding, selection, scrollback, |
-|   version comparison and release manifest                  |
+|   split tree and tab workspace, version comparison         |
 +-----------------------------------------------------------+
 | crates/font     discovery, shaping, glyph atlas            |
 | crates/vt-sys   FFI to libghostty-vt (C ABI)               |
@@ -66,20 +66,34 @@
 
 ## Data flow
 
-1. PTY reader thread receives bytes → `ghostty_terminal_vt_write`.
+1. Every surface has its own PTY and its own reader thread; bytes arrive as
+   `UserEvent::Output(PaneId, bytes)` and go to that pane's session.
 2. Library callbacks (`write_pty`, `bell`, `title_changed`, `pwd_changed`,
    `clipboard_write`) are forwarded to the session.
-3. The frame loop calls `ghostty_render_state_update` and checks the dirty
-   flag; a clean snapshot skips the frame.
+3. The frame loop calls `ghostty_render_state_update` on every visible pane
+   and checks the dirty flag; a clean frame skips the swap chain.
 4. `crates/ui` groups each row's cells into style runs, shapes each run with
    `Shaper`, rasterizes new glyphs into `GlyphAtlas`, and emits a `Scene`:
    background color, solid quads (cell backgrounds, cursor, decorations) and
-   glyph quads `(x, y, u, v, w, h, color)` in physical pixels.
+   glyph quads `(x, y, u, v, w, h, color)` in physical pixels. Panes are
+   translated into their rectangles and the tab strip is drawn from the same
+   font and atlas.
 5. `crates/app` uploads the atlas when its version changes, maps the scene
    into vertex buffers and presents the swap chain.
 6. Window events (keys, mouse, focus, paste) are encoded and written to the
-   PTY; actions (`new_window`, `paste_from_clipboard`, …) are handled by the
-   session.
+   focused pane's PTY; actions (tabs, splits, paste, scroll, …) are handled by
+   `crates/app` against the `Workspace`.
+
+## Tabs and splits
+
+`crates/core/src/layout.rs` holds the pane tree: a `SplitTree` of leaves and
+binary splits (axis, ratio), and a `Workspace` of `Tab`s with a focused pane
+and a pane-id allocator. It computes pane rectangles for an area with a
+minimum size, geometric focus, split resizing (the nearest ancestor on the
+matching axis, clamped by the minimum) and the zoomed view. `crates/app` maps
+`PaneId` to a `Surface { Session, Pty, exited }` and owns the geometry pass:
+one layout pass sizes the strip (two or more tabs), divides the area and
+resizes every visible pane's session and pty.
 
 ## Input
 
@@ -90,7 +104,10 @@
 - `Session::key` syncs the `KeyEncoder` from the terminal and encodes, so the
   program's cursor-key, `modifyOtherKeys` and Kitty keyboard state decide the
   bytes. Bindings from the config are resolved before encoding; a bound chord
-  never reaches the program.
+  never reaches the program, and keys go to the focused pane only.
+- A left click focuses the pane under the pointer before starting a selection;
+  the tab strip is hit-tested first (left activates, middle closes). The wheel
+  scrolls the pane under the pointer.
 - IME composition is enabled with `set_ime_allowed(true)`; `Ime::Commit` text
   is written to the pty as literal input.
 - Paste reads the clipboard in `crates/app` and goes through
@@ -115,10 +132,12 @@
 
 `crates/core` parses a Ghostty-syntax subset (`font-size`,
 `window-padding-x/y`, `scrollback-lines`, `title`, `title-from-shell`,
-`keybind = mods+key=action`) into a `Config`; `crates/app` reads
-`%APPDATA%\tking\config`, reports bad lines on stderr, and applies font size,
-padding and scrollback at startup. Font-size bindings reload the font and
-atlas at runtime.
+`confirm-close-surface`, `keybind = mods+key=action`) into a `Config`;
+`crates/app` reads `%APPDATA%\tking\config`, reports bad lines on stderr, and
+applies font size, padding and scrollback at startup. Font-size bindings
+reload the font and atlas at runtime. Tab and split actions use Ghostty's
+names (`new_tab`, `new_split:right`, `goto_split:down`, `resize_split:right,10`,
+`toggle_split_zoom`, `goto_tab:2`, …).
 
 ## Release and updates
 
@@ -160,10 +179,10 @@ macOS/Linux backend (M7/M8) consumes the same `Scene`.
 
 ## Threading
 
-- UI thread: window events, the `Session` (its callbacks are `!Send`), scene
-  building and the D3D11 device.
-- PTY reader thread: one per terminal; it forwards output chunks to the UI
-  thread through the winit event-loop proxy.
+- UI thread: window events, every `Session` (their callbacks are `!Send`),
+  scene building and the D3D11 device.
+- PTY reader thread: one per surface; it forwards output chunks tagged with
+  the pane id to the UI thread through the winit event-loop proxy.
 - A render thread can be added later; the render-state snapshot is the seam.
 
 ## Vendor strategy

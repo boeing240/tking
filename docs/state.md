@@ -5,8 +5,9 @@
 
 ## Goal
 
-M9 — Tabs and splits: a tab strip and a split tree with per-surface sessions,
-focus/resize/zoom, tab titles and keybinds. The Ghostty gap analysis and the
+M10 — Search, links, clipboard: a find bar over the scrollback with match
+highlights and next/prev, OSC 8 hyperlinks with Ctrl+Click, and OSC 52
+read/write behind a consent policy. The Ghostty gap analysis and the
 milestones after it are in `docs/plans/ghostty-parity.md`.
 
 ## Done
@@ -195,17 +196,75 @@ milestones after it are in `docs/plans/ghostty-parity.md`.
     fresh install and a machine without a config file render the same as the
     tuned local config, instead of the old 14 px.
 
+- [x] **M9**: tabs and splits (ADR 0014)
+  - `tking_core::layout`: `PaneId`, `SplitTree` (axis, ratio, minimum sizes,
+    directional focus, split resize) and `Workspace` (tabs, focus, zoom,
+    close effects) with unit tests; no OS API.
+  - `crates/ui::frame`: `Frame`/`PaneView`/`TabStrip` and
+    `Ui::build_frame`, which draws every pane at its rectangle and the tab
+    strip from the shared glyph atlas; `Ui::build` stays as the one-pane
+    wrapper. Scene tests pin pane containment, the single focused cursor and
+    tab-title placement.
+  - Config actions `new_tab`, `close_surface`, `new_split:right|down`,
+    `goto_split:…`, `resize_split:dir,cells`, `toggle_split_zoom`,
+    `goto_tab:N`, `last_tab`, `previous_tab`, `next_tab`, plus
+    `confirm-close-surface`; default chords follow Ghostty's non-macOS set
+    except `alt+shift+arrows` for resizing, because Windows owns
+    `Win+Ctrl+Shift+arrows`.
+  - App: one `Surface { Session, Pty, exited }` per pane, one reader thread
+    per pty, `UserEvent::Output(PaneId, …)`, one layout pass that resizes
+    every visible session and pty, tab-strip and pane hit-testing,
+    middle-click tab close, `MessageBoxW` confirmation, `(exited)` titles.
+  - Verified: fmt, clippy `-D warnings` and `cargo test --workspace` green;
+    window captures show two tabs with the active one connected to the
+    terminal (pixel check: 40,42,54 active vs 57,58,69 strip), a 2x2 split,
+    zoom, focus moved to the left pane, a resized split with both grids
+    reflowed, pane close (tab stays), tab close (strip disappears) and the
+    app exiting after the last surface closes. Synthetic chords do not reach
+    the window in this session (`foreground=0`, disconnected input desktop),
+    so the visual pass drove the same methods through a temporary debug hook
+    that was removed before the commit; the chords still need a manual check.
+
 ## In progress
 
-None. M9 is next.
+None. M10 is next.
 
 ## Next step
 
-M9: write `docs/plans/m9.md` (tab strip and split tree, per-surface sessions,
-focus/resize/zoom, tab titles and keybinds) from the gap analysis, then
-implement it.
+M10: write `docs/plans/m10.md` (find bar, OSC 8 links, OSC 52 consent policy)
+from the gap analysis, then implement it.
+
+## Next step
+
+M10: write `docs/plans/m10.md` (find bar, OSC 8 links, OSC 52 consent policy)
+from the gap analysis, then implement it.
 
 ## Pitfalls / notes
+
+- A tab strip takes `30 * scale` physical pixels at the top only when there
+  is more than one tab; each pane keeps the configured padding inside its
+  rectangle, so neighbors are separated by `2 * padding`.
+- `Workspace::visible_rects` returns one full-area rect when zoomed; hidden
+  tabs and zoomed-out panes keep their old grid size until the next layout
+  pass (tab switch, unzoom, window resize, font change).
+- The glyph atlas is shared by all panes and the tab strip: an overflow
+  clears it and rebuilds the whole frame, never one pane, or earlier panes'
+  UVs go stale.
+- `HashMap<PaneId, Surface>` cannot hand out several `&mut Session`s through
+  `get_mut` in a loop; build the frame from `iter_mut()` filtered by the
+  visible rects.
+- Keys go to the focused pane only; mouse presses focus the pane under the
+  pointer before starting a selection, and the wheel scrolls that pane.
+- `close_surface` closes the pane, then its tab, then the window; a live
+  child asks through `MessageBoxW` (`confirm-close-surface = true`). A child
+  that exits on its own keeps its pane with `(exited)` in the tab title.
+- Ghostty resizes splits with `ctrl+shift+super+arrows`; Windows consumes
+  `Win+Ctrl+Shift+arrows` for virtual desktops, so tking uses
+  `alt+shift+arrows`.
+- Synthetic input does not reach the window in this session (`foreground=0`,
+  the input desktop is disconnected). The M9 window pass used a temporary
+  `TKING_ACTIONS` debug hook calling the same methods as the keybindings; it
+  was removed before the commit. Real chords still need a manual check.
 
 - `font-size` is in logical pixels, while Windows Terminal's `size` is in
   points: WT's default 12 pt is 16 px at 96 DPI. tking now defaults to
@@ -381,17 +440,20 @@ implement it.
 ## Files touched
 
 - `crates/core/`: `src/theme.rs`, `src/session.rs`, `src/input.rs`,
-  `src/config.rs`, `src/pty.rs`, `tests/kitty_keys.rs`
+  `src/config.rs`, `src/layout.rs`, `src/pty.rs`, `tests/kitty_keys.rs`
 - `crates/vt-sys/`: `src/ffi.rs`, `src/key.rs`
 - `crates/pty/`: `tests/e2e.rs`
 - `crates/app/`: `src/app.rs`, `src/input.rs`, `src/d3d11.rs`,
-  `src/titlebar.rs`, `src/icon.rs`, `src/lib.rs`, `Cargo.toml`
-- `crates/ui/`: `src/lib.rs`, `tests/scene.rs`
+  `src/titlebar.rs`, `src/icon.rs`, `src/dialog.rs`, `src/lib.rs`,
+  `Cargo.toml`
+- `crates/ui/`: `src/lib.rs`, `src/frame.rs`, `tests/scene.rs`
 - `crates/font/`: `src/atlas.rs`
 - `crates/app/`: `src/app.rs`, `src/d3d11.rs`, `src/titlebar.rs`,
   `src/icon.rs`, `src/lib.rs`, `Cargo.toml`
 - `xtask/`: `src/main.rs`, `src/package.rs`, `src/icon.rs`, `Cargo.toml`
 - `assets/tking.ico`, `assets/make-icon.ps1`
 - `docs/decisions/0012-window-identity.md`,
-  `docs/decisions/0013-frame-cost.md`, `docs/plans/m8-window-chrome.md`,
+  `docs/decisions/0013-frame-cost.md`,
+  `docs/decisions/0014-tabs-and-splits.md`,
+  `docs/plans/m8-window-chrome.md`, `docs/plans/m9.md`,
   `docs/state.md`, `docs/ROADMAP.md`, `README.md`

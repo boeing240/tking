@@ -13,7 +13,7 @@ Ordered milestones. Each one must leave the repository in a buildable state.
 | M6 | Windows release | done | Installer, signed binary, auto-update check; CI on GitHub Actions |
 | M7 | Appearance | done | Built-in popular themes with a good default, configurable colors, fonts and cursor; dark title bar |
 | M8 | Window chrome | done | App icon in the exe, taskbar and shortcut; `tking` as the window title; themed caption colors and rounded corners |
-| M9 | Tabs and splits | planned | Tab strip and split tree with per-surface sessions, focus/resize/zoom, tab titles, full tab/split keybinds |
+| M9 | Tabs and splits | done | Tab strip and split tree with per-surface sessions, focus/resize/zoom, tab titles, full tab/split keybinds |
 | M10 | Search, links, clipboard | planned | Scrollback search with highlights; OSC 8 links with Ctrl+Click; OSC 52 behind a consent policy |
 | M11 | Shell integration | planned | PowerShell OSC 133 prompt marks, command status, click-to-move cursor, notifications, taskbar progress |
 | M12 | Typography and graphics | planned | Ligatures, font features and fallbacks, bold/italic faces, emoji and grapheme clustering, Kitty graphics |
@@ -68,6 +68,13 @@ on top of the themed caption — see ADR 0012.
 M8–M14 come from the Ghostty gap analysis in `docs/plans/ghostty-parity.md`:
 the order is window identity, tabs/splits, search/links/clipboard, shell
 integration, typography/graphics, configuration depth and desktop extras.
+
+M9 closed with a pure-geometry split tree and tab workspace in
+`crates/core/src/layout.rs`, one surface (session + pty + reader thread) per
+pane in `crates/app`, a single scene per frame with panes at their rectangles
+and a tab strip above them (`crates/ui::frame`), Ghostty-compatible tab and
+split actions, and a close policy that confirms before killing a running
+child — see ADR 0014 and `docs/plans/m9.md`.
 
 ## Backlog
 

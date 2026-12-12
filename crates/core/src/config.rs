@@ -8,6 +8,7 @@ use tking_vt_sys::{
     GhosttyKey, GhosttyMods, Rgb,
 };
 
+use crate::layout::{SplitAxis, SplitDirection};
 use crate::pty::CommandSpec;
 use crate::session::DEFAULT_SCROLLBACK_LINES;
 use crate::theme::{self, Theme};
@@ -38,6 +39,16 @@ pub enum Action {
     IncreaseFontSize(f32),
     DecreaseFontSize(f32),
     ResetFontSize,
+    NewTab,
+    CloseSurface,
+    NewSplit(SplitAxis),
+    GotoSplit(SplitDirection),
+    ResizeSplit(SplitDirection, u16),
+    ToggleSplitZoom,
+    GotoTab(usize),
+    LastTab,
+    NextTab,
+    PreviousTab,
     Quit,
 }
 
@@ -68,6 +79,8 @@ pub struct Config {
     pub theme: Theme,
     pub cursor_style: CursorStyle,
     pub cursor_blink: bool,
+    /// Ask before closing a surface whose child is still running.
+    pub confirm_close_surface: bool,
     pub bindings: Vec<Binding>,
 }
 
@@ -92,6 +105,7 @@ impl Default for Config {
             theme: theme::builtin(theme::DEFAULT_THEME).expect("the default theme exists"),
             cursor_style: CursorStyle::Bar,
             cursor_blink: false,
+            confirm_close_surface: true,
             bindings: default_bindings(),
         }
     }
@@ -169,6 +183,9 @@ impl Config {
                     parse_cursor_style(value).map(|style| config.cursor_style = style)
                 }
                 "cursor-blink" => parse_bool(value).map(|blink| config.cursor_blink = blink),
+                "confirm-close-surface" => {
+                    parse_bool(value).map(|confirm| config.confirm_close_surface = confirm)
+                }
                 "keybind" => apply_keybind(&mut config, value),
                 _ => Err(format!("unknown setting `{name}`")),
             };
@@ -393,9 +410,62 @@ fn parse_action(action: &str) -> Result<Action, String> {
         ("increase_font_size", argument) => Ok(Action::IncreaseFontSize(parse_step(argument)?)),
         ("decrease_font_size", argument) => Ok(Action::DecreaseFontSize(parse_step(argument)?)),
         ("reset_font_size", None) => Ok(Action::ResetFontSize),
+        ("new_tab", None) => Ok(Action::NewTab),
+        ("close_surface", None) => Ok(Action::CloseSurface),
+        ("new_split", argument) => parse_split_axis(argument).map(Action::NewSplit),
+        ("goto_split", Some(direction)) => parse_split_direction(direction).map(Action::GotoSplit),
+        ("resize_split", Some(argument)) => parse_resize(argument),
+        ("toggle_split_zoom", None) => Ok(Action::ToggleSplitZoom),
+        ("goto_tab", Some(number)) => number
+            .parse()
+            .map(Action::GotoTab)
+            .map_err(|_| format!("`{number}` is not a tab number")),
+        ("last_tab", None) => Ok(Action::LastTab),
+        ("next_tab", None) => Ok(Action::NextTab),
+        ("previous_tab", None) => Ok(Action::PreviousTab),
         ("quit", None) => Ok(Action::Quit),
         (other, _) => Err(format!("unknown action `{other}`")),
     }
+}
+
+fn parse_split_axis(argument: Option<&str>) -> Result<SplitAxis, String> {
+    match argument {
+        None | Some("right") => Ok(SplitAxis::Horizontal),
+        Some("down") => Ok(SplitAxis::Vertical),
+        Some(other) => Err(format!("`{other}` is not right or down")),
+    }
+}
+
+fn parse_split_direction(value: &str) -> Result<SplitDirection, String> {
+    match value {
+        "left" => Ok(SplitDirection::Left),
+        "right" => Ok(SplitDirection::Right),
+        "up" => Ok(SplitDirection::Up),
+        "down" => Ok(SplitDirection::Down),
+        "previous" => Ok(SplitDirection::Previous),
+        "next" => Ok(SplitDirection::Next),
+        other => Err(format!(
+            "`{other}` is not left, right, up, down, previous or next"
+        )),
+    }
+}
+
+fn parse_resize(value: &str) -> Result<Action, String> {
+    let (direction, cells) = value
+        .split_once(',')
+        .ok_or_else(|| format!("`{value}` is not direction,cells"))?;
+    let direction = parse_split_direction(direction.trim())?;
+    if matches!(direction, SplitDirection::Previous | SplitDirection::Next) {
+        return Err(format!("`{value}` has no direction to resize"));
+    }
+    let cells: u16 = cells
+        .trim()
+        .parse()
+        .map_err(|_| format!("`{cells}` is not a cell count"))?;
+    if cells == 0 {
+        return Err(format!("`{value}` needs at least one cell"));
+    }
+    Ok(Action::ResizeSplit(direction, cells))
 }
 
 fn parse_step(argument: Option<&str>) -> Result<f32, String> {
@@ -492,53 +562,78 @@ fn parse_key(name: &str) -> Option<GhosttyKey> {
 /// the actions tking implements.
 pub fn default_bindings() -> Vec<Binding> {
     use GhosttyKey::*;
+    let ctrl = GHOSTTY_MODS_CTRL;
+    let shift = GHOSTTY_MODS_SHIFT;
+    let alt = GHOSTTY_MODS_ALT;
     vec![
-        Binding {
-            mods: GHOSTTY_MODS_CTRL | GHOSTTY_MODS_SHIFT,
-            key: C,
-            action: Action::Copy,
-        },
-        Binding {
-            mods: GHOSTTY_MODS_CTRL,
-            key: Insert,
-            action: Action::Copy,
-        },
-        Binding {
-            mods: GHOSTTY_MODS_CTRL | GHOSTTY_MODS_SHIFT,
-            key: V,
-            action: Action::Paste,
-        },
-        Binding {
-            mods: GHOSTTY_MODS_SHIFT,
-            key: Insert,
-            action: Action::Paste,
-        },
-        Binding {
-            mods: GHOSTTY_MODS_SHIFT,
-            key: PageUp,
-            action: Action::ScrollPageUp,
-        },
-        Binding {
-            mods: GHOSTTY_MODS_SHIFT,
-            key: PageDown,
-            action: Action::ScrollPageDown,
-        },
-        Binding {
-            mods: GHOSTTY_MODS_CTRL | GHOSTTY_MODS_SHIFT,
-            key: Home,
-            action: Action::ScrollTop,
-        },
-        Binding {
-            mods: GHOSTTY_MODS_CTRL | GHOSTTY_MODS_SHIFT,
-            key: End,
-            action: Action::ScrollBottom,
-        },
-        Binding {
-            mods: GHOSTTY_MODS_CTRL | GHOSTTY_MODS_SHIFT,
-            key: Q,
-            action: Action::Quit,
-        },
+        bind(ctrl | shift, C, Action::Copy),
+        bind(ctrl, Insert, Action::Copy),
+        bind(ctrl | shift, V, Action::Paste),
+        bind(shift, Insert, Action::Paste),
+        bind(shift, PageUp, Action::ScrollPageUp),
+        bind(shift, PageDown, Action::ScrollPageDown),
+        bind(ctrl | shift, Home, Action::ScrollTop),
+        bind(ctrl | shift, End, Action::ScrollBottom),
+        bind(ctrl | shift, T, Action::NewTab),
+        bind(ctrl | shift, W, Action::CloseSurface),
+        bind(ctrl | shift, O, Action::NewSplit(SplitAxis::Horizontal)),
+        bind(ctrl | shift, E, Action::NewSplit(SplitAxis::Vertical)),
+        bind(
+            ctrl | alt,
+            ArrowLeft,
+            Action::GotoSplit(SplitDirection::Left),
+        ),
+        bind(
+            ctrl | alt,
+            ArrowRight,
+            Action::GotoSplit(SplitDirection::Right),
+        ),
+        bind(ctrl | alt, ArrowUp, Action::GotoSplit(SplitDirection::Up)),
+        bind(
+            ctrl | alt,
+            ArrowDown,
+            Action::GotoSplit(SplitDirection::Down),
+        ),
+        bind(ctrl, Tab, Action::NextTab),
+        bind(ctrl | shift, Tab, Action::PreviousTab),
+        bind(ctrl | shift, ArrowLeft, Action::PreviousTab),
+        bind(ctrl | shift, ArrowRight, Action::NextTab),
+        bind(
+            alt | shift,
+            ArrowLeft,
+            Action::ResizeSplit(SplitDirection::Left, 10),
+        ),
+        bind(
+            alt | shift,
+            ArrowRight,
+            Action::ResizeSplit(SplitDirection::Right, 10),
+        ),
+        bind(
+            alt | shift,
+            ArrowUp,
+            Action::ResizeSplit(SplitDirection::Up, 10),
+        ),
+        bind(
+            alt | shift,
+            ArrowDown,
+            Action::ResizeSplit(SplitDirection::Down, 10),
+        ),
+        bind(ctrl | shift, Enter, Action::ToggleSplitZoom),
+        bind(alt, Digit1, Action::GotoTab(1)),
+        bind(alt, Digit2, Action::GotoTab(2)),
+        bind(alt, Digit3, Action::GotoTab(3)),
+        bind(alt, Digit4, Action::GotoTab(4)),
+        bind(alt, Digit5, Action::GotoTab(5)),
+        bind(alt, Digit6, Action::GotoTab(6)),
+        bind(alt, Digit7, Action::GotoTab(7)),
+        bind(alt, Digit8, Action::GotoTab(8)),
+        bind(alt, Digit9, Action::LastTab),
+        bind(ctrl | shift, Q, Action::Quit),
     ]
+}
+
+fn bind(mods: GhosttyMods, key: GhosttyKey, action: Action) -> Binding {
+    Binding { mods, key, action }
 }
 
 #[cfg(test)]
@@ -721,6 +816,137 @@ window-padding-y = 3
             config.action_for(GhosttyKey::V, GHOSTTY_MODS_CTRL | GHOSTTY_MODS_SHIFT),
             Some(Action::Copy)
         );
+    }
+
+    #[test]
+    fn tab_and_split_actions_parse_with_ghostty_spellings() {
+        let text = "\
+keybind = ctrl+shift+t=new_tab
+keybind = ctrl+shift+w=close_surface
+keybind = ctrl+shift+o=new_split:right
+keybind = ctrl+shift+e=new_split:down
+keybind = ctrl+alt+left=goto_split:left
+keybind = ctrl+alt+right=goto_split:right
+keybind = ctrl+alt+up=goto_split:up
+keybind = ctrl+alt+down=goto_split:down
+keybind = ctrl+shift+enter=toggle_split_zoom
+keybind = alt+shift+right=resize_split:right,10
+keybind = alt+1=goto_tab:1
+keybind = alt+9=last_tab
+keybind = ctrl+tab=next_tab
+keybind = ctrl+shift+tab=previous_tab
+";
+        let (config, errors) = Config::parse(text);
+        assert!(errors.is_empty(), "{errors:?}");
+
+        let ctrl_shift = GHOSTTY_MODS_CTRL | GHOSTTY_MODS_SHIFT;
+        let ctrl_alt = GHOSTTY_MODS_CTRL | GHOSTTY_MODS_ALT;
+        assert_eq!(
+            config.action_for(GhosttyKey::T, ctrl_shift),
+            Some(Action::NewTab)
+        );
+        assert_eq!(
+            config.action_for(GhosttyKey::W, ctrl_shift),
+            Some(Action::CloseSurface)
+        );
+        assert_eq!(
+            config.action_for(GhosttyKey::O, ctrl_shift),
+            Some(Action::NewSplit(SplitAxis::Horizontal))
+        );
+        assert_eq!(
+            config.action_for(GhosttyKey::E, ctrl_shift),
+            Some(Action::NewSplit(SplitAxis::Vertical))
+        );
+        assert_eq!(
+            config.action_for(GhosttyKey::ArrowLeft, ctrl_alt),
+            Some(Action::GotoSplit(SplitDirection::Left))
+        );
+        assert_eq!(
+            config.action_for(GhosttyKey::ArrowDown, ctrl_alt),
+            Some(Action::GotoSplit(SplitDirection::Down))
+        );
+        assert_eq!(
+            config.action_for(GhosttyKey::Enter, ctrl_shift),
+            Some(Action::ToggleSplitZoom)
+        );
+        assert_eq!(
+            config.action_for(
+                GhosttyKey::ArrowRight,
+                GHOSTTY_MODS_ALT | GHOSTTY_MODS_SHIFT
+            ),
+            Some(Action::ResizeSplit(SplitDirection::Right, 10))
+        );
+        assert_eq!(
+            config.action_for(GhosttyKey::Digit1, GHOSTTY_MODS_ALT),
+            Some(Action::GotoTab(1))
+        );
+        assert_eq!(
+            config.action_for(GhosttyKey::Digit9, GHOSTTY_MODS_ALT),
+            Some(Action::LastTab)
+        );
+        assert_eq!(
+            config.action_for(GhosttyKey::Tab, GHOSTTY_MODS_CTRL),
+            Some(Action::NextTab)
+        );
+        assert_eq!(
+            config.action_for(GhosttyKey::Tab, ctrl_shift),
+            Some(Action::PreviousTab)
+        );
+    }
+
+    #[test]
+    fn the_tab_and_split_defaults_are_bound() {
+        let config = Config::default();
+        let ctrl_shift = GHOSTTY_MODS_CTRL | GHOSTTY_MODS_SHIFT;
+        let ctrl_alt = GHOSTTY_MODS_CTRL | GHOSTTY_MODS_ALT;
+        assert_eq!(
+            config.action_for(GhosttyKey::T, ctrl_shift),
+            Some(Action::NewTab)
+        );
+        assert_eq!(
+            config.action_for(GhosttyKey::W, ctrl_shift),
+            Some(Action::CloseSurface)
+        );
+        assert_eq!(
+            config.action_for(GhosttyKey::ArrowRight, ctrl_alt),
+            Some(Action::GotoSplit(SplitDirection::Right))
+        );
+        assert_eq!(
+            config.action_for(GhosttyKey::Digit3, GHOSTTY_MODS_ALT),
+            Some(Action::GotoTab(3))
+        );
+        assert_eq!(
+            config.action_for(GhosttyKey::ArrowLeft, GHOSTTY_MODS_ALT | GHOSTTY_MODS_SHIFT),
+            Some(Action::ResizeSplit(SplitDirection::Left, 10))
+        );
+    }
+
+    #[test]
+    fn bad_tab_and_split_actions_are_reported() {
+        let text = "\
+keybind = ctrl+shift+o=new_split:sideways
+keybind = ctrl+shift+e=resize_split:right
+keybind = ctrl+shift+t=resize_split:previous,10
+keybind = ctrl+shift+t=goto_tab:many
+keybind = ctrl+shift+w=close_surface:all
+";
+        let (config, errors) = Config::parse(text);
+        assert_eq!(errors.len(), 5, "{errors:?}");
+        assert_eq!(
+            config.action_for(GhosttyKey::O, GHOSTTY_MODS_CTRL | GHOSTTY_MODS_SHIFT),
+            Some(Action::NewSplit(SplitAxis::Horizontal)),
+            "a rejected line leaves the default binding in place"
+        );
+    }
+
+    #[test]
+    fn closing_a_surface_confirms_by_default() {
+        let config = Config::default();
+        assert!(config.confirm_close_surface);
+
+        let (config, errors) = Config::parse("confirm-close-surface = false\n");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert!(!config.confirm_close_surface);
     }
 
     #[test]

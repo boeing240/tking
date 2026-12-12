@@ -6,8 +6,8 @@ Ghostty). Windows first, with macOS and Linux planned.
 
 ## Status
 
-M0–M8 are complete: a usable Windows terminal with an installer, an
-update check, themes and a window icon. See
+M0–M9 are complete: a usable Windows terminal with an installer, an
+update check, themes, a window icon, tabs and splits. See
 [`docs/ROADMAP.md`](docs/ROADMAP.md) and
 [`docs/state.md`](docs/state.md).
 
@@ -103,6 +103,33 @@ command = "C:\Program Files\PowerShell\7\pwsh.exe" -NoLogo
 The value is a command line; double quotes keep a path with spaces together.
 If PowerShell cannot start and no `command` is set, tking falls back to
 `cmd.exe`.
+
+## Tabs and splits
+
+`ctrl+shift+t` opens a tab and `ctrl+shift+w` closes the focused surface: its
+pane first, then its tab, then the window. `ctrl+shift+o` splits right,
+`ctrl+shift+e` splits down, `ctrl+alt+arrows` moves focus between panes and
+`alt+shift+arrows` resizes the split. `ctrl+shift+enter` zooms the focused
+pane and back.
+
+| Keys | Action |
+|---|---|
+| `ctrl+shift+t` | new tab |
+| `ctrl+shift+w` | close surface |
+| `ctrl+shift+o` / `ctrl+shift+e` | split right / down |
+| `ctrl+alt+left/right/up/down` | focus a split |
+| `alt+shift+left/right/up/down` | resize a split |
+| `ctrl+shift+enter` | toggle split zoom |
+| `ctrl+tab` / `ctrl+shift+tab` | next / previous tab |
+| `ctrl+shift+right` / `ctrl+shift+left` | next / previous tab |
+| `alt+1` … `alt+8`, `alt+9` | tab N, last tab |
+
+A tab is named after the shell's OSC title (truncated to the tab width); a
+surface whose process exited shows `(exited)`. Closing a surface whose
+process still runs asks first; turn that off with
+`confirm-close-surface = false`. Every action is also a `keybind` action
+under Ghostty's name, e.g. `keybind = ctrl+shift+o=new_split:right` or
+`keybind = alt+shift+right=resize_split:right,10`.
 
 ## Layout
 
