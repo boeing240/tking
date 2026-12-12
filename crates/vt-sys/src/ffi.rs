@@ -814,6 +814,118 @@ pub struct GhosttyGridRef {
     pub y: u16,
 }
 
+/// A range of terminal content (`GhosttySelection`).
+#[repr(C)]
+#[derive(Debug, Clone, Copy)]
+pub struct GhosttySelection {
+    pub start: GhosttyGridRef,
+    pub end: GhosttyGridRef,
+    pub rectangle: bool,
+}
+
+/// Options for `ghostty_terminal_select_word`.
+#[repr(C)]
+#[derive(Debug, Clone, Copy)]
+pub struct GhosttyTerminalSelectWordOptions {
+    pub size: usize,
+    pub reference: GhosttyGridRef,
+    pub boundary_codepoints: *const u32,
+    pub boundary_codepoints_len: usize,
+}
+
+/// Options for `ghostty_terminal_select_line`.
+#[repr(C)]
+#[derive(Debug, Clone, Copy)]
+pub struct GhosttyTerminalSelectLineOptions {
+    pub size: usize,
+    pub reference: GhosttyGridRef,
+    pub whitespace: *const u32,
+    pub whitespace_len: usize,
+    pub semantic_prompt_boundary: bool,
+}
+
+/// A tracked grid reference handle (`GhosttyTrackedGridRef`).
+pub type GhosttyTrackedGridRef = *mut c_void;
+
+/// A formatter handle (`GhosttyFormatter`).
+pub type GhosttyFormatter = *mut c_void;
+
+/// Formatter options (`GhosttyFormatterOption`).
+#[repr(i32)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GhosttyFormatterOption {
+    Invalid = 0,
+    Emit = 1,
+    Unwrap = 2,
+    Trim = 3,
+    Selection = 4,
+    Extras = 5,
+}
+
+/// Formatter output format (`GhosttyFormatterFormat`).
+#[repr(i32)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GhosttyFormatterFormat {
+    Plain = 0,
+    Vt = 1,
+    Html = 2,
+}
+
+/// Scrollbar state for the terminal viewport (`GhosttyTerminalScrollbar`).
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct GhosttyTerminalScrollbar {
+    pub total: u64,
+    pub offset: u64,
+    pub len: u64,
+}
+
+/// Scroll viewport behavior tag (`GhosttyTerminalScrollViewportTag`).
+#[repr(i32)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GhosttyTerminalScrollViewportTag {
+    Top = 0,
+    Bottom = 1,
+    Delta = 2,
+    Row = 3,
+    DeltaPrompt = 4,
+}
+
+/// Scroll viewport value union (`GhosttyTerminalScrollViewportValue`).
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub union GhosttyTerminalScrollViewportValue {
+    pub delta: isize,
+    pub row: usize,
+    pub delta_prompt: isize,
+    pub _padding: [u64; 2],
+}
+
+/// Tagged union for scroll viewport behavior
+/// (`GhosttyTerminalScrollViewport`).
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct GhosttyTerminalScrollViewport {
+    pub tag: GhosttyTerminalScrollViewportTag,
+    pub value: GhosttyTerminalScrollViewportValue,
+}
+
+impl GhosttyTerminalScrollViewport {
+    pub fn delta(delta: isize) -> GhosttyTerminalScrollViewport {
+        GhosttyTerminalScrollViewport {
+            tag: GhosttyTerminalScrollViewportTag::Delta,
+            value: GhosttyTerminalScrollViewportValue { delta },
+        }
+    }
+
+    pub fn bottom() -> GhosttyTerminalScrollViewport {
+        GhosttyTerminalScrollViewport {
+            tag: GhosttyTerminalScrollViewportTag::Bottom,
+            value: GhosttyTerminalScrollViewportValue { delta: 0 },
+        }
+    }
+}
+
 /// Callback type for `GHOSTTY_TERMINAL_OPT_WRITE_PTY`.
 pub type GhosttyTerminalWritePtyFn = Option<
     unsafe extern "C" fn(
@@ -873,11 +985,58 @@ unsafe extern "C" {
         data: GhosttyTerminalData,
         out: *mut c_void,
     ) -> GhosttyResult;
+    pub fn ghostty_terminal_scroll_viewport(
+        terminal: GhosttyTerminal,
+        behavior: GhosttyTerminalScrollViewport,
+    ) -> GhosttyResult;
     pub fn ghostty_terminal_grid_ref(
         terminal: GhosttyTerminal,
         point: GhosttyPoint,
         out_ref: *mut GhosttyGridRef,
     ) -> GhosttyResult;
+    pub fn ghostty_terminal_grid_ref_track(
+        terminal: GhosttyTerminal,
+        point: GhosttyPoint,
+        out_ref: *mut GhosttyTrackedGridRef,
+    ) -> GhosttyResult;
+    pub fn ghostty_tracked_grid_ref_free(reference: GhosttyTrackedGridRef);
+    pub fn ghostty_tracked_grid_ref_snapshot(
+        reference: GhosttyTrackedGridRef,
+        out_ref: *mut GhosttyGridRef,
+    ) -> GhosttyResult;
+    pub fn ghostty_terminal_select_word(
+        terminal: GhosttyTerminal,
+        options: *const GhosttyTerminalSelectWordOptions,
+        out_selection: *mut GhosttySelection,
+    ) -> GhosttyResult;
+    pub fn ghostty_terminal_select_line(
+        terminal: GhosttyTerminal,
+        options: *const GhosttyTerminalSelectLineOptions,
+        out_selection: *mut GhosttySelection,
+    ) -> GhosttyResult;
+    pub fn ghostty_terminal_selection_contains(
+        terminal: GhosttyTerminal,
+        selection: *const GhosttySelection,
+        point: GhosttyPoint,
+        out_contains: *mut bool,
+    ) -> GhosttyResult;
+    pub fn ghostty_formatter_terminal_new(
+        allocator: *const c_void,
+        formatter: *mut GhosttyFormatter,
+        terminal: GhosttyTerminal,
+    ) -> GhosttyResult;
+    pub fn ghostty_formatter_set(
+        formatter: GhosttyFormatter,
+        option: GhosttyFormatterOption,
+        value: *const c_void,
+    ) -> GhosttyResult;
+    pub fn ghostty_formatter_format_buf(
+        formatter: GhosttyFormatter,
+        buf: *mut u8,
+        buf_len: usize,
+        out_written: *mut usize,
+    ) -> GhosttyResult;
+    pub fn ghostty_formatter_free(formatter: GhosttyFormatter);
 
     // grid_ref.h
     pub fn ghostty_grid_ref_cell(

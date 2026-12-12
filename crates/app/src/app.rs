@@ -2,19 +2,24 @@
 
 use std::error::Error;
 use std::io::Read;
+use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
-use tking_core::{CommandSpec, Pty, PtySize, PtySystem, Session};
+use tking_core::{Action, CommandSpec, Config, Pty, PtySize, PtySystem, Session};
 use tking_pty::WinPtySystem;
 use tking_ui::{Ui, UiConfig};
+use tking_vt_sys::PasteOutcome;
 use winit::application::ApplicationHandler;
-use winit::dpi::PhysicalSize;
-use winit::event::WindowEvent;
+use winit::dpi::{PhysicalPosition, PhysicalSize};
+use winit::event::{ElementState, Ime, Modifiers, MouseButton, MouseScrollDelta, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
+use winit::keyboard::ModifiersState;
 use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use winit::window::{Window, WindowId};
 
 use crate::d3d11::SwapChain;
+use crate::{clipboard, input};
 
 const INITIAL_COLS: u16 = 80;
 const INITIAL_ROWS: u16 = 24;
@@ -76,8 +81,23 @@ impl ApplicationHandler<UserEvent> for App {
             WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
                 state.scale_changed(scale_factor);
             }
+            WindowEvent::ModifiersChanged(modifiers) => state.modifiers_changed(modifiers),
+            WindowEvent::KeyboardInput { event, .. } => state.key(event),
+            WindowEvent::CursorMoved { position, .. } => state.cursor_moved(position),
+            WindowEvent::MouseInput {
+                state: press,
+                button: MouseButton::Left,
+                ..
+            } => state.mouse_left(press),
+            WindowEvent::MouseWheel { delta, .. } => state.mouse_wheel(delta),
+            WindowEvent::Ime(Ime::Commit(text)) => state.ime_commit(&text),
+            WindowEvent::Focused(false) => state.modifiers_changed(Modifiers::default()),
             WindowEvent::RedrawRequested => state.redraw(),
             _ => {}
+        }
+        if self.state.as_ref().is_some_and(|state| state.quit) {
+            self.state = None;
+            event_loop.exit();
         }
     }
 }
@@ -91,6 +111,12 @@ struct State {
     cols: u16,
     rows: u16,
     title: Option<String>,
+    mods: ModifiersState,
+    config: Config,
+    quit: bool,
+    cursor: PhysicalPosition<f64>,
+    dragging: bool,
+    click: Option<(Instant, PhysicalPosition<f64>, u8)>,
     dirty: bool,
 }
 
@@ -101,9 +127,13 @@ impl State {
     ) -> Result<State, Box<dyn Error>> {
         let window =
             Arc::new(event_loop.create_window(Window::default_attributes().with_title("tking"))?);
+        window.set_ime_allowed(true);
         let scale = window.scale_factor() as f32;
+        let config = load_config();
         let ui = Ui::new(UiConfig {
             scale,
+            font_size: config.font_size,
+            padding: config.padding,
             ..Default::default()
         })?;
 
@@ -119,6 +149,7 @@ impl State {
         let gpu = SwapChain::new(hwnd, width, height)?;
 
         let mut session = Session::new(INITIAL_COLS, INITIAL_ROWS)?;
+        session.set_scrollback_lines(config.scrollback_lines)?;
         let system = WinPtySystem;
         let mut pty = system.spawn(
             &CommandSpec {
@@ -161,6 +192,12 @@ impl State {
             cols: INITIAL_COLS,
             rows: INITIAL_ROWS,
             title: None,
+            mods: ModifiersState::empty(),
+            config,
+            quit: false,
+            cursor: PhysicalPosition::new(0.0, 0.0),
+            dragging: false,
+            click: None,
             dirty: true,
         })
     }
@@ -172,6 +209,184 @@ impl State {
         }
         self.dirty = true;
         self.window.request_redraw();
+    }
+
+    fn modifiers_changed(&mut self, modifiers: Modifiers) {
+        self.mods = modifiers.state();
+    }
+
+    fn key(&mut self, event: winit::event::KeyEvent) {
+        if event.state == ElementState::Pressed
+            && !event.repeat
+            && let Some(action) = self.binding_for(&event)
+        {
+            self.perform(action);
+            return;
+        }
+        if let Err(err) = self.session.key(&input::key_input(&event, self.mods)) {
+            eprintln!("tking: {err}");
+        }
+    }
+
+    fn binding_for(&self, event: &winit::event::KeyEvent) -> Option<Action> {
+        let key = input::ghostty_key(input::pressed_code(event)?);
+        self.config.action_for(key, input::modifiers(self.mods))
+    }
+
+    fn perform(&mut self, action: Action) {
+        match action {
+            Action::Paste => self.paste_from_clipboard(),
+            Action::Copy => self.copy_selection(),
+            Action::ScrollPageUp => self.scroll_by(-(self.rows as isize)),
+            Action::ScrollPageDown => self.scroll_by(self.rows as isize),
+            Action::ScrollLines(lines) => self.scroll_by(lines),
+            Action::ScrollTop => self.scroll_to_top(),
+            Action::ScrollBottom => self.scroll_to_bottom(),
+            Action::IncreaseFontSize(step) => self.set_font_size(self.ui.font_size() + step),
+            Action::DecreaseFontSize(step) => self.set_font_size(self.ui.font_size() - step),
+            Action::ResetFontSize => self.set_font_size(self.config.font_size),
+            Action::Quit => self.quit = true,
+        }
+    }
+
+    fn paste_from_clipboard(&mut self) {
+        let Some(text) = clipboard::read_text() else {
+            eprintln!("tking: the clipboard holds no text");
+            return;
+        };
+        match self.session.paste(&text, false) {
+            Ok(PasteOutcome::Unsafe) => eprintln!("tking: paste refused, it could run commands"),
+            Ok(_) => {}
+            Err(err) => eprintln!("tking: {err}"),
+        }
+    }
+
+    fn copy_selection(&mut self) {
+        match self.session.selection_text() {
+            Ok(text) if !text.is_empty() => clipboard::write_text(&text),
+            Ok(_) => {}
+            Err(err) => eprintln!("tking: {err}"),
+        }
+    }
+
+    fn cell_at(&self, position: PhysicalPosition<f64>) -> (u16, u32) {
+        let size = self.window.inner_size();
+        self.ui
+            .cell_at(position.x, position.y, size.width, size.height)
+    }
+
+    fn cursor_moved(&mut self, position: PhysicalPosition<f64>) {
+        self.cursor = position;
+        if !self.dragging {
+            return;
+        }
+        let (x, y) = self.cell_at(position);
+        if let Err(err) = self.session.extend_selection(x, y) {
+            eprintln!("tking: {err}");
+            return;
+        }
+        self.dirty = true;
+        self.window.request_redraw();
+    }
+
+    fn mouse_left(&mut self, press: ElementState) {
+        match press {
+            ElementState::Pressed => {
+                let (x, y) = self.cell_at(self.cursor);
+                let count = self.next_click_count();
+                let result = match count {
+                    2 => self.session.select_word_at(x, y),
+                    3 => self.session.select_line_at(x, y),
+                    _ => self.session.begin_selection(x, y),
+                };
+                if let Err(err) = result {
+                    eprintln!("tking: {err}");
+                }
+                self.dragging = count == 1;
+            }
+            ElementState::Released => {
+                self.session.end_selection();
+                self.dragging = false;
+            }
+        }
+        self.dirty = true;
+        self.window.request_redraw();
+    }
+
+    fn next_click_count(&mut self) -> u8 {
+        let now = Instant::now();
+        let repeated = self.click.is_some_and(|(at, position, _)| {
+            now.duration_since(at) < Duration::from_millis(400)
+                && (position.x - self.cursor.x).abs() < 4.0
+                && (position.y - self.cursor.y).abs() < 4.0
+        });
+        let count = if repeated {
+            self.click.map_or(1, |(_, _, count)| count % 3 + 1)
+        } else {
+            1
+        };
+        self.click = Some((now, self.cursor, count));
+        count
+    }
+
+    fn mouse_wheel(&mut self, delta: MouseScrollDelta) {
+        let lines = match delta {
+            MouseScrollDelta::LineDelta(_, y) => (y * 3.0) as isize,
+            MouseScrollDelta::PixelDelta(position) => {
+                (position.y / self.ui.cell_metrics().cell_height as f64) as isize
+            }
+        };
+        if lines != 0 {
+            self.scroll_by(-lines);
+        }
+    }
+
+    fn scroll_by(&mut self, delta: isize) {
+        if let Err(err) = self.session.scroll(delta) {
+            eprintln!("tking: {err}");
+            return;
+        }
+        self.dirty = true;
+        self.window.request_redraw();
+    }
+
+    fn scroll_to_top(&mut self) {
+        let offset = match self.session.scrollbar() {
+            Ok(scrollbar) => scrollbar.offset as isize,
+            Err(err) => {
+                eprintln!("tking: {err}");
+                return;
+            }
+        };
+        self.scroll_by(-offset);
+    }
+
+    fn scroll_to_bottom(&mut self) {
+        if let Err(err) = self.session.scroll_to_bottom() {
+            eprintln!("tking: {err}");
+            return;
+        }
+        self.dirty = true;
+        self.window.request_redraw();
+    }
+
+    fn set_font_size(&mut self, font_size: f32) {
+        if let Err(err) = self.ui.set_font_size(font_size.max(4.0)) {
+            eprintln!("tking: {err}");
+            return;
+        }
+        self.sync_grid();
+        self.dirty = true;
+        self.window.request_redraw();
+    }
+
+    fn ime_commit(&mut self, text: &str) {
+        if text.is_empty() {
+            return;
+        }
+        if let Err(err) = self.session.write(text.as_bytes()) {
+            eprintln!("tking: {err}");
+        }
     }
 
     fn resized(&mut self, size: PhysicalSize<u32>) {
@@ -254,4 +469,22 @@ impl State {
         self.window.set_title(&title);
         self.title = Some(title);
     }
+}
+
+fn load_config() -> Config {
+    let Some(path) = config_path() else {
+        return Config::default();
+    };
+    let Ok(text) = std::fs::read_to_string(&path) else {
+        return Config::default();
+    };
+    let (config, errors) = Config::parse(&text);
+    for error in errors {
+        eprintln!("tking: {}: {error}", path.display());
+    }
+    config
+}
+
+fn config_path() -> Option<PathBuf> {
+    std::env::var_os("APPDATA").map(|dir| PathBuf::from(dir).join("tking").join("config"))
 }

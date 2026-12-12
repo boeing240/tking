@@ -1,6 +1,8 @@
 //! Windows application layer: winit window, D3D11 renderer, PTY wiring.
 
 pub mod app;
+pub mod clipboard;
 pub mod d3d11;
+pub mod input;
 
 pub use app::run;

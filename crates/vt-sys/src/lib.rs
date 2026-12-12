@@ -21,15 +21,22 @@ pub mod ffi;
 pub mod key;
 pub mod mouse;
 pub mod render;
+pub mod selection;
 pub mod terminal;
 
 use std::fmt;
 
-pub use ffi::{GhosttyKey, GhosttyMods, GhosttySgrUnderline};
+pub use ffi::{
+    GHOSTTY_MODS_ALT, GHOSTTY_MODS_CTRL, GHOSTTY_MODS_SHIFT, GHOSTTY_MODS_SUPER, GhosttyKey,
+    GhosttyMods, GhosttyPoint, GhosttySelection, GhosttySgrUnderline,
+};
 pub use key::{KeyAction, KeyEncoder, KeyEvent};
 pub use mouse::{MouseAction, MouseButton, MouseEncoder, MouseEvent, MousePosition, MouseTracking};
 pub use render::{Cursor, CursorStyle, RenderState, Style, StyleColor, StyledCell};
-pub use terminal::{NotifyFn, PasteOutcome, PasteSource, Terminal, TerminalCallbacks, WritePtyFn};
+pub use selection::TrackedRef;
+pub use terminal::{
+    NotifyFn, PasteOutcome, PasteSource, Scrollbar, Terminal, TerminalCallbacks, WritePtyFn,
+};
 
 use ffi::*;
 

@@ -158,6 +158,25 @@ impl Ui {
         Ok(())
     }
 
+    /// Reload the font at a new logical size, discarding the atlas.
+    pub fn set_font_size(&mut self, font_size: f32) -> Result<(), UiError> {
+        if !font_size.is_finite() || font_size <= 0.0 {
+            return Ok(());
+        }
+        let font = Font::from_database(&self.db, self.face, font_size * self.scale)?;
+        self.font = font;
+        self.cell = self.font.cell_metrics();
+        self.font_size = font_size;
+        self.atlas.clear();
+        self.atlas_generation += 1;
+        Ok(())
+    }
+
+    /// Font size in logical pixels at scale 1.0.
+    pub fn font_size(&self) -> f32 {
+        self.font_size
+    }
+
     /// How many whole cells fit in a `width` x `height` physical-pixel area.
     pub fn grid_size(&self, width: u32, height: u32) -> (u16, u16) {
         let inner_w = width.saturating_sub(self.padding * 2).max(1);
@@ -166,6 +185,21 @@ impl Ui {
             (inner_w / self.cell.cell_width).max(1) as u16,
             (inner_h / self.cell.cell_height).max(1) as u16,
         )
+    }
+
+    /// Grid cell under a physical-pixel position, clamped to the grid.
+    pub fn cell_at(&self, x: f64, y: f64, width: u32, height: u32) -> (u16, u32) {
+        let (cols, rows) = self.grid_size(width, height);
+        let cell_w = self.cell.cell_width as f64;
+        let cell_h = self.cell.cell_height as f64;
+        let padding = self.padding as f64;
+        let col = ((x - padding) / cell_w)
+            .floor()
+            .clamp(0.0, (cols - 1) as f64);
+        let row = ((y - padding) / cell_h)
+            .floor()
+            .clamp(0.0, (rows - 1) as f64);
+        (col as u16, row as u32)
     }
 
     /// Build a scene from the session's current render state.
@@ -189,8 +223,9 @@ impl Ui {
     }
 
     fn fill(&mut self, scene: &mut Scene, session: &mut Session) -> Result<bool, UiError> {
+        let (cols, rows) = session.size()?;
+        let selected = session.selection_cells(cols, rows);
         let render = session.render_mut()?;
-        let (_, rows) = render.size()?;
         let default_bg = render.background()?;
         let default_fg = render.foreground()?;
         let palette = render.palette()?;
@@ -209,7 +244,15 @@ impl Ui {
             let mut run: Option<Run> = None;
 
             for (x, cell) in cells.iter().enumerate() {
-                let (_, bg) = resolve_pair(*cell, &palette, default_fg, default_bg);
+                let cell = *cell;
+                let (mut fg, mut bg) = resolve_pair(cell, &palette, default_fg, default_bg);
+                if selected
+                    .get(y as usize * cols as usize + x)
+                    .copied()
+                    .unwrap_or(false)
+                {
+                    std::mem::swap(&mut fg, &mut bg);
+                }
                 if bg != default_bg {
                     scene.solids.push(SolidQuad {
                         x: origin + x as f32 * cell_w,
@@ -222,8 +265,8 @@ impl Ui {
 
                 let key = RunKey {
                     style: cell.style,
-                    fg: cell.fg,
-                    bg: cell.bg,
+                    fg,
+                    bg,
                 };
                 match cell.ch {
                     Some(ch) if run.as_ref().is_some_and(|run| run.key == key) => {
@@ -232,14 +275,7 @@ impl Ui {
                         }
                     }
                     Some(ch) => {
-                        self.flush_run(
-                            scene,
-                            run.take(),
-                            row_top,
-                            &palette,
-                            default_fg,
-                            &mut overflow,
-                        );
+                        self.flush_run(scene, run.take(), row_top, &palette, &mut overflow);
                         run = Some(Run {
                             start: x as u16,
                             key,
@@ -247,25 +283,11 @@ impl Ui {
                         });
                     }
                     None => {
-                        self.flush_run(
-                            scene,
-                            run.take(),
-                            row_top,
-                            &palette,
-                            default_fg,
-                            &mut overflow,
-                        );
+                        self.flush_run(scene, run.take(), row_top, &palette, &mut overflow);
                     }
                 }
             }
-            self.flush_run(
-                scene,
-                run.take(),
-                row_top,
-                &palette,
-                default_fg,
-                &mut overflow,
-            );
+            self.flush_run(scene, run.take(), row_top, &palette, &mut overflow);
         }
 
         if let Some(cursor) = cursor
@@ -284,12 +306,12 @@ impl Ui {
         run: Option<Run>,
         row_top: f32,
         palette: &[Rgb; 256],
-        default_fg: Rgb,
         overflow: &mut bool,
     ) {
         let Some(run) = run else { return };
         let style = run.key.style;
-        let (fg, bg) = resolve_key(run.key, palette, default_fg, scene.background);
+        let fg = run.key.fg;
+        let bg = run.key.bg;
         let cell_w = self.cell.cell_width as f32;
         let baseline = self.cell.baseline as f32;
         let start_x = self.padding as f32 + run.start as f32 * cell_w;
@@ -385,8 +407,8 @@ enum GlyphLookup {
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct RunKey {
     style: Style,
-    fg: Option<Rgb>,
-    bg: Option<Rgb>,
+    fg: Rgb,
+    bg: Rgb,
 }
 
 struct Run {
@@ -415,15 +437,6 @@ fn resolve_pair(
     let mut fg = resolve_color(cell.fg, cell.style.fg(), palette, default_fg);
     let mut bg = resolve_color(cell.bg, cell.style.bg(), palette, default_bg);
     if cell.style.inverse() {
-        std::mem::swap(&mut fg, &mut bg);
-    }
-    (fg, bg)
-}
-
-fn resolve_key(key: RunKey, palette: &[Rgb; 256], default_fg: Rgb, default_bg: Rgb) -> (Rgb, Rgb) {
-    let mut fg = resolve_color(key.fg, key.style.fg(), palette, default_fg);
-    let mut bg = resolve_color(key.bg, key.style.bg(), palette, default_bg);
-    if key.style.inverse() {
         std::mem::swap(&mut fg, &mut bg);
     }
     (fg, bg)

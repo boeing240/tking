@@ -9,7 +9,7 @@ Ordered milestones. Each one must leave the repository in a buildable state.
 | M2 | Shell over ConPTY | done | `crates/pty` launches `pwsh`/`cmd` via ConPTY, streams bytes into the terminal, sends key input; headless test harness |
 | M3 | Fonts | done | Discovery on Windows, shaping, glyph atlas rasterization; cell metrics exposed |
 | M4 | Window + D3D11 | done | winit window, D3D11 renderer (ADR 0008) draws background, cells, cursor; resizing; DPI |
-| M5 | Usable terminal | planned | Keyboard (layout-aware, IME for Cyrillic), selection + copy, paste, scrollback, keybindings, Ghostty-compatible config |
+| M5 | Usable terminal | done | Keyboard (layout-aware, IME for Cyrillic), selection + copy, paste, scrollback, keybindings, Ghostty-compatible config |
 | M6 | Windows release | planned | Installer, signed binary, auto-update check; CI on GitHub Actions |
 | M7 | macOS | planned | Metal renderer, CoreText discovery, app bundle |
 | M8 | Linux | planned | Vulkan or GL renderer, fontconfig discovery, packages |
@@ -35,6 +35,12 @@ M4 closed with `crates/ui` (render state → scene of quads) and `crates/app`
 The renderer test draws into an offscreen texture and reads pixels back; the
 manual run shows the cmd banner, prompt and cursor, and the grid reflows on
 resize — see ADR 0008.
+
+M5 closed with key encoding through the library's `KeyEncoder` (layout text,
+releases, auto-repeat, IME commits), paste through
+`ghostty_terminal_paste`, tracked-ref selection with word/line gestures and
+formatter copy, viewport scrollback, and a Ghostty-syntax config file with
+keybindings — see ADR 0009.
 
 ## Backlog
 

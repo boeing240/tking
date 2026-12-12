@@ -5,9 +5,8 @@
 
 ## Goal
 
-M5 — usable terminal: keyboard (layout-aware, IME for Cyrillic), selection +
-copy, paste, scrollback, keybindings, Ghostty-compatible config. M0–M4 are
-complete.
+M6 — Windows release: installer, signed binary, auto-update check, CI on
+GitHub Actions. M0–M5 are complete.
 
 ## Done
 
@@ -18,32 +17,39 @@ complete.
 - [x] **M2**: shell over ConPTY (ADR 0006)
 - [x] **M3**: fonts (ADR 0007)
 - [x] **M4**: window + D3D11 renderer (ADR 0008)
-  - `crates/ui` (`tking-ui`): render state → `Scene` of solid and glyph quads;
-    style runs, palette/default color resolution, inverse/invisible, bold
-    double draw, underline/strikethrough/overline, block/bar/underline/hollow
-    cursor, atlas overflow rebuild, DPI font reload, `grid_size` from cell
-    metrics and padding.
-  - `crates/app` (`tking-app`, binary `tking`): winit 0.30 event loop; ConPTY
-    reader thread → `EventLoopProxy`; resize → grid recompute → session and
-    pty resize; `ScaleFactorChanged` reloads the font; window title from OSC;
-    dirty-flag frame skipping.
-  - D3D11 backend on `windows` 0.58: flip-discard swap chain, solid and glyph
-    pipelines, R8 atlas texture uploaded per atlas generation, dynamic vertex
-    buffers, WARP fallback, resize via `ResizeBuffers`.
-  - Tests: 6 scene tests (`crates/ui/tests/scene.rs`), 3 offscreen D3D11
-    tests (`crates/app/tests/offscreen.rs`), dirty-flag and resize tests in
-    core/vt-sys.
-  - Manual: the window shows the cmd banner and prompt with a block cursor;
-    shrinking the window reflows the text; title follows cmd.
+- [x] **M5**: usable terminal (ADR 0009)
+  - `crates/vt-sys`: `ghostty_terminal_scroll_viewport` + scrollbar,
+    tracked grid refs (`TrackedRef`), selection install/word/line/contains,
+    formatter text, `terminal_scroll_viewport`; FFI for selection and
+    formatter.
+  - `crates/core`: `KeyInput` + `Session::key` (encoder synced per event),
+    `paste`, `scroll`, `scroll_to_bottom`, `scrollbar`,
+    `set_scrollback_lines`, selection API (`begin/extend/end`, word, line,
+    text, `selection_cells`), and `config` (Ghostty-syntax subset, defaults,
+    binding lookup).
+  - `crates/app`: winit key mapping with logical and numpad-navigation
+    fallbacks, IME commit, Win32 clipboard read/write, wheel and page
+    scrolling, mouse drag/word/line selection, config loading from
+    `%APPDATA%\tking\config`, actions (paste, copy, scroll, font size, quit).
+  - `crates/ui`: selection highlight by inverting resolved cell colors,
+    `cell_at`, `set_font_size`.
+  - Tests: 19 core (keys, paste, scroll, selection, config), 2 clipboard
+    (including a cross-process write), 3 pty e2e (typed keys, Cyrillic paste),
+    6 scene, 3 offscreen D3D11.
+  - Manual: typed `echo hello`, pasted `привет tking` with `Ctrl+Shift+V`,
+    dragged a selection (inverted), copied it with `Ctrl+Insert`, scrolled a
+    `dir /b` listing with the wheel, and ran with a config
+    (`font-size = 18`, `keybind = ctrl+shift+x=copy_to_clipboard`) that
+    resized the grid and remapped copy.
 
 ## In progress
 
-Nothing. M5 has not started.
+Nothing. M6 has not started.
 
 ## Next step
 
-Plan M5: key encoding through `KeyEncoder` (layout-aware, IME), selection and
-clipboard, scrollback paging, keybindings, config file.
+Plan M6: installer (MSIX or WiX), code signing, update check, CI matrix on
+GitHub Actions.
 
 ## Pitfalls / notes
 
@@ -76,13 +82,27 @@ clipboard, scrollback paging, keybindings, config file.
   through `PATH`.
 - `ghostty_terminal_set` option values: USERDATA and every callback are the
   pointer value itself (`(const void*)fn`); sizes/colors are `T*` to the
-  value. Never pass `&local` for the first kind.
+  value. Never pass `&local` for the first kind. `OPT_SELECTION` takes a
+  `GhosttySelection*`.
 - Render-state row iterator: create, then `ghostty_render_state_get(
   ROW_ITERATOR, &iterator)` **before** `next()`.
 - Empty cells have codepoint 0; use `GHOSTTY_CELL_DATA_HAS_TEXT`. A wide
   character's trailing cell is empty, so runs break there.
 - `ghostty_terminal_paste` applies the state-aware safety rule: a line break
   is safe inside bracketed paste (mode 2004) and rejected outside it.
+- `ghostty_tracked_grid_ref_snapshot(ref, out)` takes **no terminal**; passing
+  one shifts the arguments and crashes. Plain grid refs die on the next
+  mutating call, so a drag anchor must be tracked.
+- Selection highlight must swap **resolved** colors: swapping `StyleColor`
+  values does nothing when both are `None` (default fg/bg).
+- `Ctrl+Shift+C` never reaches the window on this machine (the OS or another
+  app eats the key down; `Ctrl+Shift+X` arrives). `Ctrl+Insert` is a default
+  copy binding for that reason.
+- Injected keys (`SendKeys`, `keybd_event` without scan codes) arrive as
+  `PhysicalKey::Unidentified` or as `Numpad0` for Insert; real hardware is
+  fine. Use `keybd_event` with `MapVirtualKey` when scripting the window.
+- IME composition is wired (`set_ime_allowed`, `Ime::Commit`) but no real CJK
+  IME has been run against it.
 - Zig must be **0.17.x**; pass `-Dtarget=x86_64-windows-gnu` as one token.
   Zig 0.17 removed `@cImport` from `zig cc`; write C repros in C, not Zig.
 - `cargo xtask` is a `.cargo/config.toml` alias, not the `cargo-xtask` crate.
@@ -107,14 +127,13 @@ clipboard, scrollback paging, keybindings, config file.
 
 ## Files touched
 
-- `crates/ui/`: `Cargo.toml`, `src/lib.rs`, `src/scene.rs`,
-  `tests/scene.rs`
-- `crates/app/`: `Cargo.toml`, `src/lib.rs`, `src/main.rs`, `src/app.rs`,
-  `src/d3d11.rs`, `src/shaders/solid.hlsl`, `src/shaders/glyph.hlsl`,
-  `tests/offscreen.rs`
-- `crates/core/src/session.rs`, `crates/vt-sys/src/render.rs`,
-  `crates/vt-sys/src/tests.rs`
-- `crates/font/src/atlas.rs` (`clear`)
-- `docs/state.md`, `docs/ROADMAP.md`, `docs/architecture.md`,
-  `docs/decisions/0008-windows-renderer.md`
-- `Cargo.toml`, `Cargo.lock`
+- `crates/vt-sys/`: `src/ffi.rs`, `src/terminal.rs`, `src/selection.rs`,
+  `src/lib.rs`
+- `crates/core/`: `src/input.rs`, `src/config.rs`, `src/session.rs`,
+  `src/lib.rs`
+- `crates/app/`: `src/input.rs`, `src/clipboard.rs`, `src/app.rs`,
+  `src/lib.rs`, `tests/clipboard.rs`, `Cargo.toml`
+- `crates/ui/`: `src/lib.rs`
+- `crates/pty/tests/e2e.rs`
+- `docs/plans/m5.md`, `docs/decisions/0009-input-selection-config.md`,
+  `docs/state.md`, `docs/ROADMAP.md`, `docs/architecture.md`

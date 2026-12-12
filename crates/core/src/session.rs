@@ -3,7 +3,12 @@
 use std::io::{self, Write};
 use std::sync::{Arc, Mutex};
 
-use tking_vt_sys::{RenderState, Result, Terminal, TerminalCallbacks};
+use tking_vt_sys::{
+    GhosttyPoint, GhosttySelection, KeyEncoder, KeyEvent, PasteOutcome, RenderState, Result,
+    Terminal, TerminalCallbacks, TrackedRef,
+};
+
+use crate::input::KeyInput;
 
 /// Default scrollback kept by a session.
 pub const DEFAULT_SCROLLBACK_LINES: usize = 10_000;
@@ -12,6 +17,8 @@ pub const DEFAULT_SCROLLBACK_LINES: usize = 10_000;
 pub struct Session {
     terminal: Terminal,
     render: RenderState,
+    encoder: KeyEncoder,
+    selection_anchor: Option<TrackedRef>,
     /// Shared with the `write_pty` callback so terminal replies reach the pty.
     writer: Option<Arc<Mutex<Box<dyn Write + Send>>>>,
 }
@@ -26,6 +33,8 @@ impl Session {
         Ok(Session {
             terminal,
             render,
+            encoder: KeyEncoder::new()?,
+            selection_anchor: None,
             writer: None,
         })
     }
@@ -66,6 +75,155 @@ impl Session {
     /// Feed bytes coming from the pty (shell output, escape sequences).
     pub fn feed(&mut self, bytes: &[u8]) {
         self.terminal.vt_write(bytes);
+    }
+
+    /// Encode one key event and send it to the pty.
+    ///
+    /// The encoder is synced from the terminal first, so cursor-key
+    /// application mode, `modifyOtherKeys` and the Kitty protocol follow what
+    /// the program asked for. An event that encodes to nothing writes nothing.
+    pub fn key(&mut self, input: &KeyInput) -> io::Result<()> {
+        let bytes = self
+            .encode_key(input)
+            .map_err(|err| io::Error::other(err.to_string()))?;
+        if bytes.is_empty() {
+            return Ok(());
+        }
+        let _ = self.terminal.scroll_to_bottom();
+        self.write(&bytes)
+    }
+
+    fn encode_key(&mut self, input: &KeyInput) -> Result<Vec<u8>> {
+        self.encoder.sync_from_terminal(&self.terminal)?;
+        let mut event = KeyEvent::new()?;
+        event.set_action(input.action)?;
+        event.set_key(input.key)?;
+        event.set_mods(input.mods)?;
+        event.set_text(&input.text)?;
+        self.encoder.encode(&event)
+    }
+
+    /// Paste clipboard text through the terminal's paste path, which applies
+    /// bracketed paste and the line-break safety rule.
+    pub fn paste(&mut self, text: &str, allow_unsafe: bool) -> Result<PasteOutcome> {
+        self.terminal.paste(text, allow_unsafe)
+    }
+
+    /// Scroll the viewport by `delta` rows; negative is up.
+    pub fn scroll(&mut self, delta: isize) -> Result<()> {
+        self.terminal.scroll_lines(delta)?;
+        self.render.update(&self.terminal)
+    }
+
+    /// Return the viewport to the active area.
+    pub fn scroll_to_bottom(&mut self) -> Result<()> {
+        self.terminal.scroll_to_bottom()?;
+        self.render.update(&self.terminal)
+    }
+
+    /// Scrollbar geometry of the scrollable area.
+    pub fn scrollbar(&self) -> Result<tking_vt_sys::Scrollbar> {
+        self.terminal.scrollbar()
+    }
+
+    /// Replace the scrollback limit, in lines.
+    pub fn set_scrollback_lines(&mut self, lines: usize) -> Result<()> {
+        self.terminal.set_scrollback_max_lines(lines)?;
+        self.render.update(&self.terminal)
+    }
+
+    /// Start a selection at a viewport cell.
+    pub fn begin_selection(&mut self, x: u16, y: u32) -> Result<()> {
+        let anchor = self.terminal.track(GhosttyPoint::viewport(x, y))?;
+        let cell = anchor.snapshot()?;
+        self.terminal.set_selection(Some(&GhosttySelection {
+            start: cell,
+            end: cell,
+            rectangle: false,
+        }))?;
+        self.selection_anchor = Some(anchor);
+        self.refresh()
+    }
+
+    /// Extend the active selection to a viewport cell.
+    pub fn extend_selection(&mut self, x: u16, y: u32) -> Result<()> {
+        let Some(anchor) = self.selection_anchor.as_ref() else {
+            return Ok(());
+        };
+        let start = anchor.snapshot()?;
+        let end = self.terminal.grid_ref_at(GhosttyPoint::viewport(x, y))?;
+        self.terminal.set_selection(Some(&GhosttySelection {
+            start,
+            end,
+            rectangle: false,
+        }))?;
+        self.refresh()
+    }
+
+    /// Finish a drag; the selection itself stays in the terminal.
+    pub fn end_selection(&mut self) {
+        self.selection_anchor = None;
+    }
+
+    /// Select the word under a viewport cell.
+    pub fn select_word_at(&mut self, x: u16, y: u32) -> Result<()> {
+        let reference = self.terminal.grid_ref_at(GhosttyPoint::viewport(x, y))?;
+        if let Some(selection) = self.terminal.select_word(reference)? {
+            self.terminal.set_selection(Some(&selection))?;
+        }
+        self.selection_anchor = None;
+        self.refresh()
+    }
+
+    /// Select the line under a viewport cell.
+    pub fn select_line_at(&mut self, x: u16, y: u32) -> Result<()> {
+        let reference = self.terminal.grid_ref_at(GhosttyPoint::viewport(x, y))?;
+        if let Some(selection) = self.terminal.select_line(reference)? {
+            self.terminal.set_selection(Some(&selection))?;
+        }
+        self.selection_anchor = None;
+        self.refresh()
+    }
+
+    /// The selected text, or an empty string when nothing is selected.
+    pub fn selection_text(&self) -> Result<String> {
+        match self.terminal.selection() {
+            Some(selection) => self.terminal.selection_text(&selection),
+            None => Ok(String::new()),
+        }
+    }
+
+    /// Whether the terminal has a selection.
+    pub fn has_selection(&self) -> bool {
+        self.terminal.selection().is_some()
+    }
+
+    /// Drop the terminal's selection.
+    pub fn clear_selection(&mut self) -> Result<()> {
+        self.selection_anchor = None;
+        self.terminal.set_selection(None)?;
+        self.refresh()
+    }
+
+    /// Row-major flags of the viewport cells inside the selection.
+    ///
+    /// Empty when there is no selection. The scene builder uses it to invert
+    /// the colors of selected cells.
+    pub fn selection_cells(&self, cols: u16, rows: u16) -> Vec<bool> {
+        let Some(selection) = self.terminal.selection() else {
+            return Vec::new();
+        };
+        let mut cells = Vec::with_capacity(cols as usize * rows as usize);
+        for y in 0..rows as u32 {
+            for x in 0..cols {
+                let inside = self
+                    .terminal
+                    .selection_contains(&selection, GhosttyPoint::viewport(x, y))
+                    .unwrap_or(false);
+                cells.push(inside);
+            }
+        }
+        cells
     }
 
     /// Refresh the render snapshot from the terminal.
@@ -211,5 +369,167 @@ mod tests {
         let mut session = Session::new(20, 2).expect("create session");
         let err = session.write(b"x").expect_err("no writer attached");
         assert_eq!(err.kind(), io::ErrorKind::NotConnected);
+    }
+
+    fn session_with_sink() -> (Session, Sink) {
+        let sink = Sink::default();
+        let mut session = Session::new(20, 4).expect("create session");
+        session
+            .attach_writer(Box::new(sink.clone()))
+            .expect("attach writer");
+        (session, sink)
+    }
+
+    fn press(
+        key: tking_vt_sys::GhosttyKey,
+        mods: tking_vt_sys::GhosttyMods,
+        text: &str,
+    ) -> KeyInput {
+        KeyInput {
+            key,
+            mods,
+            action: tking_vt_sys::KeyAction::Press,
+            text: text.to_owned(),
+        }
+    }
+
+    #[test]
+    fn ctrl_c_encodes_as_etx() {
+        use tking_vt_sys::{GHOSTTY_MODS_CTRL, GhosttyKey};
+
+        let (mut session, sink) = session_with_sink();
+        session
+            .key(&press(GhosttyKey::C, GHOSTTY_MODS_CTRL, "c"))
+            .expect("encode Ctrl+C");
+
+        assert_eq!(sink.0.lock().unwrap().as_slice(), b"\x03");
+    }
+
+    #[test]
+    fn layout_text_is_written_verbatim() {
+        use tking_vt_sys::GhosttyKey;
+
+        let (mut session, sink) = session_with_sink();
+        session
+            .key(&press(GhosttyKey::A, 0, "ф"))
+            .expect("encode Cyrillic text");
+
+        assert_eq!(sink.0.lock().unwrap().as_slice(), "ф".as_bytes());
+    }
+
+    #[test]
+    fn arrow_keys_follow_the_application_cursor_mode() {
+        use tking_vt_sys::GhosttyKey;
+
+        let (mut session, sink) = session_with_sink();
+        session
+            .key(&press(GhosttyKey::ArrowRight, 0, ""))
+            .expect("encode arrow");
+        assert_eq!(sink.0.lock().unwrap().as_slice(), b"\x1b[C");
+
+        sink.0.lock().unwrap().clear();
+        session.feed(b"\x1b[?1h");
+        session
+            .key(&press(GhosttyKey::ArrowRight, 0, ""))
+            .expect("encode arrow in application mode");
+        assert_eq!(sink.0.lock().unwrap().as_slice(), b"\x1bOC");
+    }
+
+    #[test]
+    fn paste_uses_bracketed_paste_when_the_program_asked_for_it() {
+        use tking_vt_sys::PasteOutcome;
+
+        let (mut session, sink) = session_with_sink();
+        session.feed(b"\x1b[?2004h");
+
+        let outcome = session.paste("hi\nthere", false).expect("paste");
+        assert_eq!(outcome, PasteOutcome::Written);
+        assert_eq!(
+            sink.0.lock().unwrap().as_slice(),
+            b"\x1b[200~hi\nthere\x1b[201~"
+        );
+    }
+
+    #[test]
+    fn paste_refuses_a_line_break_outside_bracketed_paste() {
+        use tking_vt_sys::PasteOutcome;
+
+        let (mut session, sink) = session_with_sink();
+        let outcome = session.paste("a\nb", false).expect("paste");
+
+        assert_eq!(outcome, PasteOutcome::Unsafe);
+        assert!(sink.0.lock().unwrap().is_empty());
+    }
+
+    fn feed_lines(session: &mut Session, count: usize) {
+        for line in 0..count {
+            session.feed(format!("line{line}\r\n").as_bytes());
+        }
+    }
+
+    #[test]
+    fn scrolling_moves_the_viewport_through_scrollback() {
+        let mut session = Session::new(10, 3).expect("create session");
+        feed_lines(&mut session, 20);
+
+        let bar = session.scrollbar().expect("scrollbar");
+        assert!(bar.total > bar.len, "scrollbar: {bar:?}");
+
+        let bottom = session.text().expect("bottom text");
+        session.scroll(-3).expect("scroll up");
+        assert_ne!(session.text().expect("scrolled text"), bottom);
+
+        session.scroll_to_bottom().expect("scroll to bottom");
+        assert_eq!(session.text().expect("bottom text"), bottom);
+    }
+
+    #[test]
+    fn typing_returns_the_viewport_to_the_active_area() {
+        use tking_vt_sys::GhosttyKey;
+
+        let (mut session, _sink) = session_with_sink();
+        feed_lines(&mut session, 20);
+        let bottom = session.text().expect("bottom text");
+
+        session.scroll(-3).expect("scroll up");
+        assert_ne!(session.text().expect("scrolled text"), bottom);
+
+        session
+            .key(&press(GhosttyKey::A, 0, "a"))
+            .expect("type a letter");
+        assert_eq!(session.text().expect("bottom text"), bottom);
+    }
+
+    #[test]
+    fn dragging_a_selection_formats_the_covered_text() {
+        let mut session = Session::new(20, 4).expect("create session");
+        session.feed(b"hello world\r\nsecond line");
+
+        session.begin_selection(0, 0).expect("start selection");
+        session.extend_selection(4, 0).expect("extend selection");
+        assert_eq!(session.selection_text().expect("selection text"), "hello");
+
+        let cells = session.selection_cells(20, 4);
+        assert!(cells[0]);
+        assert!(!cells[6]);
+
+        session.end_selection();
+        session.clear_selection().expect("clear selection");
+        assert!(!session.has_selection());
+    }
+
+    #[test]
+    fn word_and_line_selection_follow_the_library_rules() {
+        let mut session = Session::new(20, 4).expect("create session");
+        session.feed(b"hello world\r\nsecond line");
+
+        session.select_word_at(1, 0).expect("select word");
+        assert_eq!(session.selection_text().expect("selection text"), "hello");
+
+        session.select_line_at(2, 1).expect("select line");
+        assert_eq!(
+            session.selection_text().expect("selection text"),
+            "second line"
+        );
     }
 }

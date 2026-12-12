@@ -77,6 +77,44 @@
    PTY; actions (`new_window`, `paste_from_clipboard`, …) are handled by the
    session.
 
+## Input
+
+- The app turns a winit `KeyEvent` into a `tking_core::KeyInput`: physical key
+  (with a logical fallback when the platform reports no scan code, and numpad
+  navigation keys when NumLock is off), modifiers, press/release/repeat, and
+  the layout text from `event.text` with control characters dropped.
+- `Session::key` syncs the `KeyEncoder` from the terminal and encodes, so the
+  program's cursor-key, `modifyOtherKeys` and Kitty keyboard state decide the
+  bytes. Bindings from the config are resolved before encoding; a bound chord
+  never reaches the program.
+- IME composition is enabled with `set_ime_allowed(true)`; `Ime::Commit` text
+  is written to the pty as literal input.
+- Paste reads the clipboard in `crates/app` and goes through
+  `ghostty_terminal_paste`, which applies bracketed paste and refuses text
+  that could inject commands unless the caller allows it.
+
+## Selection and scrollback
+
+- A mouse press tracks the anchor as a `GhosttyTrackedGridRef`, so it survives
+  output arriving during the drag; drags install a `GhosttySelection` with
+  `GHOSTTY_TERMINAL_OPT_SELECTION`; double and triple clicks select a word or
+  a line through the library.
+- Copy formats the installed selection with the library formatter (plain text,
+  trimmed), and the clipboard write is a platform concern.
+- The scene builder asks the session which viewport cells are inside the
+  selection and inverts their resolved colors.
+- The wheel, `Shift+PageUp/PageDown` and `Ctrl+Shift+Home/End` move the
+  viewport with `ghostty_terminal_scroll_viewport`; input returns it to the
+  active area.
+
+## Config
+
+`crates/core` parses a Ghostty-syntax subset (`font-size`,
+`window-padding-x/y`, `scrollback-lines`, `keybind = mods+key=action`) into a
+`Config`; `crates/app` reads `%APPDATA%\tking\config`, reports bad lines on
+stderr, and applies font size, padding and scrollback at startup. Font-size
+bindings reload the font and atlas at runtime.
+
 ## Renderer
 
 Windows draws with Direct3D 11 through the `windows` 0.58 bindings (ADR 0008);

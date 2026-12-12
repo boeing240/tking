@@ -4,10 +4,15 @@
 //! traits defined here (see `docs/architecture.md`).
 //!
 //! It owns a [`vt::Terminal`](tking_vt_sys::Terminal) and drives it from
-//! pty output, and will later own input encoding, selection and scrollback.
+//! pty output, and will later own selection and scrollback.
 
+pub mod config;
+pub mod input;
 pub mod pty;
 pub mod session;
 
+pub use config::{Action, Binding, Config, ConfigError};
+pub use input::KeyInput;
 pub use pty::{CommandSpec, Pty, PtySize, PtySystem};
 pub use session::Session;
+pub use tking_vt_sys::{GhosttyKey, GhosttyMods, KeyAction};

@@ -5,7 +5,10 @@ use std::fmt;
 
 use crate::ffi::*;
 use crate::render::Style;
-use crate::{Error, GHOSTTY_SUCCESS, Result, check, copy_string};
+use crate::selection::TrackedRef;
+use crate::{
+    Error, GHOSTTY_NO_VALUE, GHOSTTY_OUT_OF_SPACE, GHOSTTY_SUCCESS, Result, check, copy_string,
+};
 
 /// A callback receiving the bytes the terminal wants written to the pty.
 pub type WritePtyFn = Box<dyn FnMut(&[u8])>;
@@ -84,6 +87,42 @@ unsafe extern "C" fn on_title_changed(_terminal: GhosttyTerminal, userdata: *mut
     let callbacks = unsafe { &mut *(userdata as *mut TerminalCallbacks) };
     if let Some(f) = callbacks.title_changed.as_mut() {
         f();
+    }
+}
+
+/// Scrollbar geometry for the terminal viewport.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Scrollbar {
+    /// Total rows in the scrollable area.
+    pub total: usize,
+    /// Row offset of the viewport within the total area.
+    pub offset: usize,
+    /// Visible rows.
+    pub len: usize,
+}
+
+fn empty_grid_ref() -> GhosttyGridRef {
+    GhosttyGridRef {
+        node: std::ptr::null_mut(),
+        x: 0,
+        y: 0,
+    }
+}
+
+fn empty_selection() -> GhosttySelection {
+    GhosttySelection {
+        start: empty_grid_ref(),
+        end: empty_grid_ref(),
+        rectangle: false,
+    }
+}
+
+struct Formatter(GhosttyFormatter);
+
+impl Drop for Formatter {
+    fn drop(&mut self) {
+        // SAFETY: we own the handle and free it exactly once.
+        unsafe { ghostty_formatter_free(self.0) }
     }
 }
 
@@ -313,6 +352,205 @@ impl Terminal {
     /// Working directory set via OSC 7, if any.
     pub fn pwd(&self) -> Option<String> {
         self.get_string(GhosttyTerminalData::Pwd)
+    }
+
+    /// Scroll the viewport by `delta` rows; negative is up.
+    pub fn scroll_lines(&mut self, delta: isize) -> Result<()> {
+        check(
+            // SAFETY: the terminal is valid and the behavior is a plain value.
+            unsafe {
+                ghostty_terminal_scroll_viewport(
+                    self.handle,
+                    GhosttyTerminalScrollViewport::delta(delta),
+                )
+            },
+            "ghostty_terminal_scroll_viewport",
+        )
+    }
+
+    /// Return the viewport to the active area.
+    pub fn scroll_to_bottom(&mut self) -> Result<()> {
+        check(
+            // SAFETY: the terminal is valid and the behavior is a plain value.
+            unsafe {
+                ghostty_terminal_scroll_viewport(
+                    self.handle,
+                    GhosttyTerminalScrollViewport::bottom(),
+                )
+            },
+            "ghostty_terminal_scroll_viewport",
+        )
+    }
+
+    /// Scrollbar geometry of the scrollable area.
+    pub fn scrollbar(&self) -> Result<Scrollbar> {
+        let raw: GhosttyTerminalScrollbar = self.get(
+            GhosttyTerminalData::Scrollbar,
+            GhosttyTerminalScrollbar::default(),
+        )?;
+        Ok(Scrollbar {
+            total: raw.total as usize,
+            offset: raw.offset as usize,
+            len: raw.len as usize,
+        })
+    }
+
+    /// Grid reference for a point.
+    pub fn grid_ref_at(&self, point: GhosttyPoint) -> Result<GhosttyGridRef> {
+        let mut out = empty_grid_ref();
+        check(
+            // SAFETY: the terminal is valid; `out` is an out pointer.
+            unsafe { ghostty_terminal_grid_ref(self.handle, point, &mut out) },
+            "ghostty_terminal_grid_ref",
+        )?;
+        Ok(out)
+    }
+
+    /// Track a point across terminal updates.
+    pub fn track(&self, point: GhosttyPoint) -> Result<TrackedRef> {
+        TrackedRef::new(self, point)
+    }
+
+    /// Install or clear the terminal's selection.
+    pub fn set_selection(&mut self, selection: Option<&GhosttySelection>) -> Result<()> {
+        let value = selection
+            .map(|selection| selection as *const GhosttySelection)
+            .unwrap_or(std::ptr::null());
+        check(
+            // SAFETY: `value` is either a valid selection pointer or null.
+            unsafe {
+                ghostty_terminal_set(self.handle, GhosttyTerminalOption::Selection, value.cast())
+            },
+            "ghostty_terminal_set(Selection)",
+        )
+    }
+
+    /// The terminal's current selection, if any.
+    pub fn selection(&self) -> Option<GhosttySelection> {
+        let mut out = empty_selection();
+        // SAFETY: `out` matches the output type of the Selection data kind.
+        let code = unsafe {
+            ghostty_terminal_get(
+                self.handle,
+                GhosttyTerminalData::Selection,
+                (&mut out as *mut GhosttySelection).cast(),
+            )
+        };
+        (code == GHOSTTY_SUCCESS).then_some(out)
+    }
+
+    /// Derive the word selection around a grid reference.
+    pub fn select_word(&self, reference: GhosttyGridRef) -> Result<Option<GhosttySelection>> {
+        let options = GhosttyTerminalSelectWordOptions {
+            size: std::mem::size_of::<GhosttyTerminalSelectWordOptions>(),
+            reference,
+            boundary_codepoints: std::ptr::null(),
+            boundary_codepoints_len: 0,
+        };
+        let mut out = empty_selection();
+        let code = unsafe {
+            // SAFETY: the terminal and options are valid; `out` is an out pointer.
+            ghostty_terminal_select_word(self.handle, &options, &mut out)
+        };
+        match code {
+            GHOSTTY_SUCCESS => Ok(Some(out)),
+            GHOSTTY_NO_VALUE => Ok(None),
+            other => Err(Error {
+                code: other,
+                context: "ghostty_terminal_select_word",
+            }),
+        }
+    }
+
+    /// Derive the line selection around a grid reference.
+    pub fn select_line(&self, reference: GhosttyGridRef) -> Result<Option<GhosttySelection>> {
+        let options = GhosttyTerminalSelectLineOptions {
+            size: std::mem::size_of::<GhosttyTerminalSelectLineOptions>(),
+            reference,
+            whitespace: std::ptr::null(),
+            whitespace_len: 0,
+            semantic_prompt_boundary: false,
+        };
+        let mut out = empty_selection();
+        let code = unsafe {
+            // SAFETY: the terminal and options are valid; `out` is an out pointer.
+            ghostty_terminal_select_line(self.handle, &options, &mut out)
+        };
+        match code {
+            GHOSTTY_SUCCESS => Ok(Some(out)),
+            GHOSTTY_NO_VALUE => Ok(None),
+            other => Err(Error {
+                code: other,
+                context: "ghostty_terminal_select_line",
+            }),
+        }
+    }
+
+    /// Whether a point is inside a selection snapshot.
+    pub fn selection_contains(
+        &self,
+        selection: &GhosttySelection,
+        point: GhosttyPoint,
+    ) -> Result<bool> {
+        let mut contains = false;
+        check(
+            // SAFETY: all inputs are valid; `contains` is an out pointer.
+            unsafe {
+                ghostty_terminal_selection_contains(self.handle, selection, point, &mut contains)
+            },
+            "ghostty_terminal_selection_contains",
+        )?;
+        Ok(contains)
+    }
+
+    /// Format a selection snapshot as plain text.
+    pub fn selection_text(&self, selection: &GhosttySelection) -> Result<String> {
+        let mut formatter: GhosttyFormatter = std::ptr::null_mut();
+        check(
+            // SAFETY: the terminal is valid; `formatter` is an out pointer.
+            unsafe {
+                ghostty_formatter_terminal_new(std::ptr::null(), &mut formatter, self.handle)
+            },
+            "ghostty_formatter_terminal_new",
+        )?;
+        let formatter = Formatter(formatter);
+        check(
+            // SAFETY: the formatter is valid; the option takes a selection pointer.
+            unsafe {
+                ghostty_formatter_set(
+                    formatter.0,
+                    GhosttyFormatterOption::Selection,
+                    (selection as *const GhosttySelection).cast(),
+                )
+            },
+            "ghostty_formatter_set(Selection)",
+        )?;
+
+        let mut needed = 0usize;
+        // SAFETY: a null buffer queries the required size.
+        let code = unsafe {
+            ghostty_formatter_format_buf(formatter.0, std::ptr::null_mut(), 0, &mut needed)
+        };
+        if code == GHOSTTY_SUCCESS {
+            return Ok(String::new());
+        }
+        if code != GHOSTTY_OUT_OF_SPACE {
+            return Err(Error {
+                code,
+                context: "ghostty_formatter_format_buf",
+            });
+        }
+        let mut buf = vec![0u8; needed];
+        let mut written = 0usize;
+        check(
+            // SAFETY: `buf` has exactly the requested capacity.
+            unsafe {
+                ghostty_formatter_format_buf(formatter.0, buf.as_mut_ptr(), buf.len(), &mut written)
+            },
+            "ghostty_formatter_format_buf",
+        )?;
+        buf.truncate(written.min(buf.len()));
+        Ok(String::from_utf8_lossy(&buf).into_owned())
     }
 
     /// Generic typed getter. `init` seeds the output buffer.
