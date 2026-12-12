@@ -6,8 +6,9 @@ Ghostty). Windows first, with macOS and Linux planned.
 
 ## Status
 
-M0–M7 are complete: a usable Windows terminal with an installer, an
-update check and themes. See [`docs/ROADMAP.md`](docs/ROADMAP.md) and
+M0–M8 are complete: a usable Windows terminal with an installer, an
+update check, themes and a window icon. See
+[`docs/ROADMAP.md`](docs/ROADMAP.md) and
 [`docs/state.md`](docs/state.md).
 
 ## Install (Windows)

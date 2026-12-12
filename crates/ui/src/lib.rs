@@ -12,7 +12,8 @@ pub use scene::{GlyphQuad, Scene, SolidQuad};
 
 use tking_core::Session;
 use tking_font::{
-    AtlasEntry, CellMetrics, Font, FontDatabase, FontError, GlyphAtlas, Rasterizer, Shaper,
+    AtlasEntry, CellMetrics, Font, FontDatabase, FontError, GlyphAtlas, GlyphImage, Rasterizer,
+    Shaper,
 };
 use tking_vt_sys::{
     CursorStyle, Error as VtError, GhosttySgrUnderline, Rgb, Style, StyleColor, StyledCell,
@@ -434,9 +435,21 @@ impl Ui {
 
     fn glyph(&mut self, glyph_id: u16) -> GlyphLookup {
         if let Some(entry) = self.atlas.lookup(glyph_id) {
-            return GlyphLookup::Quad(entry);
+            return if entry.width == 0 {
+                GlyphLookup::Blank
+            } else {
+                GlyphLookup::Quad(entry)
+            };
         }
         let Some(image) = self.rasterizer.rasterize(&self.font, glyph_id) else {
+            let blank = GlyphImage {
+                width: 0,
+                height: 0,
+                left: 0,
+                top: 0,
+                data: Vec::new(),
+            };
+            let _ = self.atlas.insert(glyph_id, &blank);
             return GlyphLookup::Blank;
         };
         let Some(entry) = self.atlas.insert(glyph_id, &image) else {

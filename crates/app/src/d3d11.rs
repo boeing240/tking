@@ -462,8 +462,11 @@ impl SwapChain {
     }
 
     /// Present the back buffer.
+    ///
+    /// No vsync interval: the UI thread must not block on the compositor, or
+    /// input and PTY events queue behind a frame. DWM still paces the window.
     pub fn present(&self) -> Result<(), GpuError> {
-        unsafe { self.swap_chain.Present(1, DXGI_PRESENT(0)) }
+        unsafe { self.swap_chain.Present(0, DXGI_PRESENT(0)) }
             .ok()
             .map_err(|err| hresult("Present", err))
     }

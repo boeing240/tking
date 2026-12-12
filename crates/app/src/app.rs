@@ -140,6 +140,7 @@ struct State {
     focused: bool,
     blink_visible: bool,
     blink_at: Instant,
+    trace: bool,
 }
 
 impl State {
@@ -247,6 +248,7 @@ impl State {
             focused: true,
             blink_visible: true,
             blink_at: Instant::now() + BLINK_INTERVAL,
+            trace: std::env::var_os("TKING_TRACE").is_some(),
         })
     }
 
@@ -532,6 +534,7 @@ impl State {
             return;
         }
         self.dirty = false;
+        let start = Instant::now();
 
         let size = self.window.inner_size();
         let scene = match self.ui.build(&mut self.session, size.width, size.height) {
@@ -541,12 +544,24 @@ impl State {
                 return;
             }
         };
+        let built = start.elapsed();
         if let Err(err) = self.gpu.draw(&self.ui, &scene) {
             eprintln!("tking: {err}");
             return;
         }
+        let drawn = start.elapsed();
         if let Err(err) = self.gpu.present() {
             eprintln!("tking: {err}");
+        }
+        if self.trace {
+            eprintln!(
+                "frame: build {:?} draw {:?} present {:?} ({} solids, {} glyphs)",
+                built,
+                drawn - built,
+                start.elapsed() - drawn,
+                scene.solids.len(),
+                scene.glyphs.len()
+            );
         }
         if let Ok(render) = self.session.render_mut() {
             let _ = render.clean();

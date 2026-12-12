@@ -8,6 +8,10 @@ use crate::raster::{GlyphImage, Rasterizer};
 /// Space kept between packed glyphs so bilinear sampling cannot bleed.
 const PADDING: u32 = 1;
 
+/// Shelf heights are rounded up to this step, so glyphs of similar height
+/// share a shelf instead of each new height class adding a full-width one.
+const HEIGHT_STEP: u32 = 4;
+
 /// Where one glyph sits in the atlas.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AtlasEntry {
@@ -148,7 +152,9 @@ impl GlyphAtlas {
 
     fn allocate(&mut self, width: u32, height: u32) -> Option<(u32, u32)> {
         let padded_width = width + PADDING;
-        let padded_height = height + PADDING;
+        let padded_height = (height + PADDING)
+            .next_multiple_of(HEIGHT_STEP)
+            .max(HEIGHT_STEP);
 
         for shelf in &mut self.shelves {
             if shelf.height >= padded_height && shelf.next_x + padded_width <= self.width {
@@ -232,5 +238,20 @@ mod tests {
         let mut atlas = GlyphAtlas::new(4, 4);
         assert!(atlas.insert(1, &image(3, 3, 1)).is_some());
         assert!(atlas.insert(2, &image(3, 3, 2)).is_none());
+    }
+
+    #[test]
+    fn glyphs_of_many_heights_share_shelves() {
+        let mut atlas = GlyphAtlas::new(256, 256);
+        for id in 0..150u16 {
+            let height = 6 + u32::from(id) % 25;
+            let width = 6 + u32::from(id) % 5;
+            assert!(
+                atlas.insert(id, &image(width, height, 1)).is_some(),
+                "glyph {id} (height {height}) did not fit: {} packed",
+                atlas.len()
+            );
+        }
+        assert_eq!(atlas.len(), 150);
     }
 }

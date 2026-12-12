@@ -149,6 +149,19 @@ milestones after it are in `docs/plans/ghostty-parity.md`.
   - Released as `v0.3.0`. That build left the installer without an icon,
     so `cargo xtask setup` now patches `tking-setup.exe` too and `v0.3.1`
     republishes the artifacts.
+- [x] Performance: frame cost (ADR 0013, release `0.3.2`)
+  - The atlas packed one full-width shelf per distinct glyph height, so a
+    1024² atlas filled after ~92 glyphs; every frame then re-rasterized
+    ~300 glyphs (33 ms of scene building). Shelf heights are rounded up to
+    4 px now, and glyphs without an outline (spaces) are cached as
+    zero-size entries instead of being rasterized again every frame.
+  - `Present(0)` instead of `Present(1)`: the UI thread no longer waits for
+    the compositor (20 ms per frame under RDP).
+  - `TKING_TRACE=1` prints `frame: build … draw … present …` to stderr.
+  - Verified: on `dir /s C:\Windows\System32` the trace shows build 1.8 ms,
+    draw 0.2 ms, present 0.3 ms (was 33/0.2/20 ms), 163 fps; `opencode`
+    inside tking renders at ~2 ms per frame (build 1.3, draw 0.4, present
+    0.3) and its screenshot is correct.
 
 ## In progress
 
@@ -161,6 +174,15 @@ focus/resize/zoom, tab titles and keybinds) from the gap analysis, then
 implement it.
 
 ## Pitfalls / notes
+
+- `GlyphAtlas` shelf heights are rounded up to 4 px. Without the bucket every
+  glyph taller than all previous ones adds a full-width shelf, a 1024² atlas
+  fills after ~92 glyphs, and the scene rebuilds the atlas twice per frame.
+- A glyph without an outline (spaces) must be cached as a zero-size atlas
+  entry; otherwise every space is rasterized on every frame (~300 misses,
+  33 ms for a full screen).
+- `Present(1)` blocks the single UI thread under RDP (~20 ms per frame), so
+  the swap chain presents with interval 0 (ADR 0013).
 
 - `LoadImageW` with `LR_LOADFROMFILE` treats the file as a stand-alone icon
   file and returns nothing for an exe even when the icon group is valid; use
@@ -318,9 +340,12 @@ implement it.
 - `crates/core/`: `src/theme.rs`, `src/session.rs`, `src/config.rs`,
   `src/pty.rs`
 - `crates/ui/`: `src/lib.rs`, `tests/scene.rs`
-- `crates/app/`: `src/app.rs`, `src/titlebar.rs`, `src/icon.rs`,
-  `src/lib.rs`, `Cargo.toml`
+- `crates/font/`: `src/atlas.rs`
+- `crates/ui/`: `src/lib.rs`
+- `crates/app/`: `src/app.rs`, `src/d3d11.rs`, `src/titlebar.rs`,
+  `src/icon.rs`, `src/lib.rs`, `Cargo.toml`
 - `xtask/`: `src/main.rs`, `src/package.rs`, `src/icon.rs`, `Cargo.toml`
 - `assets/tking.ico`, `assets/make-icon.ps1`
-- `docs/decisions/0012-window-identity.md`, `docs/plans/m8-window-chrome.md`,
+- `docs/decisions/0012-window-identity.md`,
+  `docs/decisions/0013-frame-cost.md`, `docs/plans/m8-window-chrome.md`,
   `docs/state.md`, `docs/ROADMAP.md`, `README.md`
