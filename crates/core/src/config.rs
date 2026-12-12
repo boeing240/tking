@@ -54,6 +54,11 @@ pub struct Binding {
 pub struct Config {
     pub font_size: f32,
     pub font_family: Option<String>,
+    /// The window title; the running program replaces it only when
+    /// `title_from_shell` is set.
+    pub title: String,
+    /// Follow OSC 0/2 titles from the running program instead of `title`.
+    pub title_from_shell: bool,
     /// Shell to launch; `None` means the platform default.
     pub command: Option<CommandSpec>,
     pub padding: u32,
@@ -66,6 +71,9 @@ pub struct Config {
     pub bindings: Vec<Binding>,
 }
 
+/// The window title when the config sets none.
+pub const DEFAULT_TITLE: &str = "tking";
+
 /// The GitHub release endpoint the update check queries by default.
 pub const DEFAULT_UPDATE_URL: &str = "https://api.github.com/repos/boeing240/tking/releases/latest";
 
@@ -74,6 +82,8 @@ impl Default for Config {
         Config {
             font_size: 14.0,
             font_family: None,
+            title: DEFAULT_TITLE.to_owned(),
+            title_from_shell: false,
             command: None,
             padding: 8,
             scrollback_lines: DEFAULT_SCROLLBACK_LINES,
@@ -120,6 +130,10 @@ impl Config {
                         config.font_family = Some(value.to_owned());
                         Ok(())
                     }
+                }
+                "title" => parse_title(value).map(|title| config.title = title),
+                "title-from-shell" => {
+                    parse_bool(value).map(|follow| config.title_from_shell = follow)
                 }
                 "command" => parse_command(value).map(|spec| config.command = Some(spec)),
                 "window-padding-x" | "window-padding-y" => {
@@ -188,6 +202,14 @@ impl Config {
             .iter()
             .find(|binding| binding.key == key && binding.mods == mods)
             .map(|binding| binding.action)
+    }
+}
+
+fn parse_title(value: &str) -> Result<String, String> {
+    if value.is_empty() {
+        Err("`title` needs a string".to_owned())
+    } else {
+        Ok(value.to_owned())
     }
 }
 
@@ -644,6 +666,26 @@ window-padding-y = 3
         assert!(errors.is_empty(), "{errors:?}");
         assert_eq!(config.theme.name, "dracula");
         assert_eq!(config.font_size, 15.0);
+    }
+
+    #[test]
+    fn the_title_defaults_to_tking_and_follows_the_shell_on_request() {
+        let config = Config::default();
+        assert_eq!(config.title, "tking");
+        assert!(!config.title_from_shell);
+
+        let (config, errors) = Config::parse("title = my shell\ntitle-from-shell = true\n");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(config.title, "my shell");
+        assert!(config.title_from_shell);
+    }
+
+    #[test]
+    fn an_empty_title_is_reported() {
+        let (config, errors) = Config::parse("title =\ntitle-from-shell = maybe\n");
+        assert_eq!(errors.len(), 2, "{errors:?}");
+        assert_eq!(config.title, "tking");
+        assert!(!config.title_from_shell);
     }
 
     #[test]

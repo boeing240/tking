@@ -10,6 +10,7 @@ use tking_core::{Action, CommandSpec, Config, Pty, PtySize, PtySystem, Session, 
 use tking_pty::WinPtySystem;
 use tking_ui::{Ui, UiConfig};
 use tking_vt_sys::PasteOutcome;
+use windows::Win32::UI::WindowsAndMessaging::HICON;
 use winit::application::ApplicationHandler;
 use winit::dpi::{PhysicalPosition, PhysicalSize};
 use winit::event::{ElementState, Ime, Modifiers, MouseButton, MouseScrollDelta, WindowEvent};
@@ -19,13 +20,16 @@ use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use winit::window::{Window, WindowId};
 
 use crate::d3d11::SwapChain;
-use crate::{clipboard, input, titlebar, update};
+use crate::{clipboard, icon, input, titlebar, update};
 
 const INITIAL_COLS: u16 = 80;
 const INITIAL_ROWS: u16 = 24;
 const BLINK_INTERVAL: Duration = Duration::from_millis(500);
 const DEFAULT_SHELL: &str = "powershell.exe";
 const FALLBACK_SHELL: &str = "cmd.exe";
+/// The taskbar identity; it groups the window and makes Windows use the exe
+/// icon instead of a generic one.
+const APP_USER_MODEL_ID: &str = "boeing240.tking";
 
 /// What the PTY reader thread sends to the UI thread.
 enum UserEvent {
@@ -39,6 +43,7 @@ enum UserEvent {
 
 /// Run the terminal until the window closes.
 pub fn run() -> Result<(), Box<dyn Error>> {
+    set_app_user_model_id();
     let event_loop = EventLoop::<UserEvent>::with_user_event().build()?;
     event_loop.set_control_flow(ControlFlow::Wait);
     let proxy = event_loop.create_proxy();
@@ -119,6 +124,8 @@ struct State {
     ui: Ui,
     session: Session,
     pty: Box<dyn Pty>,
+    /// The window and taskbar icons; the window uses them for its lifetime.
+    _icons: (Option<HICON>, Option<HICON>),
     cols: u16,
     rows: u16,
     title: Option<String>,
@@ -140,11 +147,12 @@ impl State {
         event_loop: &ActiveEventLoop,
         proxy: EventLoopProxy<UserEvent>,
     ) -> Result<State, Box<dyn Error>> {
-        let window =
-            Arc::new(event_loop.create_window(Window::default_attributes().with_title("tking"))?);
+        let config = load_config();
+        let window = Arc::new(
+            event_loop.create_window(Window::default_attributes().with_title(&config.title))?,
+        );
         window.set_ime_allowed(true);
         let scale = window.scale_factor() as f32;
-        let config = load_config();
         let ui = Ui::new(UiConfig {
             scale,
             font_size: config.font_size,
@@ -166,6 +174,8 @@ impl State {
         };
         titlebar::set_dark(hwnd, config.theme.is_dark());
         titlebar::set_colors(hwnd, config.theme.background, config.theme.foreground);
+        titlebar::set_rounded(hwnd);
+        let icons = icon::apply(hwnd);
         let gpu = SwapChain::new(hwnd, width, height)?;
 
         let mut session = Session::new(INITIAL_COLS, INITIAL_ROWS)?;
@@ -222,6 +232,7 @@ impl State {
             ui,
             session,
             pty,
+            _icons: icons,
             cols: INITIAL_COLS,
             rows: INITIAL_ROWS,
             title: None,
@@ -544,7 +555,14 @@ impl State {
     }
 
     fn update_title(&mut self) {
-        let mut title = self.session.title().unwrap_or_else(|| "tking".to_owned());
+        let base = if self.config.title_from_shell {
+            self.session
+                .title()
+                .unwrap_or_else(|| self.config.title.clone())
+        } else {
+            self.config.title.clone()
+        };
+        let mut title = base;
         if let Some(version) = self.update {
             title = format!("{title} — update {version} available");
         }
@@ -578,6 +596,19 @@ fn fallback_shell() -> CommandSpec {
 
 fn home_dir() -> Option<PathBuf> {
     std::env::var_os("USERPROFILE").map(PathBuf::from)
+}
+
+/// Give the process one taskbar identity.
+fn set_app_user_model_id() {
+    use windows::Win32::UI::Shell::SetCurrentProcessExplicitAppUserModelID;
+    use windows::core::PCWSTR;
+
+    let app_id: Vec<u16> = APP_USER_MODEL_ID.encode_utf16().chain(Some(0)).collect();
+    // SAFETY: the string is null-terminated and alive for the call; the call
+    // only registers process state and a failure is harmless.
+    unsafe {
+        let _ = SetCurrentProcessExplicitAppUserModelID(PCWSTR(app_id.as_ptr()));
+    }
 }
 
 pub fn load_config() -> Config {

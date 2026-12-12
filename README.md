@@ -6,8 +6,8 @@ Ghostty). Windows first, with macOS and Linux planned.
 
 ## Status
 
-M0–M6 are complete: a usable Windows terminal with an installer and an
-update check. See [`docs/ROADMAP.md`](docs/ROADMAP.md) and
+M0–M7 are complete: a usable Windows terminal with an installer, an
+update check and themes. See [`docs/ROADMAP.md`](docs/ROADMAP.md) and
 [`docs/state.md`](docs/state.md).
 
 ## Install (Windows)
@@ -66,8 +66,26 @@ cursor-blink = false
 Individual colors override the theme: `background`, `foreground`,
 `cursor-color`, `selection-background`, `selection-foreground` (any
 `#rgb`/`#rrggbb`) and `palette = 0=#rrggbb` for the 16 ANSI slots. The
-window frame takes the theme colors too: caption, border and caption text.
-Changes apply at startup.
+window frame takes the theme colors too: caption, border and caption text,
+with rounded corners on Windows 11. Changes apply at startup.
+
+## Window title
+
+The window is called `tking` by default instead of showing the shell's exe
+path. Set another title, or let the running program name the window through
+OSC 0/2:
+
+```
+title = my shell
+title-from-shell = true
+```
+
+With `title-from-shell = true` an OSC title wins and `title` is the fallback
+when the program sets none.
+
+The icon ships in `tking.exe` (window, taskbar, Start Menu and Explorer) and
+in the window itself; it is drawn once by `assets/make-icon.ps1` into
+`assets/tking.ico`.
 
 ## Shell
 
@@ -95,7 +113,7 @@ crates/ui      render state -> scene (quads, glyphs), OS-free
 crates/app     winit window, D3D11 renderer, PTY wiring, clipboard, update check
 crates/setup   per-user Windows installer
 crates/pty     ConPTY shell launcher
-xtask          cargo-xtask: vendor / build-vt / dist / package / setup / sign
+xtask          cargo-xtask: vendor / build-vt / dist / package / icon / setup / sign
 vendor         versions.toml (pins); dist/ and build/ are generated
 docs           state, roadmap, architecture, decisions (ADRs)
 ```

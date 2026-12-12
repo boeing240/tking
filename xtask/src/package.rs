@@ -49,6 +49,10 @@ pub fn package(root: &Path, args: &[String]) -> Result<(), String> {
         .map_err(|err| format!("cannot create {}: {err}", stage.display()))?;
 
     copy(&exe, &stage.join("tking.exe"))?;
+    crate::icon::patch_file(
+        &stage.join("tking.exe"),
+        &root.join("assets").join("tking.ico"),
+    )?;
     copy(&dll, &stage.join("ghostty-vt.dll"))?;
     copy(&root.join("README.md"), &stage.join("README.md"))?;
 

@@ -5,10 +5,9 @@
 
 ## Goal
 
-M8 — Window chrome: app icon (window, taskbar, exe), `tking` as the window
-title instead of the shell's exe path, themed caption colors and rounded
-corners. Plan in `docs/plans/m8-window-chrome.md`; the Ghostty gap analysis
-and the milestones after it are in `docs/plans/ghostty-parity.md`.
+M9 — Tabs and splits: a tab strip and a split tree with per-surface sessions,
+focus/resize/zoom, tab titles and keybinds. The Ghostty gap analysis and the
+milestones after it are in `docs/plans/ghostty-parity.md`.
 
 ## Done
 
@@ -125,18 +124,56 @@ and the milestones after it are in `docs/plans/ghostty-parity.md`.
     the old theme and the grid drift.
 - [x] M7 (macOS) and M8 (Linux) moved to the backlog; extensions added to
   the backlog as a plugin mechanism (WASM sandbox, declared capabilities).
+- [x] **M8**: window identity (ADR 0012)
+  - `assets/tking.ico` (16/24/32/48/64/256) is drawn by
+    `assets/make-icon.ps1` (Dracula square, `>_` prompt) and committed; the
+    small frames are 32-bit DIBs, the 256 px frame is PNG.
+  - `crates/app/src/icon.rs` embeds the ICO with `include_bytes!`, picks the
+    frame for a size and installs it with `CreateIconFromResourceEx` +
+    `WM_SETICON` (big 48, small 16); the handles live in `State`.
+  - `cargo xtask icon [--exe PATH]` rewrites the exe icon group with
+    `BeginUpdateResourceW`/`UpdateResourceW` (images 1..N, group 1, neutral
+    language) and verifies it with `ExtractIconExW`; `cargo xtask package`
+    runs it on the staged `tking.exe`.
+  - `SetCurrentProcessExplicitAppUserModelID("boeing240.tking")` gives the
+    process one taskbar identity.
+  - Config: `title` (default `tking`) and `title-from-shell` (default
+    `false`); the window title no longer shows the shell's exe path, and
+    OSC 0/2 titles apply only when enabled. The update suffix still appends.
+  - `DWMWA_WINDOW_CORNER_PREFERENCE = DWMWCP_ROUND` rounds the frame on
+    Windows 11 on top of the themed caption, border and text.
+  - Verified: fmt, clippy `-D warnings` and `cargo test --workspace` green;
+    `cargo xtask icon` reports the patched exe, and `ExtractIconExW` on it
+    returns 2 (large + small); the window capture shows the icon in the
+    caption, the `tking` title and the rounded corners.
+  - Released as `v0.3.0`.
 
 ## In progress
 
-M8 — window chrome: the themed frame colors are done, the icon, the title
-policy and rounded corners are left.
+None. M9 is next.
 
 ## Next step
 
-M8: draw `assets/tking.ico`, set the runtime and exe icons, add `title` and
-`title-from-shell`, add `DWMWCP_ROUND`, then verify and release `0.3.0`.
+M9: write `docs/plans/m9.md` (tab strip and split tree, per-surface sessions,
+focus/resize/zoom, tab titles and keybinds) from the gap analysis, then
+implement it.
 
 ## Pitfalls / notes
+
+- `LoadImageW` with `LR_LOADFROMFILE` treats the file as a stand-alone icon
+  file and returns nothing for an exe even when the icon group is valid; use
+  `ExtractIconExW(exe, -1, …)` to count an exe's icons, which is what Explorer
+  does. The `xtask icon` step verifies with it.
+- The exe icon is patched after the link (`cargo xtask icon` / `package`); a
+  plain `cargo build` keeps the default exe icon but still shows the window
+  icon. The patch rewrites PE resources, so Authenticode signing stays after
+  `package`.
+- `WM_SETICON` does not take ownership: the `HICON`s from
+  `CreateIconFromResourceEx` must outlive the window (`State::_icons`).
+- `windows::core::w!` accepts a literal only; build the wide string for a
+  const AppUserModelID (`encode_utf16().chain(Some(0))`).
+- The ICO directory stores 256 as width/height 0; the runtime picker and the
+  xtask writer both map 0 to 256.
 
 - `release.yml` publishes a GitHub Release on a tag push **and** on
   `workflow_dispatch`: the dispatch path derives `v{version}` from
@@ -279,6 +316,9 @@ M8: draw `assets/tking.ico`, set the runtime and exe icons, add `title` and
 - `crates/core/`: `src/theme.rs`, `src/session.rs`, `src/config.rs`,
   `src/pty.rs`
 - `crates/ui/`: `src/lib.rs`, `tests/scene.rs`
-- `crates/app/`: `src/app.rs`, `src/titlebar.rs`, `src/lib.rs`, `Cargo.toml`
-- `docs/decisions/0011-appearance.md`, `docs/plans/m7.md`,
-  `docs/state.md`, `docs/ROADMAP.md`, `docs/architecture.md`
+- `crates/app/`: `src/app.rs`, `src/titlebar.rs`, `src/icon.rs`,
+  `src/lib.rs`, `Cargo.toml`
+- `xtask/`: `src/main.rs`, `src/package.rs`, `src/icon.rs`, `Cargo.toml`
+- `assets/tking.ico`, `assets/make-icon.ps1`
+- `docs/decisions/0012-window-identity.md`, `docs/plans/m8-window-chrome.md`,
+  `docs/state.md`, `docs/ROADMAP.md`, `README.md`

@@ -114,10 +114,11 @@
 ## Config
 
 `crates/core` parses a Ghostty-syntax subset (`font-size`,
-`window-padding-x/y`, `scrollback-lines`, `keybind = mods+key=action`) into a
-`Config`; `crates/app` reads `%APPDATA%\tking\config`, reports bad lines on
-stderr, and applies font size, padding and scrollback at startup. Font-size
-bindings reload the font and atlas at runtime.
+`window-padding-x/y`, `scrollback-lines`, `title`, `title-from-shell`,
+`keybind = mods+key=action`) into a `Config`; `crates/app` reads
+`%APPDATA%\tking\config`, reports bad lines on stderr, and applies font size,
+padding and scrollback at startup. Font-size bindings reload the font and
+atlas at runtime.
 
 ## Release and updates
 
@@ -136,6 +137,10 @@ bindings reload the font and atlas at runtime.
 - `cargo xtask sign` signs artifacts with `signtool.exe` when present and
   falls back to PowerShell's `Set-AuthenticodeSignature`. It is skipped (or
   fails with `--strict`) when no certificate is configured.
+- `cargo xtask icon` rewrites the icon group of a built exe with
+  `UpdateResourceW` from `assets/tking.ico`; `package` runs it on the staged
+  binary, so the zip, the installer and the shortcut carry the icon. The
+  runtime window icon is embedded separately (`crates/app/src/icon.rs`).
 - The update check is split: `tking_core::Version` and `release_tag` parse
   and compare the release; `crates/app::update` performs the WinHTTP GET on a
   background thread. The result only changes the window title; errors are

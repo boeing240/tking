@@ -12,7 +12,7 @@ Ordered milestones. Each one must leave the repository in a buildable state.
 | M5 | Usable terminal | done | Keyboard (layout-aware, IME for Cyrillic), selection + copy, paste, scrollback, keybindings, Ghostty-compatible config |
 | M6 | Windows release | done | Installer, signed binary, auto-update check; CI on GitHub Actions |
 | M7 | Appearance | done | Built-in popular themes with a good default, configurable colors, fonts and cursor; dark title bar |
-| M8 | Window chrome | planned | App icon in the exe, taskbar and shortcut; `tking` as the window title; themed caption colors and rounded corners |
+| M8 | Window chrome | done | App icon in the exe, taskbar and shortcut; `tking` as the window title; themed caption colors and rounded corners |
 | M9 | Tabs and splits | planned | Tab strip and split tree with per-surface sessions, focus/resize/zoom, tab titles, full tab/split keybinds |
 | M10 | Search, links, clipboard | planned | Scrollback search with highlights; OSC 8 links with Ctrl+Click; OSC 52 behind a consent policy |
 | M11 | Shell integration | planned | PowerShell OSC 133 prompt marks, command status, click-to-move cursor, notifications, taskbar progress |
@@ -58,6 +58,12 @@ M7 closed with eight built-in themes applied through the terminal's palette
 and default colors, Ghostty-shaped color/font/cursor config keys, selection
 colors and logical padding in `crates/ui`, and a DWM dark title bar plus a
 blinking cursor in `crates/app` — see ADR 0011.
+
+M8 closed with a generated `assets/tking.ico` (16-256 px), the icon embedded
+for the window (`CreateIconFromResourceEx` + `WM_SETICON`) and patched into
+the release exe by `cargo xtask icon` (`UpdateResourceW`), an explicit
+AppUserModelID, `title`/`title-from-shell` config keys and `DWMWCP_ROUND`
+on top of the themed caption — see ADR 0012.
 
 M8–M14 come from the Ghostty gap analysis in `docs/plans/ghostty-parity.md`:
 the order is window identity, tabs/splits, search/links/clipboard, shell

@@ -6,7 +6,8 @@ use std::mem::size_of;
 use tking_vt_sys::Rgb;
 use windows::Win32::Foundation::{BOOL, HWND};
 use windows::Win32::Graphics::Dwm::{
-    DWMWA_BORDER_COLOR, DWMWA_CAPTION_COLOR, DWMWA_TEXT_COLOR, DWMWA_USE_IMMERSIVE_DARK_MODE,
+    DWM_WINDOW_CORNER_PREFERENCE, DWMWA_BORDER_COLOR, DWMWA_CAPTION_COLOR, DWMWA_TEXT_COLOR,
+    DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND,
     DwmSetWindowAttribute,
 };
 
@@ -63,4 +64,19 @@ pub fn set_colors(hwnd: isize, background: Rgb, foreground: Rgb) {
 /// The `COLORREF` DWM expects: `0x00BBGGRR`.
 fn colorref(rgb: Rgb) -> u32 {
     u32::from(rgb.r) | (u32::from(rgb.g) << 8) | (u32::from(rgb.b) << 16)
+}
+
+/// Ask DWM for rounded window corners (Windows 11); older Windows ignores it.
+pub fn set_rounded(hwnd: isize) {
+    let hwnd = HWND(hwnd as *mut c_void);
+    let preference = DWMWCP_ROUND;
+    // SAFETY: `hwnd` is the live window handle and `preference` outlives the call.
+    unsafe {
+        let _ = DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_WINDOW_CORNER_PREFERENCE,
+            &preference as *const DWM_WINDOW_CORNER_PREFERENCE as *const c_void,
+            size_of::<DWM_WINDOW_CORNER_PREFERENCE>() as u32,
+        );
+    }
 }

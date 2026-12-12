@@ -9,6 +9,7 @@
 //! Configuration lives in `vendor/versions.toml`.
 
 mod download;
+mod icon;
 mod package;
 mod pins;
 mod sign;
@@ -30,6 +31,7 @@ fn main() -> ExitCode {
         Some("dist") => vendor::unpack_dist(&root, &rest),
         Some("vendor-status") => status::print_status(&root),
         Some("package") => package::package(&root, &rest),
+        Some("icon") => icon::icon(&root, &rest),
         Some("setup") => package::setup(&root, &rest),
         Some("checksums") => package::checksums(&root, &rest),
         Some("release") => package::release(&root, &rest),
@@ -60,6 +62,7 @@ tking workspace tasks
   cargo xtask dist            unpack the official prebuilt Windows zip instead of building
   cargo xtask vendor-status   show what is vendored, built and pinned
   cargo xtask package         build the release binary and write dist/*.zip
+  cargo xtask icon [--exe P]  replace the icon group of target/release/tking.exe
   cargo xtask setup           build dist/tking-setup-VERSION.exe from the package
   cargo xtask checksums       write dist/SHA256SUMS over the zip and setup exe
   cargo xtask release         package, setup and checksums in one go
