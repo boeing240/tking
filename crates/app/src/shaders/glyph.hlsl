@@ -21,7 +21,7 @@ PsIn VSMain(VsIn input) {
     PsIn output;
     output.pos = float4(input.pos, 0.0, 1.0);
     output.uv = input.uv;
-    output.color = float4(srgb_to_linear(input.color.rgb), input.color.a);
+    output.color = input.color;
     return output;
 }
 

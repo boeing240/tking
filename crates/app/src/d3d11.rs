@@ -314,7 +314,7 @@ impl Renderer {
         }
 
         let [br, bg, bb, _] = color(scene.background);
-        let clear = [linear(br), linear(bg), linear(bb), 1.0];
+        let clear = [br, bg, bb, 1.0];
         let viewport = D3D11_VIEWPORT {
             TopLeftX: 0.0,
             TopLeftY: 0.0,
@@ -771,15 +771,6 @@ fn color(rgb: tking_vt_sys::Rgb) -> [f32; 4] {
     ]
 }
 
-/// Linear-space value of an sRGB channel, for the sRGB render target clear.
-fn linear(channel: f32) -> f32 {
-    if channel <= 0.04045 {
-        channel / 12.92
-    } else {
-        ((channel + 0.055) / 1.055).powf(2.4)
-    }
-}
-
 #[allow(clippy::too_many_arguments)]
 fn push_quad<V>(
     vertices: &mut Vec<V>,
@@ -832,31 +823,13 @@ pub fn create_target_texture(
     texture.ok_or_else(|| GpuError::Windows("no target texture".into()))
 }
 
-/// Create an sRGB render target view for a texture.
-///
-/// The texture keeps a plain UNORM format so it can be copied to a staging
-/// texture, while the view decodes and encodes sRGB, which makes the glyph
-/// blending happen in linear space.
+/// Create a render target view for a texture.
 pub fn create_target_view(
     device: &ID3D11Device,
     texture: &ID3D11Texture2D,
 ) -> Result<ID3D11RenderTargetView, GpuError> {
-    let mut source = D3D11_TEXTURE2D_DESC::default();
-    unsafe { texture.GetDesc(&mut source) };
-    let format = match source.Format {
-        DXGI_FORMAT_R8G8B8A8_UNORM => DXGI_FORMAT_R8G8B8A8_UNORM_SRGB,
-        DXGI_FORMAT_B8G8R8A8_UNORM => DXGI_FORMAT_B8G8R8A8_UNORM_SRGB,
-        other => other,
-    };
-    let desc = D3D11_RENDER_TARGET_VIEW_DESC {
-        Format: format,
-        ViewDimension: D3D11_RTV_DIMENSION_TEXTURE2D,
-        Anonymous: D3D11_RENDER_TARGET_VIEW_DESC_0 {
-            Texture2D: D3D11_TEX2D_RTV { MipSlice: 0 },
-        },
-    };
     let mut view = None;
-    unsafe { device.CreateRenderTargetView(texture, Some(&desc), Some(&mut view)) }
+    unsafe { device.CreateRenderTargetView(texture, None, Some(&mut view)) }
         .map_err(|err| hresult("CreateRenderTargetView", err))?;
     view.ok_or_else(|| GpuError::Windows("no render target view".into()))
 }
