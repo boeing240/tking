@@ -15,46 +15,45 @@ piece.
 - [x] Approach decided: own GUI on `libghostty-vt` (ADR 0001, ADR 0002)
 - [x] Repository skeleton, docs, private GitHub repo `boeing240/tking`
 - [x] **M0**: toolchain + vendored core (ADR 0004)
-- [x] **M1 input** (commit `3a62929`): `key.rs` (KeyEncoder/KeyEvent) and
-      `mouse.rs` (MouseEncoder/MouseEvent); `paste()` on `Terminal`.
-  - Ctrl+C → `\x03`, Ctrl+A, Enter, Esc, Backspace, Tab, arrows
-  - application-cursor-keys, backarrow, Alt-ESC prefix, encoder sync from
-    terminal modes; SGR mouse click → `\x1b[<0;3;2M`
-- [x] **M1 render**: `render.rs` split out of `lib.rs`; `row_cells` with
-      style flags and `StyleColor` (palette/RGB), resolved `fg`/`bg`,
-      `cursor()` (x/y, shape, visible, blink, password), `foreground()`,
-      `background()`, `palette()`.
-- [x] `terminal.rs`: `Terminal`, `Cell`, `TerminalCallbacks` types, paste
-      with bracketed-paste framing and unsafe-text refusal.
-- [x] `build.rs`: `static` feature exposes `libghostty-vt-static.a` (GNU ld
-      only looks for `lib*.a`).
-- [x] Green: `cargo test --workspace` (14 tests), `clippy -D warnings`,
-      `fmt --check`.
+- [x] **M1 input** (commit `3a62929`): `key.rs`, `mouse.rs`, `paste()`.
+- [x] **M1 render**: `render.rs` with styles, cursor, palette, colors.
+- [x] `terminal.rs`: `Terminal`, `Cell`, `TerminalCallbacks`, paste.
+- [x] Green: `cargo test --workspace`, `clippy -D warnings`, `fmt --check`.
+- [x] **Callback crash narrowed down** (this session):
+  - Zig source read: `ghostty_terminal_set` stores callback *pointers*
+    (`?Effects.WritePtyFn` = `callconv(.c)`) per terminal, `userdata` is
+    `?*const anyopaque`. Our `set()` usage (pass function address, userdata
+    first) matches the header and source.
+  - C repro (`zig cc` + `ghostty/vt.h`, same DLL) fires `bell` and
+    `write_pty` correctly → the library path is good; the bug is in our
+    Rust trampoline path.
+  - Mini-debugger (`DebugActiveProcess`) captured the crash: **second-chance
+    `0xC0000005`, access `0x8` (execute), target = a low image offset**
+    (e.g. `0x664E10`), i.e. control jumped to a non-executable/low address —
+    consistent with a bad function pointer / calling-convention mismatch in
+    the Rust side, not a library fault.
 
 ## In progress
 
-- Terminal callbacks (`bell`, `title_changed`, `write_pty`) crash with
-  `STATUS_ACCESS_VIOLATION` inside `vt_write`. Declared and compiling, but
-  the Rust trampoline ↔ Zig `Effects` calling convention is wrong. Tests for
-  them were removed from `tests.rs`.
+- Fixing the Rust trampoline ↔ Zig `Effects` calling convention so `bell`,
+  `write_pty`, `title_changed` fire without crashing. Tests were removed from
+  `tests.rs`; re-add once green.
 
 ## Next step
 
-Get a stack trace, stop guessing:
-1. `winget install Microsoft.WinDbg` (gives `cdb`), or MinGW `gdb`.
-2. Repro in `crates/vt-sys/examples/`: `USERDATA` set, `BELL` set, feed
-   `"\x07"`, then read the faulting address.
-
-Findings so far (tested, not guessed):
-- Order matters: set `USERDATA` **before** the callback option.
-- The library reads the option value as the callback pointer itself (pass
-  the function address, not `&slot`) — passing `&slot` crashed immediately.
-- Callback slots are process-wide: a second terminal sharing the same
-  `Effects` breaks the first. Keep one terminal per process for now.
+Capture the **thread context at the fault** (Rip, Rsp, registers) with the
+mini-debugger to see *which* pointer was called and from where. The current
+harness gets `GetThreadContext failed: 998` because it attaches late
+(`DebugActiveProcess`); switch to launching the target suspended under the
+debugger (`CreateProcess` with `DEBUG_ONLY_THIS_PROCESS`) so the exception
+event carries a live thread, or use `GetThreadContext` on the event thread
+handle from `CREATE_THREAD_DEBUG_INFO`. Then compare our trampoline address
+with the stored `write_pty` pointer.
 
 ## Pitfalls / notes
 
 - Zig must be **0.17.x**; pass `-Dtarget=x86_64-windows-gnu` as one token.
+- Zig 0.17 removed `@cImport` from `zig cc`; write C repros in C, not Zig.
 - Rust is GNU-ABI; PATH was set by hand after `--no-modify-path`.
 - Render-state row iterator: create, then `ghostty_render_state_get(
   ROW_ITERATOR, &iterator)` **before** `next()`.
@@ -63,8 +62,10 @@ Findings so far (tested, not guessed):
 - `toml = "1"` is required (0.9 fails on files starting with a comment).
 - `#[path]` module declared inside `mod tests { … }` is not picked up by
   rustfmt/clippy as a test target; keep test modules flat.
-- Windows exit code `0xc0000005` = access violation; there is no stack
-  without a debugger. Do not burn time on blind experiments.
+- Windows exit `0xc0000005` = access violation; no stack without a debugger.
+- No debugger installed: no `winget`/`choco`/`scoop`, no `cdb`/`gdb`;
+  `rust-gdb.exe` is unavailable for the GNU host. Use the mini-debugger
+  (`DebugActiveProcess`) in `%TEMP%\opencode` — see ADR 0005.
 - `libghostty-vt` public API is the VT core only; windows/tabs/splits/fonts/
   rendering/config application are ours.
 - `gh` 2.107.0 portable at `%TEMP%\opencode\gh\bin\gh.exe` (keyring auth).
@@ -74,5 +75,5 @@ Findings so far (tested, not guessed):
 - `crates/vt-sys/src/`: `ffi.rs`, `lib.rs`, `terminal.rs`, `render.rs`,
   `key.rs`, `mouse.rs`, `tests.rs`; `build.rs`
 - `crates/core/`: `src/lib.rs`, `src/session.rs`
-- `docs/state.md`, `docs/ROADMAP.md`
+- `docs/state.md`, `docs/ROADMAP.md`, `docs/decisions/0005-*.md`
 - `vendor/versions.toml`, `vendor/README.md`, `xtask/`

@@ -9,7 +9,9 @@ Ordered milestones. Each one must leave the repository in a buildable state.
 
 M1 status: terminal, render state, cell styles/colors, cursor, key/mouse/paste
 encoders are done and tested. Only terminal callbacks (`write_pty`, `bell`,
-`title_changed`) remain — blocked on a debugger, see `docs/state.md`.
+`title_changed`) remain. Crash narrowed to the Rust trampoline path (C repro
+works; second-chance AV = execute fault on a bad pointer) — see `docs/state.md`
+and ADR 0005.
 | M2 | Shell over ConPTY | planned | `crates/pty` launches `pwsh`/`cmd` via ConPTY, streams bytes into the terminal, sends key input; headless test harness |
 | M3 | Fonts | planned | Discovery on Windows, shaping, glyph atlas rasterization; cell metrics exposed |
 | M4 | Window + D3D11 | planned | winit window, wgpu/D3D11 renderer draws background, cells, cursor; resizing; DPI |
@@ -23,8 +25,9 @@ milestone of its own.
 
 ## Backlog
 
-- Terminal callbacks (`bell`, `title_changed`, `write_pty`) — ABI crash, see
-  `docs/state.md`; needs a debugger before more guessing
+- Terminal callbacks (`bell`, `title_changed`, `write_pty`) — Rust trampoline
+  ABI crash, see `docs/state.md`; next step is capturing the fault thread
+  context with the mini-debugger (ADR 0005)
 - Tabs and splits (after M5)
 - Search, hyperlinks, kitty graphics, notifications
 - Session restore
