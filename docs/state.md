@@ -38,6 +38,11 @@ dark title bar.
     not only on a tag push; the installer hides its own console on a
     double-click, shows a message box and offers to launch tking, and
     `--uninstall` refuses a directory without `tking.exe`.
+  - Verified: dispatch run 48987211580 published `v0.1.0` with the zip, the
+    setup exe and `SHA256SUMS`; the downloaded assets pass `sha256sum -c`;
+    install from the release asset creates files, shortcut and uninstall
+    entry; a double-click shows the message box and launches tking;
+    uninstall leaves nothing behind.
   - Verified: fmt, clippy `-D warnings`, `cargo test --workspace` green;
     `dist/tking-0.1.0-x86_64-pc-windows-gnu.zip` (exe + DLL + licenses);
     install → shortcut/registry/run → uninstall leaves nothing; self-signed
