@@ -103,6 +103,7 @@ fn press(key: GhosttyKey, text: &str) -> KeyInput {
         mods: 0,
         action: KeyAction::Press,
         text: text.to_owned(),
+        unshifted: None,
     }
 }
 

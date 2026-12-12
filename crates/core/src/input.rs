@@ -15,4 +15,9 @@ pub struct KeyInput {
     /// transformation (e.g. `"a"` for Ctrl+A, `"ф"` on a Russian layout).
     /// Empty for control characters and for keys that produce no text.
     pub text: String,
+    /// The key's character with every modifier removed (e.g. `'d'` for Ctrl+D
+    /// and for Shift+D), before Ctrl/Alt transformation. `None` for keys that
+    /// produce no character. The Kitty protocol reports modified keys that
+    /// carry no text by this codepoint.
+    pub unshifted: Option<char>,
 }

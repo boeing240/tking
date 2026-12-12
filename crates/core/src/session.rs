@@ -101,6 +101,9 @@ impl Session {
         event.set_key(input.key)?;
         event.set_mods(input.mods)?;
         event.set_text(&input.text)?;
+        if let Some(codepoint) = input.unshifted {
+            event.set_unshifted_codepoint(codepoint)?;
+        }
         self.encoder.encode(&event)
     }
 
@@ -443,6 +446,7 @@ mod tests {
             mods,
             action: tking_vt_sys::KeyAction::Press,
             text: text.to_owned(),
+            unshifted: None,
         }
     }
 
@@ -456,6 +460,18 @@ mod tests {
             .expect("encode Ctrl+C");
 
         assert_eq!(sink.0.lock().unwrap().as_slice(), b"\x03");
+    }
+
+    #[test]
+    fn ctrl_d_encodes_as_eot_without_text() {
+        use tking_vt_sys::{GHOSTTY_MODS_CTRL, GhosttyKey};
+
+        let (mut session, sink) = session_with_sink();
+        session
+            .key(&press(GhosttyKey::D, GHOSTTY_MODS_CTRL, ""))
+            .expect("encode Ctrl+D");
+
+        assert_eq!(sink.0.lock().unwrap().as_slice(), b"\x04");
     }
 
     #[test]

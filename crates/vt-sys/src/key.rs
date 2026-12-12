@@ -89,6 +89,18 @@ impl KeyEvent {
         )
     }
 
+    /// Set the key's character with every modifier removed (e.g. `'d'` for
+    /// Ctrl+D, Shift+D and Caps Lock+D). The Kitty protocol reports modified
+    /// keys that carry no text by this codepoint, so it must be set for keys
+    /// like Ctrl+D to encode at all.
+    pub fn set_unshifted_codepoint(&mut self, codepoint: char) -> Result<()> {
+        check(
+            // SAFETY: valid handle.
+            unsafe { ghostty_key_event_set_unshifted_codepoint(self.handle, codepoint as u32) },
+            "ghostty_key_event_set_unshifted_codepoint",
+        )
+    }
+
     /// Set the text the key produced in the current keyboard layout, before
     /// any Ctrl/Alt transformation (e.g. `"a"` for Ctrl+A). Do not pass C0
     /// control characters; pass an empty string for those.

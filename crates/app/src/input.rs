@@ -31,6 +31,17 @@ pub fn key_input(event: &KeyEvent, mods: ModifiersState) -> KeyInput {
         mods: modifiers(mods),
         action: action(event),
         text: text(event),
+        unshifted: unshifted(event),
+    }
+}
+
+/// The key's character with every modifier removed (`'d'` for Ctrl+D and for
+/// Shift+D). The Kitty protocol reports modified keys that carry no text by
+/// this codepoint, so Ctrl+D has nothing to encode without it.
+fn unshifted(event: &KeyEvent) -> Option<char> {
+    match event.key_without_modifiers() {
+        Key::Character(text) => text.chars().next().filter(|c| !c.is_control()),
+        _ => None,
     }
 }
 
