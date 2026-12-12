@@ -146,7 +146,9 @@ milestones after it are in `docs/plans/ghostty-parity.md`.
     `cargo xtask icon` reports the patched exe, and `ExtractIconExW` on it
     returns 2 (large + small); the window capture shows the icon in the
     caption, the `tking` title and the rounded corners.
-  - Released as `v0.3.0`.
+  - Released as `v0.3.0`. That build left the installer without an icon,
+    so `cargo xtask setup` now patches `tking-setup.exe` too and `v0.3.1`
+    republishes the artifacts.
 
 ## In progress
 
@@ -164,10 +166,10 @@ implement it.
   file and returns nothing for an exe even when the icon group is valid; use
   `ExtractIconExW(exe, -1, …)` to count an exe's icons, which is what Explorer
   does. The `xtask icon` step verifies with it.
-- The exe icon is patched after the link (`cargo xtask icon` / `package`); a
-  plain `cargo build` keeps the default exe icon but still shows the window
-  icon. The patch rewrites PE resources, so Authenticode signing stays after
-  `package`.
+- The exe icon is patched after the link (`cargo xtask icon` / `package` /
+  `setup`); a plain `cargo build` keeps the default exe icon but still shows
+  the window icon. The patch rewrites PE resources, so Authenticode signing
+  stays after `package`.
 - `WM_SETICON` does not take ownership: the `HICON`s from
   `CreateIconFromResourceEx` must outlive the window (`State::_icons`).
 - `windows::core::w!` accepts a literal only; build the wide string for a

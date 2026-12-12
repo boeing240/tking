@@ -32,10 +32,11 @@ without taking over the native frame, which M9 needs for a tab strip.
    icon [--exe PATH]` opens the exe with `BeginUpdateResourceW`, writes each
    frame as `RT_ICON` with ids 1..N and one `RT_GROUP_ICON` with id 1 in the
    neutral language, and closes with `EndUpdateResourceW` (discarding on a
-   failure). `cargo xtask package` runs it on the staged `tking.exe`, so the
-   zip, the installer payload, the Start Menu shortcut and Explorer all carry
-   the icon; a plain `cargo build` keeps the default exe icon but still shows
-   the window icon.
+   failure). `cargo xtask package` runs it on the staged `tking.exe` and
+   `cargo xtask setup` on the built `tking-setup.exe`, so the zip, the
+   installer, the Start Menu shortcut and Explorer all carry the icon; a
+   plain `cargo build` keeps the default exe icon but still shows the window
+   icon.
 
 4. **Verification uses `ExtractIconExW`.** `LoadImageW` with
    `LR_LOADFROMFILE` treats the file as a stand-alone icon and returns nothing
@@ -62,6 +63,8 @@ without taking over the native frame, which M9 needs for a tab strip.
 
 - The release must be packaged (not merely built) to get the exe icon; the
   release workflow calls `cargo xtask package`, so published artifacts do.
+  The installer is patched by `cargo xtask setup`; 0.3.0 shipped without that
+  patch, which is why the installer icon arrived in 0.3.1.
 - The icon patch rewrites the PE resources after signing would be invalid,
   so signing stays after `package` (the existing `release` → `sign` order).
 - `title-from-shell = false` means a program that sets an OSC title does not

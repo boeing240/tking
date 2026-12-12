@@ -105,6 +105,7 @@ pub fn setup(root: &Path, _args: &[String]) -> Result<(), String> {
     }
 
     let built = root.join("target").join("release").join("tking-setup.exe");
+    crate::icon::patch_file(&built, &root.join("assets").join("tking.ico"))?;
     let output = root
         .join("dist")
         .join(format!("tking-setup-{}.exe", version()));
