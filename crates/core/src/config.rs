@@ -8,6 +8,7 @@ use tking_vt_sys::{
     GhosttyKey, GhosttyMods, Rgb,
 };
 
+use crate::pty::CommandSpec;
 use crate::session::DEFAULT_SCROLLBACK_LINES;
 use crate::theme::{self, Theme};
 
@@ -53,6 +54,8 @@ pub struct Binding {
 pub struct Config {
     pub font_size: f32,
     pub font_family: Option<String>,
+    /// Shell to launch; `None` means the platform default.
+    pub command: Option<CommandSpec>,
     pub padding: u32,
     pub scrollback_lines: usize,
     pub update_check: bool,
@@ -71,6 +74,7 @@ impl Default for Config {
         Config {
             font_size: 14.0,
             font_family: None,
+            command: None,
             padding: 8,
             scrollback_lines: DEFAULT_SCROLLBACK_LINES,
             update_check: true,
@@ -117,6 +121,7 @@ impl Config {
                         Ok(())
                     }
                 }
+                "command" => parse_command(value).map(|spec| config.command = Some(spec)),
                 "window-padding-x" | "window-padding-y" => {
                     parse_padding(value).map(|padding| config.padding = padding)
                 }
@@ -261,6 +266,54 @@ fn parse_url(value: &str) -> Result<String, String> {
     } else {
         Err(format!("`{value}` is not an http or https URL"))
     }
+}
+
+fn parse_command(value: &str) -> Result<CommandSpec, String> {
+    let parts = split_command_line(value)?;
+    let Some((program, args)) = parts.split_first() else {
+        return Err("`command` needs a program".to_owned());
+    };
+    if program.is_empty() {
+        return Err("`command` needs a program".to_owned());
+    }
+    Ok(CommandSpec {
+        program: program.clone(),
+        args: args.to_vec(),
+        ..Default::default()
+    })
+}
+
+/// Split a command line on whitespace, keeping double-quoted segments whole.
+fn split_command_line(value: &str) -> Result<Vec<String>, String> {
+    let mut parts = Vec::new();
+    let mut current = String::new();
+    let mut quoted = false;
+    let mut started = false;
+    for ch in value.chars() {
+        match ch {
+            '"' => {
+                quoted = !quoted;
+                started = true;
+            }
+            ch if ch.is_whitespace() && !quoted => {
+                if started {
+                    parts.push(std::mem::take(&mut current));
+                    started = false;
+                }
+            }
+            ch => {
+                current.push(ch);
+                started = true;
+            }
+        }
+    }
+    if quoted {
+        return Err("`command` has an unterminated quote".to_owned());
+    }
+    if started {
+        parts.push(current);
+    }
+    Ok(parts)
 }
 
 fn apply_keybind(config: &mut Config, value: &str) -> Result<(), String> {
@@ -591,6 +644,31 @@ window-padding-y = 3
         assert!(errors.is_empty(), "{errors:?}");
         assert_eq!(config.theme.name, "dracula");
         assert_eq!(config.font_size, 15.0);
+    }
+
+    #[test]
+    fn command_sets_the_shell_and_keeps_quoted_paths() {
+        let (config, errors) =
+            Config::parse("command = pwsh -NoLogo -WorkingDirectory \"C:\\Program Files\\x\"\n");
+        assert!(errors.is_empty(), "{errors:?}");
+        let spec = config.command.expect("command");
+        assert_eq!(spec.program, "pwsh");
+        assert_eq!(
+            spec.args,
+            ["-NoLogo", "-WorkingDirectory", "C:\\Program Files\\x"]
+        );
+        assert!(Config::default().command.is_none());
+    }
+
+    #[test]
+    fn bad_command_lines_are_reported() {
+        let (config, errors) = Config::parse("command =\n");
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert!(config.command.is_none());
+
+        let (config, errors) = Config::parse("command = \"pwsh\n");
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert!(config.command.is_none());
     }
 
     #[test]

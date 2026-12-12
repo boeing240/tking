@@ -24,6 +24,8 @@ use crate::{clipboard, input, titlebar, update};
 const INITIAL_COLS: u16 = 80;
 const INITIAL_ROWS: u16 = 24;
 const BLINK_INTERVAL: Duration = Duration::from_millis(500);
+const DEFAULT_SHELL: &str = "powershell.exe";
+const FALLBACK_SHELL: &str = "cmd.exe";
 
 /// What the PTY reader thread sends to the UI thread.
 enum UserEvent {
@@ -170,16 +172,17 @@ impl State {
         session.apply_theme(&config.theme)?;
         session.set_cursor(config.cursor_style, config.cursor_blink)?;
         let system = WinPtySystem;
-        let mut pty = system.spawn(
-            &CommandSpec {
-                program: "cmd.exe".to_owned(),
-                ..Default::default()
-            },
-            PtySize {
-                cols: INITIAL_COLS,
-                rows: INITIAL_ROWS,
-            },
-        )?;
+        let size = PtySize {
+            cols: INITIAL_COLS,
+            rows: INITIAL_ROWS,
+        };
+        let mut pty = match system.spawn(&shell_command(&config), size) {
+            Ok(pty) => pty,
+            Err(err) if config.command.is_none() => {
+                system.spawn(&fallback_shell(), size).map_err(|_| err)?
+            }
+            Err(err) => return Err(err.into()),
+        };
         let writer = pty.take_writer()?;
         session.attach_writer(writer)?;
 
@@ -552,6 +555,30 @@ impl State {
     }
 }
 
+/// The shell to launch: the configured command, else PowerShell.
+fn shell_command(config: &Config) -> CommandSpec {
+    let mut spec = config.command.clone().unwrap_or_else(|| CommandSpec {
+        program: DEFAULT_SHELL.to_owned(),
+        ..Default::default()
+    });
+    if spec.cwd.is_none() {
+        spec.cwd = home_dir();
+    }
+    spec
+}
+
+fn fallback_shell() -> CommandSpec {
+    CommandSpec {
+        program: FALLBACK_SHELL.to_owned(),
+        cwd: home_dir(),
+        ..Default::default()
+    }
+}
+
+fn home_dir() -> Option<PathBuf> {
+    std::env::var_os("USERPROFILE").map(PathBuf::from)
+}
+
 pub fn load_config() -> Config {
     let Some(path) = config_path() else {
         return Config::default();
@@ -568,4 +595,23 @@ pub fn load_config() -> Config {
 
 fn config_path() -> Option<PathBuf> {
     std::env::var_os("APPDATA").map(|dir| PathBuf::from(dir).join("tking").join("config"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_shell_defaults_to_powershell_and_the_config_wins() {
+        let config = Config::default();
+        let spec = shell_command(&config);
+        assert_eq!(spec.program, DEFAULT_SHELL);
+        assert!(spec.args.is_empty());
+
+        let (config, errors) = Config::parse("command = pwsh -NoLogo\n");
+        assert!(errors.is_empty(), "{errors:?}");
+        let spec = shell_command(&config);
+        assert_eq!(spec.program, "pwsh");
+        assert_eq!(spec.args, ["-NoLogo"]);
+    }
 }

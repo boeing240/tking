@@ -100,6 +100,10 @@ plugin mechanism needs an ADR before any code.
     `sha256sum -c` passes on the downloaded assets, the unpacked `tking.exe`
     reports PE subsystem 2 and `--version` prints 0.2.0, and it renders
     Catppuccin Latte from a config. CI run 48996346996 is green.
+- [x] Shell: the `command` key (`pwsh -NoLogo`, `cmd.exe`, a quoted path)
+  overrides the shell; the default is `powershell.exe` started in
+  `%USERPROFILE%`, with `cmd.exe` as the fallback when PowerShell cannot
+  start, so `ls` and the other PowerShell aliases work out of the box.
 - [x] M7 (macOS) and M8 (Linux) moved to the backlog; extensions added to
   the backlog as a plugin mechanism (WASM sandbox, declared capabilities).
 
@@ -245,7 +249,8 @@ tabs/splits and search are the alternatives.
 
 ## Files touched
 
-- `crates/core/`: `src/theme.rs`, `src/session.rs`
+- `crates/core/`: `src/theme.rs`, `src/session.rs`, `src/config.rs`,
+  `src/pty.rs`
 - `crates/ui/`: `src/lib.rs`, `tests/scene.rs`
 - `crates/app/`: `src/app.rs`, `src/titlebar.rs`, `src/lib.rs`, `Cargo.toml`
 - `docs/decisions/0011-appearance.md`, `docs/plans/m7.md`,

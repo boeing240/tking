@@ -67,6 +67,22 @@ Individual colors override the theme: `background`, `foreground`,
 `#rgb`/`#rrggbb`) and `palette = 0=#rrggbb` for the 16 ANSI slots. A dark
 theme also gives the window a dark title bar. Changes apply at startup.
 
+## Shell
+
+tking starts Windows PowerShell (`powershell.exe`) in your home directory, so
+`ls`, `cat`, `rm` and the other PowerShell aliases work out of the box. Pick
+another shell with `command` in the same config file:
+
+```
+command = pwsh -NoLogo
+command = cmd.exe
+command = "C:\Program Files\PowerShell\7\pwsh.exe" -NoLogo
+```
+
+The value is a command line; double quotes keep a path with spaces together.
+If PowerShell cannot start and no `command` is set, tking falls back to
+`cmd.exe`.
+
 ## Layout
 
 ```

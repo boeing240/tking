@@ -15,7 +15,7 @@ pub struct PtySize {
 }
 
 /// What to launch in the pty.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CommandSpec {
     pub program: String,
     pub args: Vec<String>,
