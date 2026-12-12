@@ -5,48 +5,65 @@
 
 ## Goal
 
-M2 — run a real shell over ConPTY: `crates/pty` launches `pwsh`/`cmd`,
-streams its output into `ghostty_terminal_vt_write`, and sends encoded key
-input back. M1 (VT core FFI) is complete.
+M3 — fonts: discovery on Windows, shaping, glyph atlas rasterization, cell
+metrics. M0–M2 are complete: the VT core FFI works and a real shell runs over
+ConPTY.
 
 ## Done
 
 - [x] Approach decided: own GUI on `libghostty-vt` (ADR 0001, ADR 0002)
 - [x] Repository skeleton, docs, private GitHub repo `boeing240/tking`
 - [x] **M0**: toolchain + vendored core (ADR 0004)
-- [x] **M1 complete**: terminal, render state, cell styles/colors, cursor,
-  key/mouse/paste encoders, terminal callbacks.
-  - **Callback crash fixed**: `ghostty_terminal_set(..., USERDATA, value)`
-    takes the userdata pointer **itself**, not a pointer to it. The binding
-    passed `&context` (address of a local), so a callback read a dead stack
-    slot, treated the garbage as a function pointer and jumped to it
-    (`0xC0000005`, execute at a low address). Fixed in `set_userdata`,
-    `crates/vt-sys/src/terminal.rs`.
-  - Callback tests re-added: `bell_callback_fires`,
-    `write_pty_callback_receives_query_replies` (DECRQM reply),
-    `title_changed_callback_fires`,
-    `paste_wraps_in_bracketed_mode_and_flags_unsafe`.
+- [x] **M1**: VT core FFI — terminal, render state, styles, cursor,
+  key/mouse/paste encoders, terminal callbacks (fixed `USERDATA` to be the
+  pointer itself, not `&local`).
+- [x] **M2**: shell over ConPTY (ADR 0006)
+  - `crates/core`: `pty` traits (`PtySystem`, `Pty`, `PtySize`,
+    `CommandSpec`); `Session::attach_writer` / `Session::write` route
+    terminal replies and user input to the pty.
+  - `crates/vt-sys`: `TerminalCallbacks` are boxed closures now, so a
+    callback can capture the pty writer; the callbacks allocation is leaked
+    from its `Box` into `userdata` and freed in `Drop`.
+  - `crates/pty`: `WinPtySystem` on `windows-sys 0.60` — two pipes,
+    `CreatePseudoConsole(flags = 0)`, `STARTUPINFOEX` +
+    `PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE`, `CreateProcessW`, `OwnedHandle`/
+    `File` ownership, resize, `try_wait`, `kill`; non-Windows stub.
+  - Tests: echo/resize/kill/writer/invalid-size plus an e2e that types
+    `echo tking-e2e` through `Session::write`, feeds the pty output back and
+    finds the line on the grid.
   - Green: `cargo test --workspace`, `clippy -D warnings`, `fmt --check`.
 
 ## In progress
 
-Nothing; M1 is closed and M2 has not started.
+Nothing; M3 has not started.
 
 ## Next step
 
-Start M2: `crates/pty` with a ConPTY-backed `Pty` behind a trait in
-`crates/core` (no OS APIs in core), one reader thread per terminal, `write`
-from encoded keys. Headless test: spawn `cmd /c echo hi`, feed the bytes into
-a `Terminal`, read the grid back.
+Plan M3: font discovery on Windows (DirectWrite vs scanning `C:\Windows\Fonts`),
+shaping (rustybuzz/swash vs HarfBuzz), glyph atlas rasterization, cell
+metrics, and the `crates/font` trait surface for `crates/ui`.
 
 ## Pitfalls / notes
 
+- ConPTY: `PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE` takes the `HPCON` **value**,
+  not `&hpc` (otherwise the child dies with `0xC0000142`).
+- ConPTY: the child needs `STARTF_USESTDHANDLES` with `INVALID_HANDLE_VALUE`;
+  otherwise it inherits the host's handles and writes past the pseudoconsole.
+- `CreateProcessW` with `lpApplicationName = NULL` resolves the program from
+  the first command-line token; a bare `lpApplicationName` is not searched
+  through `PATH`.
+- `windows-sys` must stay at `0.60.x` on this GNU host: `0.61+` uses
+  `windows-link` (raw-dylib) and needs `dlltool`, which the Rust toolchain
+  does not ship.
 - `ghostty_terminal_set` option values: USERDATA and every callback are the
   pointer value itself (`(const void*)fn`); sizes/colors are `T*` to the
   value. Never pass `&local` for the first kind.
+- `Terminal` (and so `Session`) is `!Send` now: callbacks are
+  `Box<dyn FnMut>` and the userdata is a raw pointer. Before the PTY reader
+  thread owns a session, add `+ Send` bounds to the callback aliases and an
+  explicit `unsafe impl Send`, or move the session by channel.
 - Zig must be **0.17.x**; pass `-Dtarget=x86_64-windows-gnu` as one token.
 - Zig 0.17 removed `@cImport` from `zig cc`; write C repros in C, not Zig.
-- Rust is GNU-ABI; PATH was set by hand after `--no-modify-path`.
 - Render-state row iterator: create, then `ghostty_render_state_get(
   ROW_ITERATOR, &iterator)` **before** `next()`.
 - Empty cells have codepoint 0; use `GHOSTTY_CELL_DATA_HAS_TEXT`.
@@ -56,10 +73,11 @@ a `Terminal`, read the grid back.
 - `toml = "1"` is required (0.9 fails on files starting with a comment).
 - `#[path]` module declared inside `mod tests { … }` is not picked up by
   rustfmt/clippy as a test target; keep test modules flat.
-- Windows exit `0xc0000005` = access violation; no stack without a debugger.
-- No debugger installed: no `winget`/`choco`/`scoop`, no `cdb`/`gdb`;
-  `rust-gdb.exe` is unavailable for the GNU host. Use the mini-debugger
-  (`DebugActiveProcess`) in `%TEMP%\opencode` — see ADR 0005.
+- Windows exit `0xc0000005` = access violation; `0xc0000142` = console/DLL
+  init failure (invalid pseudoconsole handle at startup).
+- No debugger installed: use the mini-debugger (`DebugActiveProcess`) in
+  `%TEMP%\opencode` — see ADR 0005. `zig cc` C repros are the fastest way to
+  separate an API question from our code.
 - `libghostty-vt` public API is the VT core only; windows/tabs/splits/fonts/
   rendering/config application are ours.
 - `gh` 2.107.0 portable at `%TEMP%\opencode\gh\bin\gh.exe` (keyring auth).
@@ -68,6 +86,10 @@ a `Terminal`, read the grid back.
 
 - `crates/vt-sys/src/`: `ffi.rs`, `lib.rs`, `terminal.rs`, `render.rs`,
   `key.rs`, `mouse.rs`, `tests.rs`; `build.rs`
-- `crates/core/`: `src/lib.rs`, `src/session.rs`
-- `docs/state.md`, `docs/ROADMAP.md`, `docs/decisions/0005-*.md`
-- `vendor/versions.toml`, `vendor/README.md`, `xtask/`
+- `crates/core/src/`: `lib.rs`, `session.rs`, `pty.rs`
+- `crates/pty/`: `Cargo.toml`, `src/lib.rs`, `src/win.rs`,
+  `src/unsupported.rs`, `tests/conpty.rs`, `tests/e2e.rs`
+- `docs/state.md`, `docs/ROADMAP.md`, `docs/architecture.md`,
+  `docs/decisions/0005-*.md`, `docs/decisions/0006-pty-layer.md`
+- `Cargo.toml`, `Cargo.lock`, `vendor/versions.toml`, `vendor/README.md`,
+  `xtask/`

@@ -29,7 +29,7 @@ pub use ffi::{GhosttyKey, GhosttyMods, GhosttySgrUnderline};
 pub use key::{KeyAction, KeyEncoder, KeyEvent};
 pub use mouse::{MouseAction, MouseButton, MouseEncoder, MouseEvent, MousePosition, MouseTracking};
 pub use render::{Cursor, CursorStyle, RenderState, Style, StyleColor, StyledCell};
-pub use terminal::{PasteOutcome, PasteSource, Terminal, TerminalCallbacks};
+pub use terminal::{NotifyFn, PasteOutcome, PasteSource, Terminal, TerminalCallbacks, WritePtyFn};
 
 use ffi::*;
 

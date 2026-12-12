@@ -24,7 +24,9 @@
 
 - `crates/core` must compile for any target and must not import OS crates.
   Platform behaviour enters through traits defined there.
-- The only FFI boundary is `crates/vt-sys`. Everything above it is safe Rust.
+- The only libghostty-vt FFI is `crates/vt-sys`. Platform crates may call
+  Win32 through `windows-sys` (`crates/pty` does); everything above them is
+  safe Rust.
 - The renderer draws from a **render state** snapshot
   (`ghostty_render_state_*`), never from the live terminal, so rendering can
   run on its own thread later.

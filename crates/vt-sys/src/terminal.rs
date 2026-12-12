@@ -7,20 +7,27 @@ use crate::ffi::*;
 use crate::render::Style;
 use crate::{Error, GHOSTTY_SUCCESS, Result, check, copy_string};
 
+/// A callback receiving the bytes the terminal wants written to the pty.
+pub type WritePtyFn = Box<dyn FnMut(&[u8])>;
+
+/// A callback with no payload (bell, title change).
+pub type NotifyFn = Box<dyn FnMut()>;
+
 /// The callbacks a terminal invokes while it processes VT output.
 ///
-/// All callbacks run synchronously inside [`Terminal::vt_write`] (or
-/// [`Terminal::paste`]) and must not touch the terminal itself: no other
-/// method of this crate may be called from them.
-#[derive(Default, Clone, Copy)]
+/// Closures may capture state (a pty writer, counters). They run
+/// synchronously inside [`Terminal::vt_write`] (or [`Terminal::paste`]) on
+/// the calling thread and must not touch the terminal itself: no other method
+/// of this crate may be called from them.
+#[derive(Default)]
 pub struct TerminalCallbacks {
     /// Bytes the terminal wants to send back to the program (query replies,
     /// device status reports). This is what goes to the pty's input side.
-    pub write_pty: Option<fn(bytes: &[u8])>,
+    pub write_pty: Option<WritePtyFn>,
     /// BEL (0x07) was received.
-    pub bell: Option<fn()>,
+    pub bell: Option<NotifyFn>,
     /// The title (OSC 0/2) or working directory (OSC 7) changed.
-    pub title_changed: Option<fn()>,
+    pub title_changed: Option<NotifyFn>,
 }
 
 /// Why a paste happened.
@@ -44,28 +51,19 @@ pub enum PasteOutcome {
     Unsafe,
 }
 
-/// Holds the callbacks the library reads from `userdata`.
-///
-/// The library keeps the `userdata` pointer and calls through it; it does not
-/// copy the `TerminalCallbacks` value, so `set_callbacks` must store into
-/// this stable location rather than swap the struct in place.
-struct Callbacks {
-    callbacks: TerminalCallbacks,
-}
-
 unsafe extern "C" fn on_write_pty(
     _terminal: GhosttyTerminal,
     userdata: *mut c_void,
     data: *const u8,
     len: usize,
 ) {
-    // SAFETY: `userdata` points at the `Callbacks` owned by `Terminal`, which
-    // outlives every callback.
-    let state = unsafe { &*(userdata as *const Callbacks) };
-    if let Some(f) = state.callbacks.write_pty {
-        if len == 0 {
-            return;
-        }
+    if len == 0 {
+        return;
+    }
+    // SAFETY: `userdata` is the `TerminalCallbacks` owned by `Terminal`, which
+    // outlives every callback; the library runs one callback at a time.
+    let callbacks = unsafe { &mut *(userdata as *mut TerminalCallbacks) };
+    if let Some(f) = callbacks.write_pty.as_mut() {
         // SAFETY: the library guarantees `data` is valid for `len` bytes
         // during the call.
         let bytes = unsafe { std::slice::from_raw_parts(data, len) };
@@ -75,16 +73,16 @@ unsafe extern "C" fn on_write_pty(
 
 unsafe extern "C" fn on_bell(_terminal: GhosttyTerminal, userdata: *mut c_void) {
     // SAFETY: see `on_write_pty`.
-    let state = unsafe { &*(userdata as *const Callbacks) };
-    if let Some(f) = state.callbacks.bell {
+    let callbacks = unsafe { &mut *(userdata as *mut TerminalCallbacks) };
+    if let Some(f) = callbacks.bell.as_mut() {
         f();
     }
 }
 
 unsafe extern "C" fn on_title_changed(_terminal: GhosttyTerminal, userdata: *mut c_void) {
     // SAFETY: see `on_write_pty`.
-    let state = unsafe { &*(userdata as *const Callbacks) };
-    if let Some(f) = state.callbacks.title_changed {
+    let callbacks = unsafe { &mut *(userdata as *mut TerminalCallbacks) };
+    if let Some(f) = callbacks.title_changed.as_mut() {
         f();
     }
 }
@@ -92,9 +90,10 @@ unsafe extern "C" fn on_title_changed(_terminal: GhosttyTerminal, userdata: *mut
 /// An owned libghostty-vt terminal.
 pub struct Terminal {
     handle: GhosttyTerminal,
-    // Boxed so its address is stable for the lifetime of the handle; the
-    // library keeps the pointer as the callbacks' `userdata`.
-    callbacks: Box<Callbacks>,
+    /// Leaked `Box<TerminalCallbacks>`: its address is the library's
+    /// `userdata`, so it must stay stable and must not be aliased by
+    /// `&mut Terminal` while a callback runs. Freed in `Drop`.
+    callbacks: *mut TerminalCallbacks,
 }
 
 impl Terminal {
@@ -115,9 +114,7 @@ impl Terminal {
         }
         let mut terminal = Terminal {
             handle,
-            callbacks: Box::new(Callbacks {
-                callbacks: TerminalCallbacks::default(),
-            }),
+            callbacks: Box::into_raw(Box::new(TerminalCallbacks::default())),
         };
         terminal.set_userdata()?;
         Ok(terminal)
@@ -128,9 +125,7 @@ impl Terminal {
     /// The option value is the pointer itself, not a pointer to it: the
     /// library stores the `void*` and hands it back to every callback.
     fn set_userdata(&mut self) -> Result<()> {
-        let context = (&*self.callbacks as *const Callbacks)
-            .cast_mut()
-            .cast::<c_void>();
+        let context = self.callbacks.cast::<c_void>();
         check(
             // SAFETY: the library copies the pointer value.
             unsafe { ghostty_terminal_set(self.handle, GhosttyTerminalOption::Userdata, context) },
@@ -160,7 +155,8 @@ impl Terminal {
     /// The pointers are stored on this terminal, and every callback receives
     /// the `userdata` installed here.
     pub fn set_callbacks(&mut self, callbacks: TerminalCallbacks) -> Result<()> {
-        self.callbacks.callbacks = callbacks;
+        // SAFETY: we own the allocation and no callback is running.
+        unsafe { *self.callbacks = callbacks };
         // The context must be where the library looks before any callback
         // can run: install it first.
         self.set_userdata()?;
@@ -207,7 +203,7 @@ impl Terminal {
         source: PasteSource,
         allow_unsafe: bool,
     ) -> Result<PasteOutcome> {
-        if self.callbacks.callbacks.write_pty.is_none() {
+        if unsafe { (*self.callbacks).write_pty.is_none() } {
             return Err(Error {
                 code: GHOSTTY_INVALID_VALUE,
                 context: "paste without a write_pty callback",
@@ -412,9 +408,12 @@ unsafe extern "C" fn read_paste_text(
 
 impl Drop for Terminal {
     fn drop(&mut self) {
-        // SAFETY: we own the handle and free it exactly once. The callbacks
-        // buffer is dropped afterwards, so no callback can see freed memory.
-        unsafe { ghostty_terminal_free(self.handle) }
+        // SAFETY: we own the handle and the callbacks allocation; free each
+        // exactly once, after the library can no longer call them.
+        unsafe {
+            ghostty_terminal_free(self.handle);
+            drop(Box::from_raw(self.callbacks));
+        }
     }
 }
 

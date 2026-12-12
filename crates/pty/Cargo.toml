@@ -1,0 +1,24 @@
+[package]
+name = "tking-pty"
+description = "Pseudo-terminal backends for tking (ConPTY on Windows)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+tking-core.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+# 0.60 ships prebuilt import libraries through `windows-targets`; 0.61+
+# switched to `windows-link` (raw-dylib), which needs `dlltool` on the
+# windows-gnu host and that tool is not part of the Rust toolchain.
+windows-sys = { version = "0.60", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_System_Console",
+    "Win32_System_Pipes",
+    "Win32_System_Threading",
+] }

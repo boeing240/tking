@@ -178,7 +178,7 @@ fn bell_callback_fires() {
     let mut terminal = Terminal::new(20, 2).expect("terminal");
     terminal
         .set_callbacks(TerminalCallbacks {
-            bell: Some(count_bell),
+            bell: Some(Box::new(count_bell)),
             ..Default::default()
         })
         .expect("callbacks");
@@ -191,7 +191,7 @@ fn write_pty_callback_receives_query_replies() {
     let mut terminal = Terminal::new(20, 2).expect("terminal");
     terminal
         .set_callbacks(TerminalCallbacks {
-            write_pty: Some(record_reply),
+            write_pty: Some(Box::new(record_reply)),
             ..Default::default()
         })
         .expect("callbacks");
@@ -209,13 +209,29 @@ fn title_changed_callback_fires() {
     let mut terminal = Terminal::new(20, 2).expect("terminal");
     terminal
         .set_callbacks(TerminalCallbacks {
-            title_changed: Some(count_title_change),
+            title_changed: Some(Box::new(count_title_change)),
             ..Default::default()
         })
         .expect("callbacks");
     terminal.vt_write(b"\x1b]0;tking\x07");
     assert_eq!(TITLE_CHANGES.load(Ordering::SeqCst), 1);
     assert_eq!(terminal.title().as_deref(), Some("tking"));
+}
+
+#[test]
+fn callbacks_can_capture_state() {
+    // The pty writer and app state reach callbacks this way.
+    let bells = std::rc::Rc::new(std::cell::Cell::new(0usize));
+    let counter = std::rc::Rc::clone(&bells);
+    let mut terminal = Terminal::new(20, 2).expect("terminal");
+    terminal
+        .set_callbacks(TerminalCallbacks {
+            bell: Some(Box::new(move || counter.set(counter.get() + 1))),
+            ..Default::default()
+        })
+        .expect("callbacks");
+    terminal.vt_write(b"\x07\x07");
+    assert_eq!(bells.get(), 2);
 }
 
 #[test]
@@ -227,7 +243,7 @@ fn paste_wraps_in_bracketed_mode_and_flags_unsafe() {
     let mut terminal = Terminal::new(20, 2).expect("terminal");
     terminal
         .set_callbacks(TerminalCallbacks {
-            write_pty: Some(record_paste),
+            write_pty: Some(Box::new(record_paste)),
             ..Default::default()
         })
         .expect("callbacks");
