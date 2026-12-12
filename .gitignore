@@ -3,12 +3,9 @@
 **/*.rs.bk
 *.pdb
 
-# Zig / native build output
-zig-cache/
-.zig-cache/
-zig-out/
-/vendor/libghostty-vt/
-/vendor/libghostty-vt-deps/
+# Vendored libghostty-vt: everything is reproducible from vendor/versions.toml.
+/vendor/dist/
+/vendor/build/
 
 # IDE / OS
 .vscode/

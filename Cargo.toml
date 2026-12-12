@@ -1,0 +1,20 @@
+[workspace]
+resolver = "3"
+members = ["crates/core", "crates/vt-sys", "xtask"]
+exclude = ["target"]
+# `cargo build` / `cargo test` stay on the library crates; xtask is run on demand.
+default-members = ["crates/core", "crates/vt-sys"]
+
+[workspace.package]
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.85"
+license = "MIT"
+repository = "https://github.com/boeing240/tking"
+
+[workspace.dependencies]
+tking-vt-sys = { path = "crates/vt-sys" }
+
+[profile.release]
+lto = "thin"
+codegen-units = 1

@@ -5,52 +5,68 @@
 
 ## Goal
 
-M0 — toolchain and vendored core for **tking**, a cross-platform terminal
-emulator in Rust on `libghostty-vt`. Windows first, macOS/Linux later.
+M1 — complete the VT core FFI in `crates/vt-sys` (render state, cell styles
+and colors, key/mouse/paste encoders), for **tking**, a cross-platform
+terminal emulator in Rust on `libghostty-vt`. Windows first, macOS/Linux later.
 
 ## Done
 
 - [x] Approach decided: own GUI on `libghostty-vt` (ADR 0001, ADR 0002)
-- [x] Repository skeleton and docs
-- [x] GitHub repo created: `https://github.com/boeing240/tking` (private,
-      `main`, pushed up to `3a96bc6`)
-- [x] Core API research (read-only, not written to files yet): see
-      `docs/architecture.md` and pitfalls below
+- [x] Repository skeleton, docs, private GitHub repo `boeing240/tking`
+- [x] **M0**: toolchain + vendored core (ADR 0004)
+  - `rustup` stable 1.100.1, GNU host `x86_64-pc-windows-gnu`, pinned by
+    `rust-toolchain.toml`; no Visual Studio needed
+  - Zig 0.17.0 at `%LOCALAPPDATA%\zig\zig-x86_64-windows-0.17.0`
+  - `cargo xtask vendor` / `build-vt` / `dist` / `vendor-status`;
+    pins + SHA-256 in `vendor/versions.toml`
+  - `crates/vt-sys`: hand-written FFI (`ffi.rs`) + safe wrappers
+    (`Terminal`, `Cell`, `RenderState`); links `ghostty-vt.lib`, stages the DLL
+  - `crates/core`: `Session` (feed bytes, refresh snapshot, text, title, cursor)
+  - `cargo test` green: text+color write/read and OSC 2 title tests
 
 ## In progress
 
-- Nothing half-done. `vendor/`, `crates/`, `xtask/` are planned but do not
-  exist yet; `README.md` layout is aspirational.
+- M1: `vt-sys` currently covers terminal basics, grid cells (codepoint, wide,
+  has_text), render-state rows/cells text, background color. Missing: style
+  structs (`GhosttyStyle`), fg/bg per cell, cursor data, key/mouse/paste
+  encoders, terminal callbacks (write_pty, bell, title_changed).
 
 ## Next step
 
-M0: install `rustup` (stable MSVC toolchain) and Zig 0.17.x, vendor
-`libghostty-vt` 1.1.0 from the official tarball into `vendor/` with SHA-256
-pinning in `xtask`, and make a `crates/vt-sys` smoke test link and run.
+M1: bind the input side — `ghostty_key_encoder_*`, `ghostty_mouse_encoder_*`,
+`ghostty_terminal_paste` — plus per-cell style/color reads in
+`RenderState::row_cells`, with tests for Ctrl+C encoding and styled cells.
 
 ## Pitfalls / notes
 
-- Machine has **no** `rustup`/`cargo`/`zig`; `winget` absent; Chocolatey
-  `gh` install fails on a stale lock in `C:\ProgramData\chocolatey\lib`.
-- `gh` 2.107.0 is a portable copy at
-  `%TEMP%\opencode\gh\bin\gh.exe`; auth `boeing240` comes from the OS
-  keyring. Origin is HTTPS so the `gh` token is used. Reinstall `gh`
-  properly later if the temp dir is cleared.
-- `libghostty-vt` 1.1.0 requires **Zig 0.17.x** exactly (minor version).
-- The public library is the **VT core only** (`terminal`, `render`,
-  `key`, `mouse`, `paste`, `config`, …). There is no app/surface GUI API:
-  windows, tabs, splits, fonts, rendering and config application are ours.
-- Windows build is GNU ABI (`x86_64-windows-gnu`); link via
-  `ghostty-vt.lib` import library. Prebuilt Windows zip exists only from
-  1.1.0+; the tag build path is the source tarball + `-Doptimize=ReleaseFast`.
-- Render from `ghostty_render_state_*` snapshots; encode input with the
-  library's key/mouse/paste encoders instead of hand-writing sequences.
-- Config values come through `ghostty_config_get` (C-API subset only), not
-  the full Zig config; e.g. `font-family` is a repeatable string list.
+- Zig must be **0.17.x** and the build must pass `-Dtarget=x86_64-windows-gnu`;
+  the host-native build is MSVC and its import lib does not link with the GNU
+  toolchain. `-Dtarget <value>` as two args breaks Zig's flag parser: pass
+  `-Dtarget=<value>`.
+- Rust is GNU-ABI; the first install used `--no-modify-path`, so PATH was set
+  by hand (User PATH now has `%USERPROFILE%\.cargo\bin` and the Zig dir).
+- Render-state row iteration: create the iterator with
+  `ghostty_render_state_row_iterator_new`, then **populate it** with
+  `ghostty_render_state_get(ROW_ITERATOR, &iterator)` before `next()`.
+  Row cells: `row_get(ROW_DATA_CELLS, &cells)` on the positioned row.
+- Empty cells have codepoint 0; use `GHOSTTY_CELL_DATA_HAS_TEXT` to tell
+  them apart from a real NUL.
+- `cargo xtask` is a `.cargo/config.toml` alias (`run -p xtask --`), not the
+  `cargo-xtask` crate.
+- `toml` crate: 0.9 cannot parse documents that start with a comment (moved
+  to `toml_parser`); use `toml = "1"` (needs Rust 1.85+).
+- `gh` 2.107.0 portable at `%TEMP%\opencode\gh\bin\gh.exe` (keyring auth);
+  reinstall properly before the temp dir is cleared.
+- `libghostty-vt` public API is the VT core only; windows/tabs/splits/fonts/
+  rendering/config application are ours.
 
 ## Files touched
 
-- `README.md`, `AGENTS.md`, `.gitignore`, `.gitattributes`
-- `docs/state.md`, `docs/ROADMAP.md`, `docs/architecture.md`
-- `docs/decisions/0001-approach-and-stack.md`
-- `docs/decisions/0002-platform-layering.md`
+- `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml`, `.cargo/config.toml`,
+  `.gitignore`, `README.md`
+- `vendor/versions.toml`, `vendor/README.md`
+- `xtask/` (`main.rs`, `pins.rs`, `download.rs`, `vendor.rs`, `status.rs`)
+- `crates/vt-sys/` (`build.rs`, `src/ffi.rs`, `src/lib.rs`)
+- `crates/core/` (`src/lib.rs`, `src/session.rs`)
+- `docs/state.md`, `docs/ROADMAP.md`, `docs/architecture.md`,
+  `docs/decisions/0004-toolchain-vendor-and-linking.md`

@@ -53,5 +53,8 @@
 ## Vendor strategy
 
 `libghostty-vt` is built from the official `vt-1.1.0` source tarball with
-Zig 0.17.x, pinned by SHA-256 in `xtask`, and placed under `vendor/`
-(git-ignored). Rebuild with `cargo xtask vendor`.
+Zig 0.17.x, pinned by SHA-256 in `vendor/versions.toml`, and placed under
+`vendor/` (git-ignored). Rebuild with `cargo xtask vendor` then
+`cargo xtask build-vt`; `cargo xtask dist` installs the official prebuilt
+Windows archive instead. `crates/vt-sys/build.rs` links the DLL import
+library and stages `ghostty-vt.dll` next to the cargo output. See ADR 0004.

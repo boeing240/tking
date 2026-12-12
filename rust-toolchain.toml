@@ -1,0 +1,7 @@
+[toolchain]
+channel = "stable"
+profile = "minimal"
+# libghostty-vt ships as a GNU ABI binary on Windows, so the host toolchain
+# must be GNU as well. See ADR 0004.
+targets = ["x86_64-pc-windows-gnu"]
+components = ["rustfmt", "clippy"]

@@ -4,8 +4,8 @@ Ordered milestones. Each one must leave the repository in a buildable state.
 
 | #  | Milestone | Status | Exit criteria |
 |----|-----------|--------|---------------|
-| M0 | Toolchain + vendor | in progress | `rustup` and Zig 0.17.x installed; libghostty-vt 1.1.0 vendored with checksums; `cargo xtask build` produces a linked smoke test |
-| M1 | VT core FFI | planned | `crates/vt-sys` binds terminal, render state, key/mouse/paste encoders; a unit test writes bytes and reads the grid back |
+| M0 | Toolchain + vendor | done | `rustup` and Zig 0.17.x installed; libghostty-vt 1.1.0 vendored with checksums; `cargo xtask build` produces a linked smoke test |
+| M1 | VT core FFI | in progress | `crates/vt-sys` binds terminal, render state, key/mouse/paste encoders; a unit test writes bytes and reads the grid back |
 | M2 | Shell over ConPTY | planned | `crates/pty` launches `pwsh`/`cmd` via ConPTY, streams bytes into the terminal, sends key input; headless test harness |
 | M3 | Fonts | planned | Discovery on Windows, shaping, glyph atlas rasterization; cell metrics exposed |
 | M4 | Window + D3D11 | planned | winit window, wgpu/D3D11 renderer draws background, cells, cursor; resizing; DPI |

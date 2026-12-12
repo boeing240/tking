@@ -1,0 +1,15 @@
+[package]
+name = "tking-vt-sys"
+description = "Unsafe Rust bindings to libghostty-vt (hand-written, no bindgen)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+links = "ghostty-vt"
+
+[features]
+# Link the static archive (`ghostty-vt-static.lib`) instead of the DLL import
+# library. Requires the static archive in the vendored install tree.
+static = []
