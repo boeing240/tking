@@ -4,11 +4,12 @@
 use std::fmt;
 
 use tking_vt_sys::{
-    GHOSTTY_MODS_ALT, GHOSTTY_MODS_CTRL, GHOSTTY_MODS_SHIFT, GHOSTTY_MODS_SUPER, GhosttyKey,
-    GhosttyMods,
+    CursorStyle, GHOSTTY_MODS_ALT, GHOSTTY_MODS_CTRL, GHOSTTY_MODS_SHIFT, GHOSTTY_MODS_SUPER,
+    GhosttyKey, GhosttyMods, Rgb,
 };
 
 use crate::session::DEFAULT_SCROLLBACK_LINES;
+use crate::theme::{self, Theme};
 
 /// A configuration line that could not be understood.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -51,10 +52,14 @@ pub struct Binding {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Config {
     pub font_size: f32,
+    pub font_family: Option<String>,
     pub padding: u32,
     pub scrollback_lines: usize,
     pub update_check: bool,
     pub update_url: String,
+    pub theme: Theme,
+    pub cursor_style: CursorStyle,
+    pub cursor_blink: bool,
     pub bindings: Vec<Binding>,
 }
 
@@ -65,10 +70,14 @@ impl Default for Config {
     fn default() -> Config {
         Config {
             font_size: 14.0,
-            padding: 0,
+            font_family: None,
+            padding: 8,
             scrollback_lines: DEFAULT_SCROLLBACK_LINES,
             update_check: true,
             update_url: DEFAULT_UPDATE_URL.to_owned(),
+            theme: theme::builtin(theme::DEFAULT_THEME).expect("the default theme exists"),
+            cursor_style: CursorStyle::Block,
+            cursor_blink: false,
             bindings: default_bindings(),
         }
     }
@@ -79,6 +88,9 @@ impl Config {
     pub fn parse(text: &str) -> (Config, Vec<ConfigError>) {
         let mut config = Config::default();
         let mut errors = Vec::new();
+        let mut theme_name: Option<String> = None;
+        let mut colors: Vec<ColorOverride> = Vec::new();
+        let mut palette: Vec<(usize, Rgb)> = Vec::new();
         for (index, raw) in text.lines().enumerate() {
             let line = index + 1;
             let raw = raw.trim();
@@ -96,6 +108,14 @@ impl Config {
             let value = value.trim();
             let result = match name {
                 "font-size" => parse_font_size(value).map(|size| config.font_size = size),
+                "font-family" => {
+                    if value.is_empty() {
+                        Err("`font-family` needs a family name".to_owned())
+                    } else {
+                        config.font_family = Some(value.to_owned());
+                        Ok(())
+                    }
+                }
                 "window-padding-x" | "window-padding-y" => {
                     parse_padding(value).map(|padding| config.padding = padding)
                 }
@@ -104,12 +124,52 @@ impl Config {
                 }
                 "update-check" => parse_bool(value).map(|check| config.update_check = check),
                 "update-url" => parse_url(value).map(|url| config.update_url = url),
+                "theme" => {
+                    if theme::builtin(value).is_some() {
+                        theme_name = Some(value.to_owned());
+                        Ok(())
+                    } else {
+                        Err(format!(
+                            "unknown theme `{value}`; one of {}",
+                            theme::THEME_NAMES.join(", ")
+                        ))
+                    }
+                }
+                "background" => color(value).map(|c| colors.push(ColorOverride::Background(c))),
+                "foreground" => color(value).map(|c| colors.push(ColorOverride::Foreground(c))),
+                "cursor-color" => color(value).map(|c| colors.push(ColorOverride::Cursor(c))),
+                "selection-background" => {
+                    color(value).map(|c| colors.push(ColorOverride::SelectionBackground(c)))
+                }
+                "selection-foreground" => {
+                    color(value).map(|c| colors.push(ColorOverride::SelectionForeground(c)))
+                }
+                "palette" => parse_palette_entry(value).map(|entry| palette.push(entry)),
+                "cursor-style" => {
+                    parse_cursor_style(value).map(|style| config.cursor_style = style)
+                }
+                "cursor-blink" => parse_bool(value).map(|blink| config.cursor_blink = blink),
                 "keybind" => apply_keybind(&mut config, value),
                 _ => Err(format!("unknown setting `{name}`")),
             };
             if let Err(message) = result {
                 errors.push(ConfigError { line, message });
             }
+        }
+        if let Some(name) = theme_name {
+            config.theme = theme::builtin(&name).expect("the name was validated");
+        }
+        for color in colors {
+            match color {
+                ColorOverride::Background(c) => config.theme.background = c,
+                ColorOverride::Foreground(c) => config.theme.foreground = c,
+                ColorOverride::Cursor(c) => config.theme.cursor = c,
+                ColorOverride::SelectionBackground(c) => config.theme.selection_background = c,
+                ColorOverride::SelectionForeground(c) => config.theme.selection_foreground = c,
+            }
+        }
+        for (index, color) in palette {
+            config.theme.set_ansi(index, color);
         }
         (config, errors)
     }
@@ -146,6 +206,44 @@ fn parse_count(value: &str) -> Result<usize, String> {
     value
         .parse()
         .map_err(|_| format!("`{value}` is not a number"))
+}
+
+enum ColorOverride {
+    Background(Rgb),
+    Foreground(Rgb),
+    Cursor(Rgb),
+    SelectionBackground(Rgb),
+    SelectionForeground(Rgb),
+}
+
+fn color(value: &str) -> Result<Rgb, String> {
+    theme::parse_color(value).ok_or_else(|| format!("`{value}` is not a color"))
+}
+
+fn parse_palette_entry(value: &str) -> Result<(usize, Rgb), String> {
+    let (index, color) = value
+        .split_once('=')
+        .ok_or_else(|| format!("`{value}` is not index=color"))?;
+    let index: usize = index
+        .trim()
+        .parse()
+        .map_err(|_| format!("`{index}` is not a palette index"))?;
+    if index >= 16 {
+        return Err(format!("palette index {index} is outside 0-15"));
+    }
+    Ok((index, self::color(color.trim())?))
+}
+
+fn parse_cursor_style(value: &str) -> Result<CursorStyle, String> {
+    match value {
+        "block" => Ok(CursorStyle::Block),
+        "bar" => Ok(CursorStyle::Bar),
+        "underline" => Ok(CursorStyle::Underline),
+        "block_hollow" | "block-hollow" => Ok(CursorStyle::BlockHollow),
+        _ => Err(format!(
+            "`{value}` is not block, bar, underline or block_hollow"
+        )),
+    }
 }
 
 fn parse_bool(value: &str) -> Result<bool, String> {

@@ -10,11 +10,13 @@ pub mod config;
 pub mod input;
 pub mod pty;
 pub mod session;
+pub mod theme;
 pub mod update;
 
 pub use config::{Action, Binding, Config, ConfigError};
 pub use input::KeyInput;
 pub use pty::{CommandSpec, Pty, PtySize, PtySystem};
 pub use session::Session;
+pub use theme::{DEFAULT_THEME, THEME_NAMES, Theme, builtin as builtin_theme, parse_color};
 pub use tking_vt_sys::{GhosttyKey, GhosttyMods, KeyAction};
 pub use update::{Version, release_tag};

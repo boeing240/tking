@@ -4,10 +4,10 @@ use std::ffi::c_void;
 use std::fmt;
 
 use crate::ffi::*;
-use crate::render::Style;
+use crate::render::{CursorStyle, Style};
 use crate::selection::TrackedRef;
 use crate::{
-    Error, GHOSTTY_NO_VALUE, GHOSTTY_OUT_OF_SPACE, GHOSTTY_SUCCESS, Result, check, copy_string,
+    Error, GHOSTTY_NO_VALUE, GHOSTTY_OUT_OF_SPACE, GHOSTTY_SUCCESS, Result, Rgb, check, copy_string,
 };
 
 /// A callback receiving the bytes the terminal wants written to the pty.
@@ -320,6 +320,116 @@ impl Terminal {
                 )
             },
             "ghostty_terminal_set(ScrollbackMaxLines)",
+        )
+    }
+
+    /// Set the default foreground color.
+    pub fn set_color_foreground(&mut self, color: Rgb) -> Result<()> {
+        let value: GhosttyColorRgb = color.into();
+        check(
+            // SAFETY: option expects a `GhosttyColorRgb*`; `value` outlives the call.
+            unsafe {
+                ghostty_terminal_set(
+                    self.handle,
+                    GhosttyTerminalOption::ColorForeground,
+                    (&value as *const GhosttyColorRgb).cast(),
+                )
+            },
+            "ghostty_terminal_set(ColorForeground)",
+        )
+    }
+
+    /// Set the default background color.
+    pub fn set_color_background(&mut self, color: Rgb) -> Result<()> {
+        let value: GhosttyColorRgb = color.into();
+        check(
+            // SAFETY: option expects a `GhosttyColorRgb*`; `value` outlives the call.
+            unsafe {
+                ghostty_terminal_set(
+                    self.handle,
+                    GhosttyTerminalOption::ColorBackground,
+                    (&value as *const GhosttyColorRgb).cast(),
+                )
+            },
+            "ghostty_terminal_set(ColorBackground)",
+        )
+    }
+
+    /// Set the default cursor color.
+    pub fn set_color_cursor(&mut self, color: Rgb) -> Result<()> {
+        let value: GhosttyColorRgb = color.into();
+        check(
+            // SAFETY: option expects a `GhosttyColorRgb*`; `value` outlives the call.
+            unsafe {
+                ghostty_terminal_set(
+                    self.handle,
+                    GhosttyTerminalOption::ColorCursor,
+                    (&value as *const GhosttyColorRgb).cast(),
+                )
+            },
+            "ghostty_terminal_set(ColorCursor)",
+        )
+    }
+
+    /// Replace the whole 256-color palette.
+    pub fn set_palette(&mut self, palette: &[Rgb; GHOSTTY_PALETTE_LEN]) -> Result<()> {
+        let value: [GhosttyColorRgb; GHOSTTY_PALETTE_LEN] = palette.map(Rgb::into);
+        check(
+            // SAFETY: option expects a `GhosttyColorRgb[256]*`; `value` outlives the call.
+            unsafe {
+                ghostty_terminal_set(
+                    self.handle,
+                    GhosttyTerminalOption::ColorPalette,
+                    value.as_ptr().cast(),
+                )
+            },
+            "ghostty_terminal_set(ColorPalette)",
+        )
+    }
+
+    /// The built-in 256-color palette, before any theme or OSC override.
+    pub fn palette_default(&self) -> Result<[Rgb; GHOSTTY_PALETTE_LEN]> {
+        let raw: [GhosttyColorRgb; GHOSTTY_PALETTE_LEN] = self.get(
+            GhosttyTerminalData::ColorPaletteDefault,
+            [GhosttyColorRgb::default(); GHOSTTY_PALETTE_LEN],
+        )?;
+        Ok(raw.map(Rgb::from))
+    }
+
+    /// Set the cursor style used when a program resets it with `DECSCUSR`.
+    pub fn set_default_cursor_style(&mut self, style: CursorStyle) -> Result<()> {
+        let value = match style {
+            CursorStyle::Bar => GhosttyCursorStyle::Bar,
+            CursorStyle::Block => GhosttyCursorStyle::Block,
+            CursorStyle::Underline => GhosttyCursorStyle::Underline,
+            CursorStyle::BlockHollow => GhosttyCursorStyle::BlockHollow,
+        };
+        check(
+            // SAFETY: option expects a `GhosttyCursorStyle*`; `value` outlives the call.
+            unsafe {
+                ghostty_terminal_set(
+                    self.handle,
+                    GhosttyTerminalOption::DefaultCursorStyle,
+                    (&value as *const GhosttyCursorStyle).cast(),
+                )
+            },
+            "ghostty_terminal_set(DefaultCursorStyle)",
+        )
+    }
+
+    /// Set whether the default cursor blinks.
+    pub fn set_default_cursor_blink(&mut self, blink: bool) -> Result<()> {
+        let value = blink;
+        check(
+            // SAFETY: option expects a `bool*`; `value` outlives the call.
+            unsafe {
+                ghostty_terminal_set(
+                    self.handle,
+                    GhosttyTerminalOption::DefaultCursorBlink,
+                    (&value as *const bool).cast(),
+                )
+            },
+            "ghostty_terminal_set(DefaultCursorBlink)",
         )
     }
 

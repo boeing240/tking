@@ -5,9 +5,9 @@
 
 ## Goal
 
-M6 complete. No milestone is planned: macOS, Linux and extensions are in
-`docs/ROADMAP.md` under Backlog, and the next milestone is chosen from
-there.
+M7 — Appearance: built-in themes (Catppuccin Mocha by default), a better
+font default, configurable colors, palette, cursor and font family, and a
+dark title bar.
 
 ## Done
 
@@ -43,12 +43,21 @@ there.
 
 ## In progress
 
-Nothing.
+M7 — Appearance: the theme model (`crates/core/src/theme.rs`, 8 built-in
+themes, Catppuccin Mocha default), the config keys (`theme`, `font-family`,
+colors, `palette`, `cursor-style`, `cursor-blink`, default padding 8) and the
+`vt-sys` color/cursor setters are in. The app/UI wiring (apply the theme,
+font family and cursor at startup, dark title bar) is not done yet.
 
 ## Next step
 
-Pick the next milestone from the backlog — extensions, tabs and splits, or
-search — and plan it.
+M7: wire the config into `crates/ui` and `crates/app` (theme → render state
+colors, font family → discovery, cursor style/blink, title bar), then verify
+with tests and screenshots.
+
+Release: publish GitHub Releases automatically (dispatch currently only
+uploads workflow artifacts) and fix the installer UX (double-click flashes a
+console and gives no feedback).
 
 ## Pitfalls / notes
 

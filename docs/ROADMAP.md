@@ -11,6 +11,7 @@ Ordered milestones. Each one must leave the repository in a buildable state.
 | M4 | Window + D3D11 | done | winit window, D3D11 renderer (ADR 0008) draws background, cells, cursor; resizing; DPI |
 | M5 | Usable terminal | done | Keyboard (layout-aware, IME for Cyrillic), selection + copy, paste, scrollback, keybindings, Ghostty-compatible config |
 | M6 | Windows release | done | Installer, signed binary, auto-update check; CI on GitHub Actions |
+| M7 | Appearance | planned | Built-in popular themes with a good default, configurable colors, fonts and cursor; dark title bar |
 
 Repository bootstrap (layout, docs, ADRs, GitHub remote) is done; it is not a
 milestone of its own.
