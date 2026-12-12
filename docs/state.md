@@ -5,9 +5,10 @@
 
 ## Goal
 
-M7 — Appearance: complete (themes, font family, cursor, padding and the
-dark title bar). The next milestone comes from the backlog; the extensions
-plugin mechanism needs an ADR before any code.
+M8 — Window chrome: app icon (window, taskbar, exe), `tking` as the window
+title instead of the shell's exe path, themed caption colors and rounded
+corners. Plan in `docs/plans/m8-window-chrome.md`; the Ghostty gap analysis
+and the milestones after it are in `docs/plans/ghostty-parity.md`.
 
 ## Done
 
@@ -113,8 +114,9 @@ Nothing. M7 is complete.
 
 ## Next step
 
-Pick the next backlog item. Extensions need an ADR before implementation;
-tabs/splits and search are the alternatives.
+M8: implement the plan in `docs/plans/m8-window-chrome.md` (icon asset,
+runtime and exe icons, title policy, DWM caption colors and rounded
+corners), then verify and release `0.3.0`.
 
 ## Pitfalls / notes
 

@@ -12,6 +12,13 @@ Ordered milestones. Each one must leave the repository in a buildable state.
 | M5 | Usable terminal | done | Keyboard (layout-aware, IME for Cyrillic), selection + copy, paste, scrollback, keybindings, Ghostty-compatible config |
 | M6 | Windows release | done | Installer, signed binary, auto-update check; CI on GitHub Actions |
 | M7 | Appearance | done | Built-in popular themes with a good default, configurable colors, fonts and cursor; dark title bar |
+| M8 | Window chrome | planned | App icon in the exe, taskbar and shortcut; `tking` as the window title; themed caption colors and rounded corners |
+| M9 | Tabs and splits | planned | Tab strip and split tree with per-surface sessions, focus/resize/zoom, tab titles, full tab/split keybinds |
+| M10 | Search, links, clipboard | planned | Scrollback search with highlights; OSC 8 links with Ctrl+Click; OSC 52 behind a consent policy |
+| M11 | Shell integration | planned | PowerShell OSC 133 prompt marks, command status, click-to-move cursor, notifications, taskbar progress |
+| M12 | Typography and graphics | planned | Ligatures, font features and fallbacks, bold/italic faces, emoji and grapheme clustering, Kitty graphics |
+| M13 | Configuration depth | planned | Hot reload, `config-file` includes, CLI flags for every key, custom themes and a bundled catalog, light/dark auto |
+| M14 | Desktop extras | planned | Opacity/blur/background image, scrollbar, geometry persistence, session restore, quick terminal, auto-update, single instance |
 
 Repository bootstrap (layout, docs, ADRs, GitHub remote) is done; it is not a
 milestone of its own.
@@ -52,6 +59,10 @@ and default colors, Ghostty-shaped color/font/cursor config keys, selection
 colors and logical padding in `crates/ui`, and a DWM dark title bar plus a
 blinking cursor in `crates/app` — see ADR 0011.
 
+M8–M14 come from the Ghostty gap analysis in `docs/plans/ghostty-parity.md`:
+the order is window identity, tabs/splits, search/links/clipboard, shell
+integration, typography/graphics, configuration depth and desktop extras.
+
 ## Backlog
 
 - **macOS (was M7)** — Metal renderer, CoreText font discovery, `.app`
@@ -64,7 +75,6 @@ blinking cursor in `crates/app` — see ADR 0011.
   preferred shape), declared capabilities (keybindings/actions, commands,
   rendering hooks) and config-declared enable/disable. Needs an ADR before
   implementation.
-- Tabs and splits
-- Search, hyperlinks, kitty graphics, notifications
-- Session restore
-- Clipboard read/write callbacks (`OSC 52`) behind a consent policy
+- Accessibility: UI Automation exposure for screen readers (starts with M9).
+- Secure keyboard entry and other macOS-only features: not planned on Windows.
+
