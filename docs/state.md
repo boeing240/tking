@@ -169,10 +169,22 @@ milestones after it are in `docs/plans/ghostty-parity.md`.
     shortcut, uninstall entry and PATH entry, and uninstall restores the
     previous PATH string exactly and leaves nothing behind. CI run
     49009319831 is green.
+- [x] Usability fixes (release `0.3.3`)
+  - Ctrl+D under the Kitty keyboard protocol: the encoder identifies a
+    modified key that carries no text by its unshifted codepoint, which the
+    app never set, so Ctrl+D encoded to nothing. `KeyInput.unshifted` now
+    carries the character from `key_without_modifiers()`; legacy mode still
+    sends `0x04`, Kitty disambiguate/report-all send `CSI 100;5u`.
+  - A plain left click no longer leaves a one-cell selection highlight: a
+    press and release without a pointer move clears the selection, while
+    word/line selections from double/triple clicks and drags stay.
+  - Verified: `cargo fmt --all --check`, `cargo clippy --workspace
+    --all-targets -- -D warnings` and `cargo test --workspace` green;
+    `crates/core/tests/kitty_keys.rs` pins both Ctrl+D encodings.
 
 ## In progress
 
-None. M9 is next.
+None. M9 is next; release `0.3.3` goes out from a tag push.
 
 ## Next step
 
@@ -182,6 +194,12 @@ implement it.
 
 ## Pitfalls / notes
 
+- `KeyInput.unshifted` must come from `key_without_modifiers()`: without it
+  the Kitty encoder treats a modified key with no text as plain UTF-8 (or
+  nothing), which is how Ctrl+D vanished under `\x1b[>1u`.
+- `mouse_left` clears the selection when a press and release share a cell;
+  `drag_moved` is set only when the pointer reaches another cell, so
+  double/triple-click selections survive the release.
 - `GlyphAtlas` shelf heights are rounded up to 4 px. Without the bucket every
   glyph taller than all previous ones adds a full-width shelf, a 1024² atlas
   fills after ~92 glyphs, and the scene rebuilds the atlas twice per frame.
@@ -344,11 +362,14 @@ implement it.
 
 ## Files touched
 
-- `crates/core/`: `src/theme.rs`, `src/session.rs`, `src/config.rs`,
-  `src/pty.rs`
+- `crates/core/`: `src/theme.rs`, `src/session.rs`, `src/input.rs`,
+  `src/config.rs`, `src/pty.rs`, `tests/kitty_keys.rs`
+- `crates/vt-sys/`: `src/ffi.rs`, `src/key.rs`
+- `crates/pty/`: `tests/e2e.rs`
+- `crates/app/`: `src/app.rs`, `src/input.rs`, `src/d3d11.rs`,
+  `src/titlebar.rs`, `src/icon.rs`, `src/lib.rs`, `Cargo.toml`
 - `crates/ui/`: `src/lib.rs`, `tests/scene.rs`
 - `crates/font/`: `src/atlas.rs`
-- `crates/ui/`: `src/lib.rs`
 - `crates/app/`: `src/app.rs`, `src/d3d11.rs`, `src/titlebar.rs`,
   `src/icon.rs`, `src/lib.rs`, `Cargo.toml`
 - `xtask/`: `src/main.rs`, `src/package.rs`, `src/icon.rs`, `Cargo.toml`
