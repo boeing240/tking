@@ -5,8 +5,9 @@
 
 ## Goal
 
-M7 — macOS: Metal renderer, CoreText discovery, app bundle. M0–M6 are
-complete.
+M6 complete. No milestone is planned: macOS, Linux and extensions are in
+`docs/ROADMAP.md` under Backlog, and the next milestone is chosen from
+there.
 
 ## Done
 
@@ -37,15 +38,17 @@ complete.
     install → shortcut/registry/run → uninstall leaves nothing; self-signed
     Authenticode signature accepted by `Get-AuthenticodeSignature`; release
     window runs for 5 s with empty stderr.
+- [x] M7 (macOS) and M8 (Linux) moved to the backlog; extensions added to
+  the backlog as a plugin mechanism (WASM sandbox, declared capabilities).
 
 ## In progress
 
-Nothing. M7 has not started.
+Nothing.
 
 ## Next step
 
-Plan M7: Metal renderer, CoreText font discovery, `.app` bundle, and the
-macOS side of the update check (no WinHTTP there).
+Pick the next milestone from the backlog — extensions, tabs and splits, or
+search — and plan it.
 
 ## Pitfalls / notes
 
