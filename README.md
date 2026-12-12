@@ -48,24 +48,26 @@ update-url = https://api.github.com/repos/boeing240/tking/releases/latest
 
 ## Appearance
 
-The config file also sets the look; the default is Catppuccin Mocha at
-14 px with 8 px padding and a block cursor:
+The config file also sets the look; the default is Dracula at 14 px with
+8 px padding and a bar cursor:
 
 ```
-theme = catppuccin-mocha        # or catppuccin-latte, tokyo-night, dracula,
-                                # nord, gruvbox-dark, solarized-dark, one-dark
+theme = dracula                 # or catppuccin-mocha, catppuccin-latte,
+                                # tokyo-night, nord, gruvbox-dark,
+                                # solarized-dark, one-dark
 font-family = Cascadia Mono     # falls back to the default list when missing
 font-size = 14
 window-padding-x = 8
 window-padding-y = 8
-cursor-style = block            # block, bar, underline, block_hollow
+cursor-style = bar              # bar, block, underline, block_hollow
 cursor-blink = false
 ```
 
 Individual colors override the theme: `background`, `foreground`,
 `cursor-color`, `selection-background`, `selection-foreground` (any
-`#rgb`/`#rrggbb`) and `palette = 0=#rrggbb` for the 16 ANSI slots. A dark
-theme also gives the window a dark title bar. Changes apply at startup.
+`#rgb`/`#rrggbb`) and `palette = 0=#rrggbb` for the 16 ANSI slots. The
+window frame takes the theme colors too: caption, border and caption text.
+Changes apply at startup.
 
 ## Shell
 

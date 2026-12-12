@@ -5,14 +5,14 @@ use std::fmt;
 use tking_vt_sys::Rgb;
 
 /// The theme used when the config does not name one.
-pub const DEFAULT_THEME: &str = "catppuccin-mocha";
+pub const DEFAULT_THEME: &str = "dracula";
 
 /// Names accepted by `theme = ...`, in menu order.
 pub const THEME_NAMES: &[&str] = &[
+    "dracula",
     "catppuccin-mocha",
     "catppuccin-latte",
     "tokyo-night",
-    "dracula",
     "nord",
     "gruvbox-dark",
     "solarized-dark",

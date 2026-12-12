@@ -80,7 +80,7 @@ impl Default for Config {
             update_check: true,
             update_url: DEFAULT_UPDATE_URL.to_owned(),
             theme: theme::builtin(theme::DEFAULT_THEME).expect("the default theme exists"),
-            cursor_style: CursorStyle::Block,
+            cursor_style: CursorStyle::Bar,
             cursor_blink: false,
             bindings: default_bindings(),
         }
@@ -635,7 +635,7 @@ window-padding-y = 3
         let (config, errors) = Config::parse(text);
         assert_eq!(errors.len(), 5, "{errors:?}");
         assert_eq!(config.theme.name, theme::DEFAULT_THEME);
-        assert_eq!(config.cursor_style, CursorStyle::Block);
+        assert_eq!(config.cursor_style, CursorStyle::Bar);
     }
 
     #[test]
