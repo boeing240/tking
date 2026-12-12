@@ -188,6 +188,13 @@ milestones after it are in `docs/plans/ghostty-parity.md`.
     disconnected (`input desktop open=False`), so SendInput is refused while
     `PrintWindow` still works. Check them by hand in the shipped build.
 
+- [x] Default font size (release `0.3.4`)
+  - The font that was settled on by hand (`Cascadia Mono`, 16 px) is now the
+    built-in default: `Config::default().font_size` and `UiConfig::default()`
+    are 16, and the default family order still starts at Cascadia Mono. A
+    fresh install and a machine without a config file render the same as the
+    tuned local config, instead of the old 14 px.
+
 ## In progress
 
 None. M9 is next.
@@ -201,8 +208,8 @@ implement it.
 ## Pitfalls / notes
 
 - `font-size` is in logical pixels, while Windows Terminal's `size` is in
-  points: WT's default 12 pt is 16 px at 96 DPI. To match WT exactly use
-  `font-family = Cascadia Mono` and `font-size = 16`; WT's default weight is
+  points: WT's default 12 pt is 16 px at 96 DPI. tking now defaults to
+  `Cascadia Mono` at 16 px, the same metrics as WT; WT's default weight is
   `normal`, and its default `intenseTextStyle: "bright"` draws SGR bold as a
   bright color, while tking still double-draws bold at x+1.
 - `KeyInput.unshifted` must come from `key_without_modifiers()`: without it

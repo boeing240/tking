@@ -80,7 +80,7 @@ pub const DEFAULT_UPDATE_URL: &str = "https://api.github.com/repos/boeing240/tki
 impl Default for Config {
     fn default() -> Config {
         Config {
-            font_size: 14.0,
+            font_size: 16.0,
             font_family: None,
             title: DEFAULT_TITLE.to_owned(),
             title_from_shell: false,
@@ -727,7 +727,7 @@ window-padding-y = 3
     fn bad_lines_are_reported_and_skipped() {
         let text = "font-size = big\nwhat = 1\nkeybind = ctrl+nope=paste_from_clipboard\n";
         let (config, errors) = Config::parse(text);
-        assert_eq!(config.font_size, 14.0);
+        assert_eq!(config.font_size, 16.0);
         assert_eq!(errors.len(), 3, "{errors:?}");
         assert_eq!(errors[0].line, 1);
     }

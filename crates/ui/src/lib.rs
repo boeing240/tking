@@ -76,7 +76,7 @@ pub struct UiConfig {
 impl Default for UiConfig {
     fn default() -> UiConfig {
         UiConfig {
-            font_size: 14.0,
+            font_size: 16.0,
             scale: 1.0,
             padding: 0,
             font_family: None,

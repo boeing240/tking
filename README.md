@@ -49,7 +49,7 @@ update-url = https://api.github.com/repos/boeing240/tking/releases/latest
 
 ## Appearance
 
-The config file also sets the look; the default is Dracula at 14 px with
+The config file also sets the look; the default is Dracula at 16 px with
 8 px padding and a bar cursor:
 
 ```
@@ -57,7 +57,7 @@ theme = dracula                 # or catppuccin-mocha, catppuccin-latte,
                                 # tokyo-night, nord, gruvbox-dark,
                                 # solarized-dark, one-dark
 font-family = Cascadia Mono     # falls back to the default list when missing
-font-size = 14
+font-size = 16
 window-padding-x = 8
 window-padding-y = 8
 cursor-style = bar              # bar, block, underline, block_hollow
