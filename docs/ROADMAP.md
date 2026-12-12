@@ -19,6 +19,8 @@ milestone of its own.
 
 ## Backlog
 
+- Terminal callbacks (`bell`, `title_changed`, `write_pty`) — ABI crash, see
+  `docs/state.md`; needs a debugger before more guessing
 - Tabs and splits (after M5)
 - Search, hyperlinks, kitty graphics, notifications
 - Session restore

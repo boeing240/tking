@@ -47,6 +47,24 @@ fn main() {
                     archive.display()
                 ));
             }
+            // The GNU host links with a MinGW driver, which only understands
+            // `lib<name>.a` / `<name>.a`, not MSVC `.lib` names. Provide an
+            // archive under the name the linker looks for.
+            let alias = lib_dir.join("libghostty-vt-static.a");
+            let stale = std::fs::metadata(&alias)
+                .map(|m| m.modified().ok())
+                .ok()
+                .flatten();
+            let source = std::fs::metadata(&archive).and_then(|m| m.modified()).ok();
+            if stale.is_none() || stale != source {
+                std::fs::copy(&archive, &alias).unwrap_or_else(|e| {
+                    fail(&format!(
+                        "cannot copy {} to {}: {e}",
+                        archive.display(),
+                        alias.display()
+                    ))
+                });
+            }
             println!("cargo:rustc-link-lib=static=ghostty-vt-static");
             // Zig's static archive still refers to Windows system libraries.
             for lib in [

@@ -264,6 +264,492 @@ pub struct GhosttyColorRgb {
     pub b: u8,
 }
 
+/// Palette index (`GhosttyColorPaletteIndex`).
+pub type GhosttyColorPaletteIndex = u8;
+
+/// The active palette size (`GhosttyColorRgb[256]`).
+pub const GHOSTTY_PALETTE_LEN: usize = 256;
+
+/// Cursor visual style (`GhosttyCursorStyle`).
+#[repr(i32)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GhosttyCursorStyle {
+    Bar = 0,
+    Block = 1,
+    Underline = 2,
+    BlockHollow = 3,
+}
+
+/// Style color tags (`GhosttyStyleColorTag`), stored in `GhosttyStyleColor::tag`.
+pub const GHOSTTY_STYLE_COLOR_NONE: u8 = 0;
+pub const GHOSTTY_STYLE_COLOR_PALETTE: u8 = 1;
+pub const GHOSTTY_STYLE_COLOR_RGB: u8 = 2;
+
+/// Style color data union (`GhosttyStyleColorValue`).
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub union GhosttyStyleColorValue {
+    pub palette: GhosttyColorPaletteIndex,
+    pub rgb: GhosttyColorRgb,
+}
+
+/// Style color (`GhosttyStyleColor`).
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub struct GhosttyStyleColor {
+    pub tag: u8,
+    pub value: GhosttyStyleColorValue,
+}
+
+/// Style flags (`GhosttyStyleFlags`).
+pub type GhosttyStyleFlags = u16;
+
+pub const GHOSTTY_STYLE_FLAG_BOLD: GhosttyStyleFlags = 1 << 0;
+pub const GHOSTTY_STYLE_FLAG_ITALIC: GhosttyStyleFlags = 1 << 1;
+pub const GHOSTTY_STYLE_FLAG_FAINT: GhosttyStyleFlags = 1 << 2;
+pub const GHOSTTY_STYLE_FLAG_BLINK: GhosttyStyleFlags = 1 << 3;
+pub const GHOSTTY_STYLE_FLAG_INVERSE: GhosttyStyleFlags = 1 << 4;
+pub const GHOSTTY_STYLE_FLAG_INVISIBLE: GhosttyStyleFlags = 1 << 5;
+pub const GHOSTTY_STYLE_FLAG_STRIKETHROUGH: GhosttyStyleFlags = 1 << 6;
+pub const GHOSTTY_STYLE_FLAG_OVERLINE: GhosttyStyleFlags = 1 << 7;
+
+/// Shift of the underline style inside `GhosttyStyleFlags`.
+pub const GHOSTTY_STYLE_UNDERLINE_SHIFT: u32 = 8;
+/// Mask of the underline style inside `GhosttyStyleFlags`.
+pub const GHOSTTY_STYLE_UNDERLINE_MASK: GhosttyStyleFlags = 0x7 << GHOSTTY_STYLE_UNDERLINE_SHIFT;
+
+/// Underline style (`GhosttySgrUnderline`).
+#[repr(i32)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GhosttySgrUnderline {
+    None = 0,
+    Single = 1,
+    Double = 2,
+    Curly = 3,
+    Dotted = 4,
+    Dashed = 5,
+}
+
+/// Terminal cell style (`GhosttyStyle`, 16 bytes).
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub struct GhosttyStyle {
+    pub fg_color: GhosttyStyleColor,
+    pub bg_color: GhosttyStyleColor,
+    pub underline_color: GhosttyStyleColor,
+    pub flags: GhosttyStyleFlags,
+    pub reserved: u16,
+}
+
+/// Keyboard modifiers (`GhosttyMods`).
+pub type GhosttyMods = u16;
+
+pub const GHOSTTY_MODS_SHIFT: GhosttyMods = 1 << 0;
+pub const GHOSTTY_MODS_CTRL: GhosttyMods = 1 << 1;
+pub const GHOSTTY_MODS_ALT: GhosttyMods = 1 << 2;
+pub const GHOSTTY_MODS_SUPER: GhosttyMods = 1 << 3;
+pub const GHOSTTY_MODS_CAPS_LOCK: GhosttyMods = 1 << 4;
+pub const GHOSTTY_MODS_NUM_LOCK: GhosttyMods = 1 << 5;
+pub const GHOSTTY_MODS_SHIFT_SIDE: GhosttyMods = 1 << 6;
+pub const GHOSTTY_MODS_CTRL_SIDE: GhosttyMods = 1 << 7;
+pub const GHOSTTY_MODS_ALT_SIDE: GhosttyMods = 1 << 8;
+pub const GHOSTTY_MODS_SUPER_SIDE: GhosttyMods = 1 << 9;
+
+/// Opaque key event handle (`struct GhosttyKeyEventImpl*`).
+pub type GhosttyKeyEvent = *mut c_void;
+/// Opaque key encoder handle.
+pub type GhosttyKeyEncoder = *mut c_void;
+/// Opaque mouse event handle.
+pub type GhosttyMouseEvent = *mut c_void;
+/// Opaque mouse encoder handle.
+pub type GhosttyMouseEncoder = *mut c_void;
+
+/// Key action (`GhosttyKeyAction`).
+#[repr(i32)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GhosttyKeyAction {
+    Release = 0,
+    Press = 1,
+    Repeat = 2,
+}
+
+/// Physical keys (`GhosttyKey`). Values follow the W3C `KeyboardEvent.code`
+/// standard; only the keys `tking` maps today are listed.
+#[repr(i32)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GhosttyKey {
+    Unidentified = 0,
+    Backquote = 1,
+    Backslash = 2,
+    BracketLeft = 3,
+    BracketRight = 4,
+    Comma = 5,
+    Digit0 = 6,
+    Digit1 = 7,
+    Digit2 = 8,
+    Digit3 = 9,
+    Digit4 = 10,
+    Digit5 = 11,
+    Digit6 = 12,
+    Digit7 = 13,
+    Digit8 = 14,
+    Digit9 = 15,
+    Equal = 16,
+    IntlBackslash = 17,
+    IntlRo = 18,
+    IntlYen = 19,
+    A = 20,
+    B = 21,
+    C = 22,
+    D = 23,
+    E = 24,
+    F = 25,
+    G = 26,
+    H = 27,
+    I = 28,
+    J = 29,
+    K = 30,
+    L = 31,
+    M = 32,
+    N = 33,
+    O = 34,
+    P = 35,
+    Q = 36,
+    R = 37,
+    S = 38,
+    T = 39,
+    U = 40,
+    V = 41,
+    W = 42,
+    X = 43,
+    Y = 44,
+    Z = 45,
+    Minus = 46,
+    Period = 47,
+    Quote = 48,
+    Semicolon = 49,
+    Slash = 50,
+    AltLeft = 51,
+    AltRight = 52,
+    Backspace = 53,
+    CapsLock = 54,
+    ContextMenu = 55,
+    ControlLeft = 56,
+    ControlRight = 57,
+    Enter = 58,
+    MetaLeft = 59,
+    MetaRight = 60,
+    ShiftLeft = 61,
+    ShiftRight = 62,
+    Space = 63,
+    Tab = 64,
+    Convert = 65,
+    KanaMode = 66,
+    NonConvert = 67,
+    Delete = 68,
+    End = 69,
+    Help = 70,
+    Home = 71,
+    Insert = 72,
+    PageDown = 73,
+    PageUp = 74,
+    ArrowDown = 75,
+    ArrowLeft = 76,
+    ArrowRight = 77,
+    ArrowUp = 78,
+    NumLock = 79,
+    Numpad0 = 80,
+    Numpad1 = 81,
+    Numpad2 = 82,
+    Numpad3 = 83,
+    Numpad4 = 84,
+    Numpad5 = 85,
+    Numpad6 = 86,
+    Numpad7 = 87,
+    Numpad8 = 88,
+    Numpad9 = 89,
+    NumpadAdd = 90,
+    NumpadBackspace = 91,
+    NumpadClear = 92,
+    NumpadClearEntry = 93,
+    NumpadComma = 94,
+    NumpadDecimal = 95,
+    NumpadDivide = 96,
+    NumpadEnter = 97,
+    NumpadEqual = 98,
+    NumpadMemoryAdd = 99,
+    NumpadMemoryClear = 100,
+    NumpadMemoryRecall = 101,
+    NumpadMemoryStore = 102,
+    NumpadMemorySubtract = 103,
+    NumpadMultiply = 104,
+    NumpadParenLeft = 105,
+    NumpadParenRight = 106,
+    NumpadSubtract = 107,
+    NumpadSeparator = 108,
+    NumpadUp = 109,
+    NumpadDown = 110,
+    NumpadRight = 111,
+    NumpadLeft = 112,
+    NumpadBegin = 113,
+    NumpadHome = 114,
+    NumpadEnd = 115,
+    NumpadInsert = 116,
+    NumpadDelete = 117,
+    NumpadPageUp = 118,
+    NumpadPageDown = 119,
+    Escape = 120,
+    F1 = 121,
+    F2 = 122,
+    F3 = 123,
+    F4 = 124,
+    F5 = 125,
+    F6 = 126,
+    F7 = 127,
+    F8 = 128,
+    F9 = 129,
+    F10 = 130,
+    F11 = 131,
+    F12 = 132,
+    F13 = 133,
+    F14 = 134,
+    F15 = 135,
+    F16 = 136,
+    F17 = 137,
+    F18 = 138,
+    F19 = 139,
+    F20 = 140,
+    F21 = 141,
+    F22 = 142,
+    F23 = 143,
+    F24 = 144,
+    F25 = 145,
+    Fn = 146,
+    FnLock = 147,
+    PrintScreen = 148,
+    ScrollLock = 149,
+    Pause = 150,
+    BrowserBack = 151,
+    BrowserFavorites = 152,
+    BrowserForward = 153,
+    BrowserHome = 154,
+    BrowserRefresh = 155,
+    BrowserSearch = 156,
+    BrowserStop = 157,
+    Eject = 158,
+    LaunchApp1 = 159,
+    LaunchApp2 = 160,
+    LaunchMail = 161,
+    MediaPlayPause = 162,
+    MediaSelect = 163,
+    MediaStop = 164,
+    MediaTrackNext = 165,
+    MediaTrackPrevious = 166,
+    Power = 167,
+    Sleep = 168,
+    AudioVolumeDown = 169,
+    AudioVolumeMute = 170,
+    AudioVolumeUp = 171,
+    WakeUp = 172,
+    Copy = 173,
+    Cut = 174,
+    Paste = 175,
+}
+
+/// Key encoder options (`GhosttyKeyEncoderOption`).
+#[repr(i32)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GhosttyKeyEncoderOption {
+    Invalid = 0,
+    CursorKeyApplication = 1,
+    KeypadKeyApplication = 2,
+    IgnoreKeypadWithNumlock = 3,
+    AltEscPrefix = 4,
+    ModifyOtherKeysState2 = 5,
+    KittyFlags = 6,
+    MacosOptionAsAlt = 7,
+    BackarrowKeyMode = 8,
+    Win32Input = 9,
+}
+
+/// Kitty keyboard protocol flags (`GhosttyKittyKeyFlags`).
+pub type GhosttyKittyKeyFlags = u8;
+
+pub const GHOSTTY_KITTY_KEY_DISABLED: GhosttyKittyKeyFlags = 0;
+pub const GHOSTTY_KITTY_KEY_DISAMBIGUATE: GhosttyKittyKeyFlags = 1 << 0;
+pub const GHOSTTY_KITTY_KEY_REPORT_EVENTS: GhosttyKittyKeyFlags = 1 << 1;
+pub const GHOSTTY_KITTY_KEY_REPORT_ALTERNATES: GhosttyKittyKeyFlags = 1 << 2;
+pub const GHOSTTY_KITTY_KEY_REPORT_ALL: GhosttyKittyKeyFlags = 1 << 3;
+pub const GHOSTTY_KITTY_KEY_REPORT_ASSOCIATED: GhosttyKittyKeyFlags = 1 << 4;
+
+/// Mouse action (`GhosttyMouseAction`).
+#[repr(i32)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GhosttyMouseAction {
+    Press = 0,
+    Release = 1,
+    Motion = 2,
+}
+
+/// Mouse button (`GhosttyMouseButton`).
+#[repr(i32)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GhosttyMouseButton {
+    Unknown = 0,
+    Left = 1,
+    Right = 2,
+    Middle = 3,
+    Four = 4,
+    Five = 5,
+    Six = 6,
+    Seven = 7,
+    Eight = 8,
+    Nine = 9,
+    Ten = 10,
+    Eleven = 11,
+}
+
+/// Mouse position in surface-space pixels (`GhosttyMousePosition`).
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct GhosttyMousePosition {
+    pub x: f32,
+    pub y: f32,
+}
+
+/// Mouse tracking mode (`GhosttyMouseTrackingMode`).
+#[repr(i32)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GhosttyMouseTrackingMode {
+    None = 0,
+    X10 = 1,
+    Normal = 2,
+    Button = 3,
+    Any = 4,
+}
+
+/// Mouse output format (`GhosttyMouseFormat`).
+#[repr(i32)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GhosttyMouseFormat {
+    X10 = 0,
+    Utf8 = 1,
+    Sgr = 2,
+    Urxvt = 3,
+    SgrPixels = 4,
+}
+
+/// Mouse encoder geometry (`GhosttyMouseEncoderSize`, a sized struct).
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Default)]
+pub struct GhosttyMouseEncoderSize {
+    pub size: usize,
+    pub screen_width: u32,
+    pub screen_height: u32,
+    pub cell_width: u32,
+    pub cell_height: u32,
+    pub padding_top: u32,
+    pub padding_bottom: u32,
+    pub padding_right: u32,
+    pub padding_left: u32,
+}
+
+impl GhosttyMouseEncoderSize {
+    /// A `GhosttyMouseEncoderSize` with `size` set to `sizeof` (`GHOSTTY_INIT_SIZED`).
+    pub fn new() -> GhosttyMouseEncoderSize {
+        GhosttyMouseEncoderSize {
+            size: core::mem::size_of::<GhosttyMouseEncoderSize>(),
+            ..Default::default()
+        }
+    }
+}
+
+/// Mouse encoder options (`GhosttyMouseEncoderOption`).
+#[repr(i32)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GhosttyMouseEncoderOption {
+    Invalid = 0,
+    Event = 1,
+    Format = 2,
+    Size = 3,
+    AnyButtonPressed = 4,
+    TrackLastCell = 5,
+}
+
+/// Why a paste happened (`GhosttyPasteSource`).
+#[repr(i32)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GhosttyPasteSource {
+    Clipboard = 0,
+    Text = 1,
+}
+
+/// Clipboard location (`GhosttyClipboardLocation`).
+#[repr(i32)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GhosttyClipboardLocation {
+    Standard = 0,
+    Selection = 1,
+    Primary = 2,
+}
+
+/// Write callback (`GhosttyWriterFn`).
+pub type GhosttyWriterFn =
+    Option<unsafe extern "C" fn(userdata: *mut c_void, data: *const u8, len: usize) -> bool>;
+
+/// A byte destination (`GhosttyWriter`).
+#[repr(C)]
+#[derive(Debug, Clone, Copy)]
+pub struct GhosttyWriter {
+    pub write: GhosttyWriterFn,
+    pub userdata: *mut c_void,
+}
+
+/// MIME reader callback (`GhosttyMimeReaderFn`).
+pub type GhosttyMimeReaderFn = Option<
+    unsafe extern "C" fn(userdata: *mut c_void, mime: GhosttyString, writer: GhosttyWriter) -> bool,
+>;
+
+/// A MIME-typed content source (`GhosttyMimeReader`).
+#[repr(C)]
+#[derive(Debug, Clone, Copy)]
+pub struct GhosttyMimeReader {
+    pub read: GhosttyMimeReaderFn,
+    pub userdata: *mut c_void,
+}
+
+/// A paste request (`GhosttyPaste`, a sized struct).
+#[repr(C)]
+#[derive(Debug, Clone, Copy)]
+pub struct GhosttyPaste {
+    pub size: usize,
+    pub location: GhosttyClipboardLocation,
+    pub source: GhosttyPasteSource,
+    pub mimes: *const GhosttyString,
+    pub mimes_len: usize,
+    pub reader: GhosttyMimeReader,
+    pub allow_unsafe: bool,
+}
+
+impl GhosttyPaste {
+    /// A zeroed paste request with `size` set (`GHOSTTY_INIT_SIZED`).
+    #[allow(clippy::new_without_default)]
+    pub fn new() -> GhosttyPaste {
+        GhosttyPaste {
+            size: core::mem::size_of::<GhosttyPaste>(),
+            location: GhosttyClipboardLocation::Standard,
+            source: GhosttyPasteSource::Clipboard,
+            mimes: std::ptr::null(),
+            mimes_len: 0,
+            reader: GhosttyMimeReader {
+                read: None,
+                userdata: std::ptr::null_mut(),
+            },
+            allow_unsafe: false,
+        }
+    }
+}
+
 /// Borrowed string (`ptr` may be null when `len` is 0).
 #[repr(C)]
 #[derive(Debug, Clone, Copy)]
@@ -338,6 +824,23 @@ pub type GhosttyTerminalWritePtyFn = Option<
     ),
 >;
 
+/// Callback type for `GHOSTTY_TERMINAL_OPT_BELL`.
+pub type GhosttyTerminalBellFn =
+    Option<unsafe extern "C" fn(terminal: GhosttyTerminal, userdata: *mut c_void)>;
+
+/// Callback type for `GHOSTTY_TERMINAL_OPT_TITLE_CHANGED`.
+pub type GhosttyTerminalTitleChangedFn =
+    Option<unsafe extern "C" fn(terminal: GhosttyTerminal, userdata: *mut c_void)>;
+
+/// Callback type for `GHOSTTY_TERMINAL_OPT_PWD_CHANGED`.
+pub type GhosttyTerminalPwdChangedFn =
+    Option<unsafe extern "C" fn(terminal: GhosttyTerminal, userdata: *mut c_void)>;
+
+/// Callback type for `GHOSTTY_TERMINAL_OPT_ENQUIRY`; the returned string must
+/// stay valid until the callback returns.
+pub type GhosttyTerminalEnquiryFn =
+    Option<unsafe extern "C" fn(terminal: GhosttyTerminal, userdata: *mut c_void) -> GhosttyString>;
+
 unsafe extern "C" {
     // build_info.h / version.h
     pub fn ghostty_version() -> *const c_char;
@@ -381,12 +884,116 @@ unsafe extern "C" {
         reference: *const GhosttyGridRef,
         out_cell: *mut GhosttyCell,
     ) -> GhosttyResult;
+    pub fn ghostty_grid_ref_style(
+        reference: *const GhosttyGridRef,
+        out_style: *mut GhosttyStyle,
+    ) -> GhosttyResult;
 
     // screen.h
     pub fn ghostty_cell_get(
         cell: GhosttyCell,
         data: GhosttyCellData,
         out: *mut c_void,
+    ) -> GhosttyResult;
+
+    // key/event.h
+    pub fn ghostty_key_event_new(
+        allocator: *const c_void,
+        event: *mut GhosttyKeyEvent,
+    ) -> GhosttyResult;
+    pub fn ghostty_key_event_free(event: GhosttyKeyEvent);
+    pub fn ghostty_key_event_set_action(
+        event: GhosttyKeyEvent,
+        action: GhosttyKeyAction,
+    ) -> GhosttyResult;
+    pub fn ghostty_key_event_set_key(event: GhosttyKeyEvent, key: GhosttyKey) -> GhosttyResult;
+    pub fn ghostty_key_event_set_mods(event: GhosttyKeyEvent, mods: GhosttyMods) -> GhosttyResult;
+    pub fn ghostty_key_event_set_utf8(event: GhosttyKeyEvent, utf8: GhosttyString)
+    -> GhosttyResult;
+
+    // key/encoder.h
+    pub fn ghostty_key_encoder_new(
+        allocator: *const c_void,
+        encoder: *mut GhosttyKeyEncoder,
+    ) -> GhosttyResult;
+    pub fn ghostty_key_encoder_free(encoder: GhosttyKeyEncoder);
+    pub fn ghostty_key_encoder_set(
+        encoder: GhosttyKeyEncoder,
+        option: GhosttyKeyEncoderOption,
+        value: *const c_void,
+    ) -> GhosttyResult;
+    pub fn ghostty_key_encoder_set_from_terminal(
+        encoder: GhosttyKeyEncoder,
+        terminal: GhosttyTerminal,
+    ) -> GhosttyResult;
+    pub fn ghostty_key_encoder_encode(
+        encoder: GhosttyKeyEncoder,
+        event: GhosttyKeyEvent,
+        buf: *mut u8,
+        buf_len: usize,
+        out_written: *mut usize,
+    ) -> GhosttyResult;
+
+    // mouse/event.h
+    pub fn ghostty_mouse_event_new(
+        allocator: *const c_void,
+        event: *mut GhosttyMouseEvent,
+    ) -> GhosttyResult;
+    pub fn ghostty_mouse_event_free(event: GhosttyMouseEvent);
+    pub fn ghostty_mouse_event_set_action(
+        event: GhosttyMouseEvent,
+        action: GhosttyMouseAction,
+    ) -> GhosttyResult;
+    pub fn ghostty_mouse_event_set_button(
+        event: GhosttyMouseEvent,
+        button: GhosttyMouseButton,
+    ) -> GhosttyResult;
+    pub fn ghostty_mouse_event_clear_button(event: GhosttyMouseEvent) -> GhosttyResult;
+    pub fn ghostty_mouse_event_set_mods(
+        event: GhosttyMouseEvent,
+        mods: GhosttyMods,
+    ) -> GhosttyResult;
+    pub fn ghostty_mouse_event_set_position(
+        event: GhosttyMouseEvent,
+        position: GhosttyMousePosition,
+    ) -> GhosttyResult;
+
+    // mouse/encoder.h
+    pub fn ghostty_mouse_encoder_new(
+        allocator: *const c_void,
+        encoder: *mut GhosttyMouseEncoder,
+    ) -> GhosttyResult;
+    pub fn ghostty_mouse_encoder_free(encoder: GhosttyMouseEncoder);
+    pub fn ghostty_mouse_encoder_set(
+        encoder: GhosttyMouseEncoder,
+        option: GhosttyMouseEncoderOption,
+        value: *const c_void,
+    ) -> GhosttyResult;
+    pub fn ghostty_mouse_encoder_set_from_terminal(
+        encoder: GhosttyMouseEncoder,
+        terminal: GhosttyTerminal,
+    ) -> GhosttyResult;
+    pub fn ghostty_mouse_encoder_encode(
+        encoder: GhosttyMouseEncoder,
+        event: GhosttyMouseEvent,
+        buf: *mut u8,
+        buf_len: usize,
+        out_written: *mut usize,
+    ) -> GhosttyResult;
+
+    // paste.h
+    pub fn ghostty_terminal_paste(
+        terminal: GhosttyTerminal,
+        paste: *const GhosttyPaste,
+        out_pasted: *mut bool,
+    ) -> GhosttyResult;
+    pub fn ghostty_paste_encode(
+        data: *mut c_char,
+        data_len: usize,
+        bracketed: bool,
+        buf: *mut u8,
+        buf_len: usize,
+        out_written: *mut usize,
     ) -> GhosttyResult;
 
     // render.h
