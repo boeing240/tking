@@ -20,7 +20,7 @@ dark title bar.
 - [x] **M4**: window + D3D11 renderer (ADR 0008)
 - [x] **M5**: usable terminal (ADR 0009)
 - [x] **M6**: Windows release (ADR 0010)
-  - Version `0.1.0`; `tking --version`, `--help`, `--check-update`.
+  - Version `0.1.1`; `tking --version`, `--help`, `--check-update`.
   - `tking-core::update`: `Version` parse/compare and `release_tag`
     (JSON scanner), 7 tests; config keys `update-check`, `update-url`.
   - `crates/app::update`: WinHTTP GET with 5 s timeouts, background thread at
@@ -53,6 +53,9 @@ dark title bar.
     (`HKCU\Environment`, `REG_EXPAND_SZ`, idempotent) with a
     `WM_SETTINGCHANGE` broadcast, and `--uninstall` removes exactly that
     entry again.
+  - Released as `v0.1.1` from a tag push; `release.yml` no longer overwrites
+    published assets (a re-run uploads only missing files), so a changed
+    build needs a new version and tag.
   - Verified: the release exe reports PE subsystem 2 (GUI) and owns one
     visible window, while the debug build still shows the extra console
     window; `--version`, `--help` and an unknown flag print through a
@@ -86,6 +89,9 @@ with tests and screenshots.
   `workflow_dispatch`: the dispatch path derives `v{version}` from
   `Cargo.toml` and creates or updates that release. Workflow artifacts alone
   are not a release (they need a login and expire).
+- Assets are immutable per tag: the workflow uploads only files missing from
+  the release. Fixing a published build means bumping the workspace version,
+  committing and pushing a new tag; `--clobber` is deliberately gone.
 - The installer hides its console only when the console belongs to the setup
   process alone (`GetConsoleProcessList`); started from a shell, it keeps the
   shell's console. A double-click ends with a message box that offers to
