@@ -1,0 +1,18 @@
+# Rust
+/target
+**/*.rs.bk
+*.pdb
+
+# Zig / native build output
+zig-cache/
+.zig-cache/
+zig-out/
+/vendor/libghostty-vt/
+/vendor/libghostty-vt-deps/
+
+# IDE / OS
+.vscode/
+.idea/
+*.swp
+Thumbs.db
+.DS_Store
