@@ -106,19 +106,17 @@ fn copy_dll(dll: &Path) {
     };
     // OUT_DIR is target/<profile>/build/<pkg>-<hash>/out.
     let mut dir = PathBuf::from(out_dir);
-    let mut target_dir = None;
+    let mut profile_dir = None;
     while dir.pop() {
         if dir.file_name().is_some_and(|name| name == "build") {
-            if let Some(profile) = dir.parent() {
-                target_dir = profile.parent().map(Path::to_path_buf);
-            }
+            profile_dir = dir.parent().map(Path::to_path_buf);
             break;
         }
     }
-    let Some(target_dir) = target_dir else {
+    let Some(profile_dir) = profile_dir else {
         return;
     };
-    for dest_dir in [target_dir.join("debug"), target_dir.join("debug/deps")] {
+    for dest_dir in [profile_dir.clone(), profile_dir.join("deps")] {
         if dest_dir.is_dir() {
             let _ = std::fs::copy(dll, dest_dir.join("ghostty-vt.dll"));
         }

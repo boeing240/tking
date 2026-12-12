@@ -73,6 +73,9 @@ GitHub Actions.
 - `GlyphAtlas` coordinates are only valid for the atlas generation that
   produced them; `Ui` bumps `atlas_generation` on insert, clear and DPI
   change, and the renderer re-uploads on change.
+- Release builds need `ghostty-vt.dll` next to `tking.exe`; `crates/vt-sys`'s
+  build script copies it into the active cargo profile directory (`debug` or
+  `release`) and its `deps` folder.
 - ConPTY: `PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE` takes the `HPCON` **value**,
   not `&hpc` (otherwise the child dies with `0xC0000142`).
 - ConPTY: the child needs `STARTF_USESTDHANDLES` with `INVALID_HANDLE_VALUE`;
@@ -127,8 +130,8 @@ GitHub Actions.
 
 ## Files touched
 
-- `crates/vt-sys/`: `src/ffi.rs`, `src/terminal.rs`, `src/selection.rs`,
-  `src/lib.rs`
+- `crates/vt-sys/`: `build.rs`, `src/ffi.rs`, `src/terminal.rs`,
+  `src/selection.rs`, `src/lib.rs`
 - `crates/core/`: `src/input.rs`, `src/config.rs`, `src/session.rs`,
   `src/lib.rs`
 - `crates/app/`: `src/input.rs`, `src/clipboard.rs`, `src/app.rs`,
