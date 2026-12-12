@@ -35,6 +35,24 @@
   protocol support (Kitty, modifyOtherKeys, SGR mouse, bracketed paste)
   in sync with the core instead of reimplementing it.
 
+## Fonts
+
+`crates/font` owns the font pipeline and stays free of windowing/GPU code:
+
+- `FontDatabase` wraps `fontdb`: it scans the system font directories and
+  resolves the default family order (Cascadia Mono, Cascadia Code, Consolas,
+  Lucida Console, Courier New, then any monospaced face).
+- `Font` owns the font file and exposes `CellMetrics`:
+  `cell_width = ceil(advance('0'))`,
+  `cell_height = ceil(ascent + descent + leading)`,
+  `baseline = ceil(ascent)`. Width and height are ceiled to whole pixels so
+  the grid stays pixel-aligned.
+- `Shaper` and `Rasterizer` hold the reusable `swash` contexts; keep one of
+  each per thread. Shaping is one run at the font's size; itemization by
+  script/direction and font fallback belong to the row renderer.
+- `GlyphAtlas` packs 8-bit alpha masks with shelf packing and 1 px padding;
+  one atlas belongs to one font at one size. GPU upload is M4.
+
 ## Data flow
 
 1. PTY reader thread receives bytes → `ghostty_terminal_vt_write`.
@@ -42,7 +60,10 @@
    `clipboard_write`) are forwarded to the session.
 3. Frame loop calls `ghostty_render_state_update`, then iterates dirty rows
    and cells, builds GPU buffers, draws.
-4. Window events (keys, mouse, focus, paste) are encoded and written to the
+4. Text runs from the render state are shaped with `Shaper` and rasterized
+   into `GlyphAtlas`; the renderer draws one quad per shaped glyph using the
+   atlas entry `(x, y, width, height, left, top)`.
+5. Window events (keys, mouse, focus, paste) are encoded and written to the
    PTY; actions (`new_window`, `paste_from_clipboard`, …) are handled by the
    session.
 

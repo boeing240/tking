@@ -5,54 +5,41 @@
 
 ## Goal
 
-M3 — fonts: discovery on Windows, shaping, glyph atlas rasterization, cell
-metrics. M0–M2 are complete: the VT core FFI works and a real shell runs over
-ConPTY.
+M4 — window + renderer: winit window, wgpu/D3D11 draws background, cells and
+cursor; resize and DPI. M0–M3 are complete.
 
 ## Done
 
 - [x] Approach decided: own GUI on `libghostty-vt` (ADR 0001, ADR 0002)
 - [x] Repository skeleton, docs, private GitHub repo `boeing240/tking`
 - [x] **M0**: toolchain + vendored core (ADR 0004)
-- [x] **M1**: VT core FFI — terminal, render state, styles, cursor,
-  key/mouse/paste encoders, terminal callbacks (fixed `USERDATA` to be the
-  pointer itself, not `&local`).
-- [x] **M2**: shell over ConPTY (ADR 0006)
-  - `crates/core`: `pty` traits (`PtySystem`, `Pty`, `PtySize`,
-    `CommandSpec`); `Session::attach_writer` / `Session::write` route
-    terminal replies and user input to the pty.
-  - `crates/vt-sys`: `TerminalCallbacks` are boxed closures now, so a
-    callback can capture the pty writer; the callbacks allocation is leaked
-    from its `Box` into `userdata` and freed in `Drop`.
-  - `crates/pty`: `WinPtySystem` on `windows-sys 0.60` — two pipes,
-    `CreatePseudoConsole(flags = 0)`, `STARTUPINFOEX` +
-    `PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE`, `CreateProcessW`, `OwnedHandle`/
-    `File` ownership, resize, `try_wait`, `kill`; non-Windows stub.
-  - Tests: echo/resize/kill/writer/invalid-size plus an e2e that types
-    `echo tking-e2e` through `Session::write`, feeds the pty output back and
-    finds the line on the grid.
-  - Green: `cargo test --workspace`, `clippy -D warnings`, `fmt --check`.
-  - Committed as `5c5ff9a` and pushed to `origin/main`.
+- [x] **M1**: VT core FFI (terminal, render state, styles, cursor,
+  key/mouse/paste encoders, terminal callbacks).
+- [x] **M2**: shell over ConPTY (ADR 0006) — `crates/pty`, `pty` traits in
+  `crates/core`, e2e typing test.
+- [x] **M3**: fonts (ADR 0007)
+  - `crates/font` (`tking-font`) wired into the workspace.
+  - `FontDatabase` (fontdb 0.24): system scan, default family order
+    (Cascadia Mono, Cascadia Code, Consolas, Lucida Console, Courier New,
+    then any monospaced face).
+  - `Font` owns the file (`Arc<[u8]>` + face index); `CellMetrics` =
+    ceil(advance('0')), ceil(ascent+descent+leading), ceil(ascent).
+  - `Shaper` / `Rasterizer` (swash 0.2.10) with reusable per-thread contexts.
+  - `GlyphAtlas`: 8-bit alpha, shelf packing, 1 px padding, per font+size.
+  - Tests: 4 atlas unit tests + a Windows integration test that discovers a
+    system monospace font, checks metrics, shapes `Hello`, rasterizes `H`,
+    and packs it into the atlas.
+  - Green: `cargo test --workspace`, `clippy --workspace --all-targets -D
+    warnings`, `fmt --check`.
 
 ## In progress
 
-M3 plan is written and **awaiting user approval**; no M3 code exists yet.
-Proposed stack:
-
-- discovery: `fontdb 0.24` (scans `%SYSTEMROOT%\Fonts` plus user font dirs;
-  no registry/DirectWrite). Default family order: Cascadia Mono, Cascadia
-  Code, Consolas, Lucida Console, Courier New, then any monospaced face.
-- shaping + rasterization: `swash 0.2.10` (GSUB/GPOS, USE, Arabic, variable
-  fonts, hinting, subpixel, COLR/CBDT/sbix) — one parser for both.
-- metrics: `cell_width` = advance('0'), `cell_height` =
-  ceil(ascent + descent + leading), baseline = ascent.
-- atlas: CPU alpha atlas with shelf packing and a glyph cache; GPU upload
-  belongs to M4.
+Nothing. M4 has not started; no M4 code or plan exists yet.
 
 ## Next step
 
-On approval, create `crates/font` (`tking-font`) and wire it into the
-workspace, then implement discovery (step 1–2 of the proposed plan).
+Plan M4 (window + renderer): choose winit/wgpu versions, decide the render
+state → glyph-run → atlas → quad path, and where DPI scaling enters.
 
 ## Pitfalls / notes
 
@@ -92,15 +79,29 @@ workspace, then implement discovery (step 1–2 of the proposed plan).
 - `libghostty-vt` public API is the VT core only; windows/tabs/splits/fonts/
   rendering/config application are ours.
 - `gh` 2.107.0 portable at `%TEMP%\opencode\gh\bin\gh.exe` (keyring auth).
+- swash re-exports zeno: `Format` is `swash::zeno::Format`, not
+  `swash::scale::Format` (the latter is a private import).
+- swash's `Metrics::descent` is already a positive magnitude (negated from
+  hhea/OS2 internally), so cell height is a plain sum.
+- `fontdb::with_face_data` memory-maps on every call; `tking-font` copies the
+  face into `Arc<[u8]>` once at load, so the database can be dropped.
+- One `GlyphAtlas` belongs to one font at one size; a full atlas returns
+  `None` (growth/GPU upload is M4).
+- The font pipeline integration test is `#![cfg(windows)]` because it needs
+  an installed monospaced system font.
 
 ## Files touched
 
+- `crates/font/`: `Cargo.toml`, `src/lib.rs`, `src/discovery.rs`,
+  `src/metrics.rs`, `src/shape.rs`, `src/raster.rs`, `src/atlas.rs`,
+  `tests/pipeline.rs`
 - `crates/vt-sys/src/`: `ffi.rs`, `lib.rs`, `terminal.rs`, `render.rs`,
   `key.rs`, `mouse.rs`, `tests.rs`; `build.rs`
 - `crates/core/src/`: `lib.rs`, `session.rs`, `pty.rs`
 - `crates/pty/`: `Cargo.toml`, `src/lib.rs`, `src/win.rs`,
   `src/unsupported.rs`, `tests/conpty.rs`, `tests/e2e.rs`
 - `docs/state.md`, `docs/ROADMAP.md`, `docs/architecture.md`,
-  `docs/decisions/0005-*.md`, `docs/decisions/0006-pty-layer.md`
+  `docs/decisions/0005-*.md`, `docs/decisions/0006-pty-layer.md`,
+  `docs/decisions/0007-fonts.md`
 - `Cargo.toml`, `Cargo.lock`, `vendor/versions.toml`, `vendor/README.md`,
   `xtask/`

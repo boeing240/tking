@@ -1,0 +1,16 @@
+[package]
+name = "tking-font"
+description = "Font discovery, shaping and glyph atlas for tking"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+# Cross-platform font enumeration; on Windows it scans %SYSTEMROOT%\Fonts and
+# the per-user font directories (no registry / DirectWrite).
+fontdb = "0.24"
+# One parser for shaping (GSUB/GPOS, USE, Arabic) and rasterization.
+swash = "0.2.10"

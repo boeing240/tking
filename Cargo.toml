@@ -1,9 +1,15 @@
 [workspace]
 resolver = "3"
-members = ["crates/core", "crates/pty", "crates/vt-sys", "xtask"]
+members = [
+    "crates/core",
+    "crates/font",
+    "crates/pty",
+    "crates/vt-sys",
+    "xtask",
+]
 exclude = ["target"]
 # `cargo build` / `cargo test` stay on the library crates; xtask is run on demand.
-default-members = ["crates/core", "crates/pty", "crates/vt-sys"]
+default-members = ["crates/core", "crates/font", "crates/pty", "crates/vt-sys"]
 
 [workspace.package]
 version = "0.0.0"
