@@ -5,10 +5,10 @@
 ```
 +-----------------------------------------------------------+
 | crates/app      platform adapters (Win32 now, macOS/Linux) |
-|   windowing, clipboard, IME, notifications, config paths   |
+|   winit window, D3D11 renderer, clipboard, IME, config     |
 +-----------------------------------------------------------+
-| crates/ui       renderer + window abstraction              |
-|   trait Renderer (D3D11 via wgpu first), trait Window      |
+| crates/ui       render-state -> scene (quads, glyphs)      |
+|   OS-free; no GPU calls, testable headlessly               |
 +-----------------------------------------------------------+
 | crates/core     session logic, no OS APIs                  |
 |   terminal session, input encoding, selection, scrollback  |
@@ -30,6 +30,11 @@
 - The renderer draws from a **render state** snapshot
   (`ghostty_render_state_*`), never from the live terminal, so rendering can
   run on its own thread later.
+- `crates/ui` turns that snapshot into a scene of pixel-space quads and atlas
+  entries; `crates/app` uploads the scene to D3D11. No GPU type crosses the
+  boundary.
+- `crates/core` must not import OS crates; the `Session` lives on the UI
+  thread because its callbacks are `!Send`.
 - Input is encoded by the library (`ghostty_key_encoder_*`,
   `ghostty_mouse_encoder_*`, `ghostty_terminal_paste`), which keeps key/mouse
   protocol support (Kitty, modifyOtherKeys, SGR mouse, bracketed paste)
@@ -51,27 +56,43 @@
   each per thread. Shaping is one run at the font's size; itemization by
   script/direction and font fallback belong to the row renderer.
 - `GlyphAtlas` packs 8-bit alpha masks with shelf packing and 1 px padding;
-  one atlas belongs to one font at one size. GPU upload is M4.
+  one atlas belongs to one font at one size. The scene builder bumps an atlas
+  generation whenever the pixels change, and the D3D11 backend re-uploads
+  the `R8_UNORM` texture on that generation.
 
 ## Data flow
 
 1. PTY reader thread receives bytes → `ghostty_terminal_vt_write`.
 2. Library callbacks (`write_pty`, `bell`, `title_changed`, `pwd_changed`,
    `clipboard_write`) are forwarded to the session.
-3. Frame loop calls `ghostty_render_state_update`, then iterates dirty rows
-   and cells, builds GPU buffers, draws.
-4. Text runs from the render state are shaped with `Shaper` and rasterized
-   into `GlyphAtlas`; the renderer draws one quad per shaped glyph using the
-   atlas entry `(x, y, width, height, left, top)`.
-5. Window events (keys, mouse, focus, paste) are encoded and written to the
+3. The frame loop calls `ghostty_render_state_update` and checks the dirty
+   flag; a clean snapshot skips the frame.
+4. `crates/ui` groups each row's cells into style runs, shapes each run with
+   `Shaper`, rasterizes new glyphs into `GlyphAtlas`, and emits a `Scene`:
+   background color, solid quads (cell backgrounds, cursor, decorations) and
+   glyph quads `(x, y, u, v, w, h, color)` in physical pixels.
+5. `crates/app` uploads the atlas when its version changes, maps the scene
+   into vertex buffers and presents the swap chain.
+6. Window events (keys, mouse, focus, paste) are encoded and written to the
    PTY; actions (`new_window`, `paste_from_clipboard`, …) are handled by the
    session.
 
-## Threading (planned)
+## Renderer
 
-- UI thread: window events and action dispatch.
-- PTY reader thread: one per terminal.
-- Render thread: owns the GPU device.
+Windows draws with Direct3D 11 through the `windows` 0.58 bindings (ADR 0008);
+wgpu is not used because it has no D3D11 backend and its DX12 path needs
+`windows-link`, which cannot link on this GNU host. The renderer keeps two
+pipelines — solid quads and atlas-sampled glyph quads — plus a WARP fallback
+for machines without a hardware device. `crates/ui` stays OS-free, so a
+macOS/Linux backend (M7/M8) consumes the same `Scene`.
+
+## Threading
+
+- UI thread: window events, the `Session` (its callbacks are `!Send`), scene
+  building and the D3D11 device.
+- PTY reader thread: one per terminal; it forwards output chunks to the UI
+  thread through the winit event-loop proxy.
+- A render thread can be added later; the render-state snapshot is the seam.
 
 ## Vendor strategy
 

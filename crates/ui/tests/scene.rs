@@ -1,0 +1,127 @@
+#![cfg(windows)]
+
+use tking_core::Session;
+use tking_ui::{Ui, UiConfig};
+
+fn ui() -> Ui {
+    Ui::new(UiConfig::default()).expect("a system monospace font")
+}
+
+#[test]
+fn text_becomes_glyph_quads_in_cell_coordinates() {
+    let mut ui = ui();
+    let cell = ui.cell_metrics();
+    let mut session = Session::new(20, 4).expect("session");
+    session.feed(b"hi");
+
+    let scene = ui.build(&mut session, 200, 100).expect("scene");
+
+    assert_eq!(scene.width, 200);
+    assert_eq!(scene.height, 100);
+    assert!(
+        scene.glyphs.len() >= 2,
+        "expected quads for both characters, got {}",
+        scene.glyphs.len()
+    );
+    let first = scene.glyphs[0];
+    assert!(
+        first.x >= 0.0 && first.x < cell.cell_width as f32,
+        "first glyph starts in the first cell, x = {}",
+        first.x
+    );
+    assert!(
+        first.width > 0.0 && first.height > 0.0,
+        "glyph masks are non-empty"
+    );
+}
+
+#[test]
+fn styled_cells_use_palette_colors_and_bold_doubles_quads() {
+    let mut ui = ui();
+    let mut session = Session::new(20, 4).expect("session");
+    session.feed(b"\x1b[1;31mX\x1b[0m");
+    let red = session
+        .render_mut()
+        .expect("render")
+        .palette()
+        .expect("palette")[1];
+
+    let scene = ui.build(&mut session, 200, 100).expect("scene");
+    let x_quads: Vec<_> = scene
+        .glyphs
+        .iter()
+        .filter(|quad| quad.color == red)
+        .collect();
+    assert_eq!(x_quads.len(), 2, "bold draws the glyph twice");
+    assert_eq!(x_quads[1].x - x_quads[0].x, 1.0, "the bold copy is offset");
+}
+
+#[test]
+fn cursor_is_drawn_as_a_cell_sized_block() {
+    let mut ui = ui();
+    let cell = ui.cell_metrics();
+    let mut session = Session::new(20, 4).expect("session");
+    session.feed(b"abc");
+
+    let scene = ui.build(&mut session, 200, 100).expect("scene");
+    let cursor = scene
+        .solids
+        .iter()
+        .find(|quad| quad.width == cell.cell_width as f32 && quad.height == cell.cell_height as f32)
+        .expect("a full-cell cursor block");
+    assert_eq!(cursor.x, 3.0 * cell.cell_width as f32);
+    assert_eq!(cursor.y, 0.0);
+}
+
+#[test]
+fn cell_backgrounds_are_painted_only_where_they_differ() {
+    let mut ui = ui();
+    let mut session = Session::new(20, 4).expect("session");
+    session.feed(b"\x1b[44mab\x1b[0m");
+    let blue = session
+        .render_mut()
+        .expect("render")
+        .palette()
+        .expect("palette")[4];
+
+    let scene = ui.build(&mut session, 200, 100).expect("scene");
+    let blue_rects = scene
+        .solids
+        .iter()
+        .filter(|quad| quad.color == blue)
+        .count();
+    assert_eq!(blue_rects, 2, "one background per colored cell");
+}
+
+#[test]
+fn grid_size_follows_cell_metrics_and_padding() {
+    let ui = ui();
+    let cell = ui.cell_metrics();
+    assert_eq!(
+        ui.grid_size(10 * cell.cell_width, 4 * cell.cell_height),
+        (10, 4)
+    );
+    assert_eq!(ui.grid_size(1, 1), (1, 1), "never smaller than one cell");
+
+    let padded = Ui::new(UiConfig {
+        padding: 4,
+        ..Default::default()
+    })
+    .expect("ui");
+    assert_eq!(
+        padded.grid_size(10 * cell.cell_width, 4 * cell.cell_height),
+        (10 - 1, 4 - 1)
+    );
+}
+
+#[test]
+fn scale_change_reloads_the_font() {
+    let mut ui = ui();
+    let before = ui.cell_metrics();
+    ui.set_scale(2.0).expect("scale");
+    let after = ui.cell_metrics();
+    assert!(
+        after.cell_width > before.cell_width && after.cell_height > before.cell_height,
+        "2x scale must grow the cells: {before:?} -> {after:?}"
+    );
+}

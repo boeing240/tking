@@ -75,6 +75,16 @@ impl GlyphAtlas {
         self.entries.len()
     }
 
+    /// Drop every packed glyph, keeping the pixel allocation.
+    ///
+    /// Callers that cache atlas coordinates (the scene) must rebuild after a
+    /// clear: every entry moves.
+    pub fn clear(&mut self) {
+        self.pixels.fill(0);
+        self.shelves.clear();
+        self.entries.clear();
+    }
+
     /// True when no glyph is cached.
     pub fn is_empty(&self) -> bool {
         self.entries.is_empty()

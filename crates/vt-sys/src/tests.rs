@@ -292,3 +292,17 @@ fn mouse_click_in_sgr_mode() {
     // SGR: CSI < button ; column ; row M with 1-based cells.
     assert_eq!(bytes, b"\x1b[<0;3;2M");
 }
+
+#[test]
+fn dirty_flag_tracks_changes_and_cleaning() {
+    let mut terminal = Terminal::new(10, 2).expect("terminal");
+    let mut render = RenderState::new().expect("render");
+    render.update(&terminal).expect("update");
+    render.clean().expect("clean");
+    assert!(!render.dirty().expect("dirty flag"));
+
+    terminal.vt_write(b"x");
+    render.update(&terminal).expect("update");
+    assert!(render.dirty().expect("dirty flag"));
+    assert_eq!(render.cursor_color().expect("cursor color"), None);
+}

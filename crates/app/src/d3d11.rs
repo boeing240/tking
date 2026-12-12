@@ -1,0 +1,892 @@
+//! Direct3D 11 backend: swap chain, pipelines and the glyph atlas texture.
+//!
+//! The renderer knows nothing about terminal semantics; it draws a
+//! [`Scene`] of quads into a render target. `SwapChain` owns the window
+//! target, `Renderer` owns the device and pipelines and is also usable with
+//! an offscreen texture (the renderer test does that).
+
+use std::fmt;
+
+use tking_ui::{Scene, Ui};
+use windows::Win32::Foundation::{BOOL, HMODULE, HWND};
+use windows::Win32::Graphics::Direct3D::Fxc::D3DCompile;
+use windows::Win32::Graphics::Direct3D::*;
+use windows::Win32::Graphics::Direct3D11::*;
+use windows::Win32::Graphics::Dxgi::Common::*;
+use windows::Win32::Graphics::Dxgi::*;
+use windows::core::{PCSTR, s};
+
+const SOLID_HLSL: &str = include_str!("shaders/solid.hlsl");
+const GLYPH_HLSL: &str = include_str!("shaders/glyph.hlsl");
+
+/// Why the GPU backend failed.
+#[derive(Debug)]
+pub enum GpuError {
+    /// A Direct3D call returned a failure.
+    Windows(String),
+    /// The shader source did not compile.
+    Shader(String),
+}
+
+impl fmt::Display for GpuError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            GpuError::Windows(message) | GpuError::Shader(message) => f.write_str(message),
+        }
+    }
+}
+
+impl std::error::Error for GpuError {}
+
+fn hresult(context: &str, error: windows::core::Error) -> GpuError {
+    GpuError::Windows(format!("{context}: {error}"))
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct SolidVertex {
+    x: f32,
+    y: f32,
+    r: f32,
+    g: f32,
+    b: f32,
+    a: f32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct GlyphVertex {
+    x: f32,
+    y: f32,
+    u: f32,
+    v: f32,
+    r: f32,
+    g: f32,
+    b: f32,
+    a: f32,
+}
+
+struct VertexBuffer {
+    buffer: ID3D11Buffer,
+    capacity: u32,
+}
+
+impl VertexBuffer {
+    fn new(device: &ID3D11Device, initial_capacity: u32) -> Result<VertexBuffer, GpuError> {
+        let buffer = create_buffer(device, initial_capacity)?;
+        Ok(VertexBuffer {
+            buffer,
+            capacity: initial_capacity,
+        })
+    }
+
+    fn upload<T: Copy>(
+        &mut self,
+        device: &ID3D11Device,
+        context: &ID3D11DeviceContext,
+        vertices: &[T],
+    ) -> Result<(), GpuError> {
+        let bytes = std::mem::size_of_val(vertices) as u32;
+        if bytes == 0 {
+            return Ok(());
+        }
+        if bytes > self.capacity {
+            let capacity = bytes.next_power_of_two();
+            self.buffer = create_buffer(device, capacity)?;
+            self.capacity = capacity;
+        }
+        let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
+        unsafe {
+            context.Map(
+                &self.buffer,
+                0,
+                D3D11_MAP_WRITE_DISCARD,
+                0,
+                Some(&mut mapped),
+            )
+        }
+        .map_err(|err| hresult("Map", err))?;
+        // SAFETY: the mapped region is at least `capacity` bytes and the
+        // source slice lives for the duration of the copy.
+        unsafe {
+            std::ptr::copy_nonoverlapping(
+                vertices.as_ptr().cast::<u8>(),
+                mapped.pData.cast::<u8>(),
+                bytes as usize,
+            );
+            context.Unmap(&self.buffer, 0);
+        }
+        Ok(())
+    }
+}
+
+fn create_buffer(device: &ID3D11Device, capacity: u32) -> Result<ID3D11Buffer, GpuError> {
+    let desc = D3D11_BUFFER_DESC {
+        ByteWidth: capacity.max(16),
+        Usage: D3D11_USAGE_DYNAMIC,
+        BindFlags: D3D11_BIND_VERTEX_BUFFER.0 as u32,
+        CPUAccessFlags: D3D11_CPU_ACCESS_WRITE.0 as u32,
+        MiscFlags: 0,
+        StructureByteStride: 0,
+    };
+    let mut buffer = None;
+    unsafe { device.CreateBuffer(&desc, None, Some(&mut buffer)) }
+        .map_err(|err| hresult("CreateBuffer", err))?;
+    buffer.ok_or_else(|| GpuError::Windows("CreateBuffer returned no buffer".into()))
+}
+
+struct AtlasTexture {
+    texture: ID3D11Texture2D,
+    view: ID3D11ShaderResourceView,
+    size: u32,
+}
+
+/// Device, pipelines and the atlas; draw into any render target view.
+pub struct Renderer {
+    device: ID3D11Device,
+    context: ID3D11DeviceContext,
+    solid_vs: ID3D11VertexShader,
+    solid_ps: ID3D11PixelShader,
+    solid_layout: ID3D11InputLayout,
+    glyph_vs: ID3D11VertexShader,
+    glyph_ps: ID3D11PixelShader,
+    glyph_layout: ID3D11InputLayout,
+    solid_buffer: VertexBuffer,
+    glyph_buffer: VertexBuffer,
+    sampler: ID3D11SamplerState,
+    blend: ID3D11BlendState,
+    raster: ID3D11RasterizerState,
+    atlas: Option<AtlasTexture>,
+    atlas_generation: Option<u64>,
+}
+
+impl Renderer {
+    /// Create a device, falling back to WARP when no hardware adapter works.
+    pub fn new() -> Result<Renderer, GpuError> {
+        let (device, context) = create_device()?;
+        Renderer::from_device(device, context)
+    }
+
+    /// Build the pipelines on an existing device.
+    pub fn from_device(
+        device: ID3D11Device,
+        context: ID3D11DeviceContext,
+    ) -> Result<Renderer, GpuError> {
+        let solid_vs_code = compile(SOLID_HLSL, s!("VSMain"), s!("vs_5_0"))?;
+        let solid_ps_code = compile(SOLID_HLSL, s!("PSMain"), s!("ps_5_0"))?;
+        let glyph_vs_code = compile(GLYPH_HLSL, s!("VSMain"), s!("vs_5_0"))?;
+        let glyph_ps_code = compile(GLYPH_HLSL, s!("PSMain"), s!("ps_5_0"))?;
+
+        let solid_vs = create_vertex_shader(&device, &solid_vs_code)?;
+        let solid_ps = create_pixel_shader(&device, &solid_ps_code)?;
+        let glyph_vs = create_vertex_shader(&device, &glyph_vs_code)?;
+        let glyph_ps = create_pixel_shader(&device, &glyph_ps_code)?;
+
+        let solid_layout = create_input_layout(
+            &device,
+            &[
+                (
+                    s!("POSITION"),
+                    DXGI_FORMAT_R32G32_FLOAT,
+                    std::mem::offset_of!(SolidVertex, x) as u32,
+                ),
+                (
+                    s!("COLOR"),
+                    DXGI_FORMAT_R32G32B32A32_FLOAT,
+                    std::mem::offset_of!(SolidVertex, r) as u32,
+                ),
+            ],
+            &solid_vs_code,
+        )?;
+        let glyph_layout = create_input_layout(
+            &device,
+            &[
+                (
+                    s!("POSITION"),
+                    DXGI_FORMAT_R32G32_FLOAT,
+                    std::mem::offset_of!(GlyphVertex, x) as u32,
+                ),
+                (
+                    s!("TEXCOORD"),
+                    DXGI_FORMAT_R32G32_FLOAT,
+                    std::mem::offset_of!(GlyphVertex, u) as u32,
+                ),
+                (
+                    s!("COLOR"),
+                    DXGI_FORMAT_R32G32B32A32_FLOAT,
+                    std::mem::offset_of!(GlyphVertex, r) as u32,
+                ),
+            ],
+            &glyph_vs_code,
+        )?;
+
+        let sampler = create_sampler(&device)?;
+        let blend = create_blend(&device)?;
+        let raster = create_raster(&device)?;
+        let solid_buffer = VertexBuffer::new(&device, 16 * 1024)?;
+        let glyph_buffer = VertexBuffer::new(&device, 16 * 1024)?;
+
+        Ok(Renderer {
+            device,
+            context,
+            solid_vs,
+            solid_ps,
+            solid_layout,
+            glyph_vs,
+            glyph_ps,
+            glyph_layout,
+            solid_buffer,
+            glyph_buffer,
+            sampler,
+            blend,
+            raster,
+            atlas: None,
+            atlas_generation: None,
+        })
+    }
+
+    /// The device behind this renderer.
+    pub fn device(&self) -> &ID3D11Device {
+        &self.device
+    }
+
+    /// The immediate context behind this renderer.
+    pub fn context(&self) -> &ID3D11DeviceContext {
+        &self.context
+    }
+
+    /// Draw `scene` into `target`, which is `width` x `height` pixels.
+    pub fn draw(
+        &mut self,
+        target: &ID3D11RenderTargetView,
+        width: u32,
+        height: u32,
+        ui: &Ui,
+        scene: &Scene,
+    ) -> Result<(), GpuError> {
+        if width == 0 || height == 0 {
+            return Ok(());
+        }
+        self.sync_atlas(ui)?;
+
+        let mut solid_vertices = Vec::with_capacity(scene.solids.len() * 6);
+        for quad in &scene.solids {
+            let [r, g, b, a] = color(quad.color);
+            push_quad(
+                &mut solid_vertices,
+                width,
+                height,
+                quad.x,
+                quad.y,
+                quad.width,
+                quad.height,
+                |x, y, _, _| SolidVertex { x, y, r, g, b, a },
+            );
+        }
+
+        let atlas_size = self.atlas.as_ref().map_or(1.0, |atlas| atlas.size as f32);
+        let mut glyph_vertices = Vec::with_capacity(scene.glyphs.len() * 6);
+        for quad in &scene.glyphs {
+            let [r, g, b, a] = color(quad.color);
+            let u0 = quad.u / atlas_size;
+            let v0 = quad.v / atlas_size;
+            let u1 = (quad.u + quad.width) / atlas_size;
+            let v1 = (quad.v + quad.height) / atlas_size;
+            push_quad(
+                &mut glyph_vertices,
+                width,
+                height,
+                quad.x,
+                quad.y,
+                quad.width,
+                quad.height,
+                |x, y, right, bottom| GlyphVertex {
+                    x,
+                    y,
+                    u: if right { u1 } else { u0 },
+                    v: if bottom { v1 } else { v0 },
+                    r,
+                    g,
+                    b,
+                    a,
+                },
+            );
+        }
+
+        let [br, bg, bb, _] = color(scene.background);
+        let clear = [br, bg, bb, 1.0];
+        let viewport = D3D11_VIEWPORT {
+            TopLeftX: 0.0,
+            TopLeftY: 0.0,
+            Width: width as f32,
+            Height: height as f32,
+            MinDepth: 0.0,
+            MaxDepth: 1.0,
+        };
+
+        unsafe {
+            self.context
+                .OMSetRenderTargets(Some(&[Some(target.clone())]), None);
+            self.context.RSSetViewports(Some(&[viewport]));
+            self.context.RSSetState(Some(&self.raster));
+            self.context
+                .IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+            self.context.ClearRenderTargetView(target, &clear);
+
+            if !solid_vertices.is_empty() {
+                self.solid_buffer
+                    .upload(&self.device, &self.context, &solid_vertices)?;
+                self.context.OMSetBlendState(None, None, 0xFFFF_FFFF);
+                self.context.IASetInputLayout(Some(&self.solid_layout));
+                bind_vertex_buffer(&self.context, &self.solid_buffer, size_of::<SolidVertex>());
+                self.context.VSSetShader(Some(&self.solid_vs), None);
+                self.context.PSSetShader(Some(&self.solid_ps), None);
+                self.context.Draw(solid_vertices.len() as u32, 0);
+            }
+
+            if !glyph_vertices.is_empty() {
+                self.glyph_buffer
+                    .upload(&self.device, &self.context, &glyph_vertices)?;
+                self.context
+                    .OMSetBlendState(Some(&self.blend), None, 0xFFFF_FFFF);
+                self.context.IASetInputLayout(Some(&self.glyph_layout));
+                bind_vertex_buffer(&self.context, &self.glyph_buffer, size_of::<GlyphVertex>());
+                self.context.VSSetShader(Some(&self.glyph_vs), None);
+                self.context.PSSetShader(Some(&self.glyph_ps), None);
+                if let Some(atlas) = &self.atlas {
+                    self.context
+                        .PSSetShaderResources(0, Some(&[Some(atlas.view.clone())]));
+                }
+                self.context
+                    .PSSetSamplers(0, Some(&[Some(self.sampler.clone())]));
+                self.context.Draw(glyph_vertices.len() as u32, 0);
+            }
+        }
+        Ok(())
+    }
+
+    fn sync_atlas(&mut self, ui: &Ui) -> Result<(), GpuError> {
+        let atlas = ui.atlas();
+        let size = atlas.width();
+        if self
+            .atlas
+            .as_ref()
+            .is_none_or(|current| current.size != size)
+        {
+            let (texture, view) = create_atlas(&self.device, atlas)?;
+            self.atlas = Some(AtlasTexture {
+                texture,
+                view,
+                size,
+            });
+            self.atlas_generation = None;
+        }
+        if self.atlas_generation != Some(ui.atlas_generation()) {
+            if let Some(current) = &self.atlas {
+                unsafe {
+                    self.context.UpdateSubresource(
+                        &current.texture,
+                        0,
+                        None,
+                        atlas.pixels().as_ptr().cast(),
+                        size,
+                        size * size,
+                    );
+                }
+            }
+            self.atlas_generation = Some(ui.atlas_generation());
+        }
+        Ok(())
+    }
+}
+
+/// A window swap chain plus the renderer that draws into it.
+pub struct SwapChain {
+    renderer: Renderer,
+    swap_chain: IDXGISwapChain,
+    target: Option<ID3D11RenderTargetView>,
+    width: u32,
+    height: u32,
+}
+
+impl SwapChain {
+    /// Create a device and a flip-model swap chain for `hwnd`.
+    pub fn new(hwnd: isize, width: u32, height: u32) -> Result<SwapChain, GpuError> {
+        let (device, context, swap_chain) = create_swap_chain(hwnd, width, height)?;
+        let renderer = Renderer::from_device(device, context)?;
+        let mut chain = SwapChain {
+            renderer,
+            swap_chain,
+            target: None,
+            width,
+            height,
+        };
+        chain.target = Some(chain.create_target()?);
+        Ok(chain)
+    }
+
+    /// Current target size in physical pixels.
+    pub fn size(&self) -> (u32, u32) {
+        (self.width, self.height)
+    }
+
+    /// Resize the swap chain buffers; a zero size is ignored.
+    pub fn resize(&mut self, width: u32, height: u32) -> Result<(), GpuError> {
+        if width == 0 || height == 0 || (width == self.width && height == self.height) {
+            return Ok(());
+        }
+        self.target = None;
+        unsafe {
+            self.swap_chain.ResizeBuffers(
+                0,
+                width,
+                height,
+                DXGI_FORMAT_UNKNOWN,
+                DXGI_SWAP_CHAIN_FLAG(0),
+            )
+        }
+        .map_err(|err| hresult("ResizeBuffers", err))?;
+        self.width = width;
+        self.height = height;
+        self.target = Some(self.create_target()?);
+        Ok(())
+    }
+
+    /// Draw a scene into the back buffer.
+    pub fn draw(&mut self, ui: &Ui, scene: &Scene) -> Result<(), GpuError> {
+        let Some(target) = self.target.clone() else {
+            return Ok(());
+        };
+        self.renderer
+            .draw(&target, self.width, self.height, ui, scene)
+    }
+
+    /// Present the back buffer.
+    pub fn present(&self) -> Result<(), GpuError> {
+        unsafe { self.swap_chain.Present(1, DXGI_PRESENT(0)) }
+            .ok()
+            .map_err(|err| hresult("Present", err))
+    }
+
+    fn create_target(&self) -> Result<ID3D11RenderTargetView, GpuError> {
+        let buffer: ID3D11Texture2D =
+            unsafe { self.swap_chain.GetBuffer(0) }.map_err(|err| hresult("GetBuffer", err))?;
+        let mut target = None;
+        unsafe {
+            self.renderer
+                .device()
+                .CreateRenderTargetView(&buffer, None, Some(&mut target))
+        }
+        .map_err(|err| hresult("CreateRenderTargetView", err))?;
+        target.ok_or_else(|| GpuError::Windows("CreateRenderTargetView returned no view".into()))
+    }
+}
+
+fn create_device() -> Result<(ID3D11Device, ID3D11DeviceContext), GpuError> {
+    let mut last_error = None;
+    for driver in [D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_WARP] {
+        match create_device_with(driver) {
+            Ok(pair) => return Ok(pair),
+            Err(err) => last_error = Some(err),
+        }
+    }
+    Err(last_error.unwrap_or_else(|| GpuError::Windows("no D3D11 driver available".into())))
+}
+
+fn create_device_with(
+    driver: D3D_DRIVER_TYPE,
+) -> Result<(ID3D11Device, ID3D11DeviceContext), GpuError> {
+    let levels = [
+        D3D_FEATURE_LEVEL_11_0,
+        D3D_FEATURE_LEVEL_10_1,
+        D3D_FEATURE_LEVEL_10_0,
+    ];
+    let mut device = None;
+    let mut context = None;
+    unsafe {
+        D3D11CreateDevice(
+            None,
+            driver,
+            HMODULE(std::ptr::null_mut()),
+            D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+            Some(&levels),
+            D3D11_SDK_VERSION,
+            Some(&mut device),
+            None,
+            Some(&mut context),
+        )
+    }
+    .map_err(|err| hresult("D3D11CreateDevice", err))?;
+    Ok((
+        device.ok_or_else(|| GpuError::Windows("no D3D11 device".into()))?,
+        context.ok_or_else(|| GpuError::Windows("no D3D11 context".into()))?,
+    ))
+}
+
+fn create_swap_chain(
+    hwnd: isize,
+    width: u32,
+    height: u32,
+) -> Result<(ID3D11Device, ID3D11DeviceContext, IDXGISwapChain), GpuError> {
+    let desc = DXGI_SWAP_CHAIN_DESC {
+        BufferDesc: DXGI_MODE_DESC {
+            Width: width,
+            Height: height,
+            RefreshRate: DXGI_RATIONAL {
+                Numerator: 0,
+                Denominator: 0,
+            },
+            Format: DXGI_FORMAT_B8G8R8A8_UNORM,
+            ScanlineOrdering: DXGI_MODE_SCANLINE_ORDER_UNSPECIFIED,
+            Scaling: DXGI_MODE_SCALING_UNSPECIFIED,
+        },
+        SampleDesc: DXGI_SAMPLE_DESC {
+            Count: 1,
+            Quality: 0,
+        },
+        BufferUsage: DXGI_USAGE_RENDER_TARGET_OUTPUT,
+        BufferCount: 2,
+        OutputWindow: HWND(hwnd as *mut core::ffi::c_void),
+        Windowed: BOOL(1),
+        SwapEffect: DXGI_SWAP_EFFECT_FLIP_DISCARD,
+        Flags: 0,
+    };
+    let levels = [
+        D3D_FEATURE_LEVEL_11_0,
+        D3D_FEATURE_LEVEL_10_1,
+        D3D_FEATURE_LEVEL_10_0,
+    ];
+    let mut last_error = None;
+    for driver in [D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_WARP] {
+        let mut device = None;
+        let mut context = None;
+        let mut swap_chain = None;
+        let result = unsafe {
+            D3D11CreateDeviceAndSwapChain(
+                None,
+                driver,
+                HMODULE(std::ptr::null_mut()),
+                D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+                Some(&levels),
+                D3D11_SDK_VERSION,
+                Some(&desc),
+                Some(&mut swap_chain),
+                Some(&mut device),
+                None,
+                Some(&mut context),
+            )
+        };
+        match result {
+            Ok(()) => {
+                return Ok((
+                    device.ok_or_else(|| GpuError::Windows("no D3D11 device".into()))?,
+                    context.ok_or_else(|| GpuError::Windows("no D3D11 context".into()))?,
+                    swap_chain.ok_or_else(|| GpuError::Windows("no swap chain".into()))?,
+                ));
+            }
+            Err(err) => last_error = Some(hresult("D3D11CreateDeviceAndSwapChain", err)),
+        }
+    }
+    Err(last_error.unwrap_or_else(|| GpuError::Windows("no swap chain".into())))
+}
+
+fn compile(source: &str, entry: PCSTR, target: PCSTR) -> Result<Vec<u8>, GpuError> {
+    let mut code = None;
+    let mut errors = None;
+    let result = unsafe {
+        D3DCompile(
+            source.as_ptr().cast(),
+            source.len(),
+            PCSTR::null(),
+            None,
+            None,
+            entry,
+            target,
+            0,
+            0,
+            &mut code,
+            Some(&mut errors),
+        )
+    };
+    if let Err(err) = result {
+        let message = errors.map_or_else(String::new, |blob| blob_text(&blob));
+        return Err(GpuError::Shader(format!("{err}: {message}")));
+    }
+    let blob = code.ok_or_else(|| GpuError::Shader("D3DCompile returned no bytecode".into()))?;
+    let size = unsafe { blob.GetBufferSize() };
+    let data = unsafe { blob.GetBufferPointer() }.cast::<u8>();
+    // SAFETY: the blob owns `size` bytes until it is dropped at the end of
+    // this function; the copy happens before that.
+    Ok(unsafe { std::slice::from_raw_parts(data, size) }.to_vec())
+}
+
+fn blob_text(blob: &ID3DBlob) -> String {
+    let size = unsafe { blob.GetBufferSize() };
+    let data = unsafe { blob.GetBufferPointer() }.cast::<u8>();
+    // SAFETY: same contract as in `compile`.
+    let bytes = unsafe { std::slice::from_raw_parts(data, size) };
+    String::from_utf8_lossy(bytes).into_owned()
+}
+
+fn create_vertex_shader(
+    device: &ID3D11Device,
+    code: &[u8],
+) -> Result<ID3D11VertexShader, GpuError> {
+    let mut shader = None;
+    unsafe { device.CreateVertexShader(code, None, Some(&mut shader)) }
+        .map_err(|err| hresult("CreateVertexShader", err))?;
+    shader.ok_or_else(|| GpuError::Windows("no vertex shader".into()))
+}
+
+fn create_pixel_shader(device: &ID3D11Device, code: &[u8]) -> Result<ID3D11PixelShader, GpuError> {
+    let mut shader = None;
+    unsafe { device.CreatePixelShader(code, None, Some(&mut shader)) }
+        .map_err(|err| hresult("CreatePixelShader", err))?;
+    shader.ok_or_else(|| GpuError::Windows("no pixel shader".into()))
+}
+
+fn create_input_layout(
+    device: &ID3D11Device,
+    elements: &[(PCSTR, DXGI_FORMAT, u32)],
+    code: &[u8],
+) -> Result<ID3D11InputLayout, GpuError> {
+    let descs: Vec<D3D11_INPUT_ELEMENT_DESC> = elements
+        .iter()
+        .map(|(name, format, offset)| D3D11_INPUT_ELEMENT_DESC {
+            SemanticName: *name,
+            SemanticIndex: 0,
+            Format: *format,
+            InputSlot: 0,
+            AlignedByteOffset: *offset,
+            InputSlotClass: D3D11_INPUT_PER_VERTEX_DATA,
+            InstanceDataStepRate: 0,
+        })
+        .collect();
+    let mut layout = None;
+    unsafe { device.CreateInputLayout(&descs, code, Some(&mut layout)) }
+        .map_err(|err| hresult("CreateInputLayout", err))?;
+    layout.ok_or_else(|| GpuError::Windows("no input layout".into()))
+}
+
+fn create_sampler(device: &ID3D11Device) -> Result<ID3D11SamplerState, GpuError> {
+    let desc = D3D11_SAMPLER_DESC {
+        Filter: D3D11_FILTER_MIN_MAG_MIP_POINT,
+        AddressU: D3D11_TEXTURE_ADDRESS_CLAMP,
+        AddressV: D3D11_TEXTURE_ADDRESS_CLAMP,
+        AddressW: D3D11_TEXTURE_ADDRESS_CLAMP,
+        MipLODBias: 0.0,
+        MaxAnisotropy: 1,
+        ComparisonFunc: D3D11_COMPARISON_NEVER,
+        BorderColor: [0.0; 4],
+        MinLOD: 0.0,
+        MaxLOD: f32::MAX,
+    };
+    let mut sampler = None;
+    unsafe { device.CreateSamplerState(&desc, Some(&mut sampler)) }
+        .map_err(|err| hresult("CreateSamplerState", err))?;
+    sampler.ok_or_else(|| GpuError::Windows("no sampler".into()))
+}
+
+fn create_blend(device: &ID3D11Device) -> Result<ID3D11BlendState, GpuError> {
+    let mut desc = D3D11_BLEND_DESC::default();
+    desc.RenderTarget[0] = D3D11_RENDER_TARGET_BLEND_DESC {
+        BlendEnable: BOOL(1),
+        SrcBlend: D3D11_BLEND_SRC_ALPHA,
+        DestBlend: D3D11_BLEND_INV_SRC_ALPHA,
+        BlendOp: D3D11_BLEND_OP_ADD,
+        SrcBlendAlpha: D3D11_BLEND_SRC_ALPHA,
+        DestBlendAlpha: D3D11_BLEND_INV_SRC_ALPHA,
+        BlendOpAlpha: D3D11_BLEND_OP_ADD,
+        RenderTargetWriteMask: D3D11_COLOR_WRITE_ENABLE_ALL.0 as u8,
+    };
+    let mut blend = None;
+    unsafe { device.CreateBlendState(&desc, Some(&mut blend)) }
+        .map_err(|err| hresult("CreateBlendState", err))?;
+    blend.ok_or_else(|| GpuError::Windows("no blend state".into()))
+}
+
+fn create_raster(device: &ID3D11Device) -> Result<ID3D11RasterizerState, GpuError> {
+    let desc = D3D11_RASTERIZER_DESC {
+        FillMode: D3D11_FILL_SOLID,
+        CullMode: D3D11_CULL_NONE,
+        FrontCounterClockwise: BOOL(0),
+        DepthBias: 0,
+        DepthBiasClamp: 0.0,
+        SlopeScaledDepthBias: 0.0,
+        DepthClipEnable: BOOL(1),
+        ScissorEnable: BOOL(0),
+        MultisampleEnable: BOOL(0),
+        AntialiasedLineEnable: BOOL(0),
+    };
+    let mut raster = None;
+    unsafe { device.CreateRasterizerState(&desc, Some(&mut raster)) }
+        .map_err(|err| hresult("CreateRasterizerState", err))?;
+    raster.ok_or_else(|| GpuError::Windows("no rasterizer state".into()))
+}
+
+fn create_atlas(
+    device: &ID3D11Device,
+    atlas: &tking_font::GlyphAtlas,
+) -> Result<(ID3D11Texture2D, ID3D11ShaderResourceView), GpuError> {
+    let size = atlas.width();
+    let desc = D3D11_TEXTURE2D_DESC {
+        Width: size,
+        Height: atlas.height(),
+        MipLevels: 1,
+        ArraySize: 1,
+        Format: DXGI_FORMAT_R8_UNORM,
+        SampleDesc: DXGI_SAMPLE_DESC {
+            Count: 1,
+            Quality: 0,
+        },
+        Usage: D3D11_USAGE_DEFAULT,
+        BindFlags: D3D11_BIND_SHADER_RESOURCE.0 as u32,
+        CPUAccessFlags: 0,
+        MiscFlags: 0,
+    };
+    let data = D3D11_SUBRESOURCE_DATA {
+        pSysMem: atlas.pixels().as_ptr().cast(),
+        SysMemPitch: size,
+        SysMemSlicePitch: size * size,
+    };
+    let mut texture = None;
+    unsafe { device.CreateTexture2D(&desc, Some(&data), Some(&mut texture)) }
+        .map_err(|err| hresult("CreateTexture2D", err))?;
+    let texture = texture.ok_or_else(|| GpuError::Windows("no atlas texture".into()))?;
+    let mut view = None;
+    unsafe { device.CreateShaderResourceView(&texture, None, Some(&mut view)) }
+        .map_err(|err| hresult("CreateShaderResourceView", err))?;
+    let view = view.ok_or_else(|| GpuError::Windows("no atlas view".into()))?;
+    Ok((texture, view))
+}
+
+fn bind_vertex_buffer(context: &ID3D11DeviceContext, buffer: &VertexBuffer, stride: usize) {
+    let binding = Some(buffer.buffer.clone());
+    let stride = stride as u32;
+    let offset = 0u32;
+    unsafe {
+        context.IASetVertexBuffers(0, 1, Some(&binding), Some(&stride), Some(&offset));
+    }
+}
+
+fn color(rgb: tking_vt_sys::Rgb) -> [f32; 4] {
+    [
+        rgb.r as f32 / 255.0,
+        rgb.g as f32 / 255.0,
+        rgb.b as f32 / 255.0,
+        1.0,
+    ]
+}
+
+#[allow(clippy::too_many_arguments)]
+fn push_quad<V>(
+    vertices: &mut Vec<V>,
+    width: u32,
+    height: u32,
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+    make: impl Fn(f32, f32, bool, bool) -> V,
+) {
+    let (x0, y0) = ndc(x, y, width, height);
+    let (x1, y1) = ndc(x + w, y + h, width, height);
+    vertices.push(make(x0, y0, false, false));
+    vertices.push(make(x1, y0, true, false));
+    vertices.push(make(x1, y1, true, true));
+    vertices.push(make(x0, y0, false, false));
+    vertices.push(make(x1, y1, true, true));
+    vertices.push(make(x0, y1, false, true));
+}
+
+fn ndc(x: f32, y: f32, width: u32, height: u32) -> (f32, f32) {
+    (x / width as f32 * 2.0 - 1.0, 1.0 - y / height as f32 * 2.0)
+}
+
+/// The interface the offscreen test uses to allocate a target texture.
+pub fn create_target_texture(
+    device: &ID3D11Device,
+    width: u32,
+    height: u32,
+) -> Result<ID3D11Texture2D, GpuError> {
+    let desc = D3D11_TEXTURE2D_DESC {
+        Width: width,
+        Height: height,
+        MipLevels: 1,
+        ArraySize: 1,
+        Format: DXGI_FORMAT_R8G8B8A8_UNORM,
+        SampleDesc: DXGI_SAMPLE_DESC {
+            Count: 1,
+            Quality: 0,
+        },
+        Usage: D3D11_USAGE_DEFAULT,
+        BindFlags: D3D11_BIND_RENDER_TARGET.0 as u32,
+        CPUAccessFlags: 0,
+        MiscFlags: 0,
+    };
+    let mut texture = None;
+    unsafe { device.CreateTexture2D(&desc, None, Some(&mut texture)) }
+        .map_err(|err| hresult("CreateTexture2D", err))?;
+    texture.ok_or_else(|| GpuError::Windows("no target texture".into()))
+}
+
+/// Create a render target view for a texture.
+pub fn create_target_view(
+    device: &ID3D11Device,
+    texture: &ID3D11Texture2D,
+) -> Result<ID3D11RenderTargetView, GpuError> {
+    let mut view = None;
+    unsafe { device.CreateRenderTargetView(texture, None, Some(&mut view)) }
+        .map_err(|err| hresult("CreateRenderTargetView", err))?;
+    view.ok_or_else(|| GpuError::Windows("no render target view".into()))
+}
+
+/// Copy a texture into a staging texture and read its pixels back as RGBA8.
+pub fn read_pixels(
+    device: &ID3D11Device,
+    context: &ID3D11DeviceContext,
+    texture: &ID3D11Texture2D,
+    width: u32,
+    height: u32,
+) -> Result<Vec<u8>, GpuError> {
+    let desc = D3D11_TEXTURE2D_DESC {
+        Width: width,
+        Height: height,
+        MipLevels: 1,
+        ArraySize: 1,
+        Format: DXGI_FORMAT_R8G8B8A8_UNORM,
+        SampleDesc: DXGI_SAMPLE_DESC {
+            Count: 1,
+            Quality: 0,
+        },
+        Usage: D3D11_USAGE_STAGING,
+        BindFlags: 0,
+        CPUAccessFlags: D3D11_CPU_ACCESS_READ.0 as u32,
+        MiscFlags: 0,
+    };
+    let mut staging = None;
+    unsafe { device.CreateTexture2D(&desc, None, Some(&mut staging)) }
+        .map_err(|err| hresult("CreateTexture2D(staging)", err))?;
+    let staging = staging.ok_or_else(|| GpuError::Windows("no staging texture".into()))?;
+    unsafe { context.CopyResource(&staging, texture) };
+
+    let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
+    unsafe { context.Map(&staging, 0, D3D11_MAP_READ, 0, Some(&mut mapped)) }
+        .map_err(|err| hresult("Map(staging)", err))?;
+    let mut pixels = vec![0u8; (width * height * 4) as usize];
+    for row in 0..height {
+        let source = unsafe {
+            std::slice::from_raw_parts(
+                mapped
+                    .pData
+                    .cast::<u8>()
+                    .add((row * mapped.RowPitch) as usize),
+                (width * 4) as usize,
+            )
+        };
+        let start = (row * width * 4) as usize;
+        pixels[start..start + source.len()].copy_from_slice(source);
+    }
+    unsafe { context.Unmap(&staging, 0) };
+    Ok(pixels)
+}

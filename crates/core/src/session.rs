@@ -73,6 +73,27 @@ impl Session {
         self.render.update(&self.terminal)
     }
 
+    /// Refresh the snapshot and borrow it for scene building.
+    pub fn render_mut(&mut self) -> Result<&mut RenderState> {
+        self.render.update(&self.terminal)?;
+        Ok(&mut self.render)
+    }
+
+    /// Resize the grid and refresh the snapshot.
+    ///
+    /// The cell size is in physical pixels and is only used for size reports
+    /// the application can query (CSI 18 t and friends).
+    pub fn resize(
+        &mut self,
+        cols: u16,
+        rows: u16,
+        cell_width: u32,
+        cell_height: u32,
+    ) -> Result<()> {
+        self.terminal.resize(cols, rows, cell_width, cell_height)?;
+        self.render.update(&self.terminal)
+    }
+
     /// Grid size in cells.
     pub fn size(&self) -> Result<(u16, u16)> {
         self.terminal.size()
@@ -152,6 +173,37 @@ mod tests {
 
         session.write(b"echo hi\r").expect("write input");
         assert!(sink.0.lock().unwrap().ends_with(b"echo hi\r"));
+    }
+
+    #[test]
+    fn resize_keeps_text_and_refreshes_the_snapshot() {
+        let mut session = Session::new(20, 4).expect("create session");
+        session.feed(b"hello");
+        session.resize(30, 6, 8, 16).expect("resize the session");
+
+        assert_eq!(session.size().expect("size"), (30, 6));
+        let render = session.render_mut().expect("render snapshot");
+        assert_eq!(render.size().expect("snapshot size"), (30, 6));
+        assert_eq!(render.row_text(0).expect("first row"), "hello");
+    }
+
+    #[test]
+    fn snapshot_is_clean_after_cleaning_and_dirty_after_input() {
+        let mut session = Session::new(20, 4).expect("create session");
+        session.refresh().expect("refresh");
+        let render = session.render_mut().expect("render snapshot");
+        render.clean().expect("clean");
+        assert!(!render.dirty().expect("dirty flag"));
+
+        session.feed(b"x");
+        session.refresh().expect("refresh");
+        assert!(
+            session
+                .render_mut()
+                .expect("render snapshot")
+                .dirty()
+                .expect("dirty flag")
+        );
     }
 
     #[test]

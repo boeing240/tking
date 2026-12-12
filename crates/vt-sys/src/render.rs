@@ -96,6 +96,26 @@ impl RenderState {
         ))
     }
 
+    /// Whether anything changed since the last [`RenderState::clean`].
+    pub fn dirty(&self) -> Result<bool> {
+        self.get(GhosttyRenderStateData::Dirty, false)
+    }
+
+    /// Cursor color set by the terminal, or `None` for the default.
+    pub fn cursor_color(&self) -> Result<Option<Rgb>> {
+        let has_value: bool = self.get(GhosttyRenderStateData::ColorCursorHasValue, false)?;
+        if !has_value {
+            return Ok(None);
+        }
+        Ok(Some(
+            self.get(
+                GhosttyRenderStateData::ColorCursor,
+                GhosttyColorRgb::default(),
+            )?
+            .into(),
+        ))
+    }
+
     /// Default background color of the snapshot.
     pub fn background(&self) -> Result<Rgb> {
         Ok(self

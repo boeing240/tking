@@ -8,7 +8,7 @@ Ordered milestones. Each one must leave the repository in a buildable state.
 | M1 | VT core FFI | done | `crates/vt-sys` binds terminal, render state, key/mouse/paste encoders and terminal callbacks; unit tests write bytes, read the grid back, and see `bell`/`write_pty`/`title_changed` fire |
 | M2 | Shell over ConPTY | done | `crates/pty` launches `pwsh`/`cmd` via ConPTY, streams bytes into the terminal, sends key input; headless test harness |
 | M3 | Fonts | done | Discovery on Windows, shaping, glyph atlas rasterization; cell metrics exposed |
-| M4 | Window + D3D11 | planned | winit window, wgpu/D3D11 renderer draws background, cells, cursor; resizing; DPI |
+| M4 | Window + D3D11 | done | winit window, D3D11 renderer (ADR 0008) draws background, cells, cursor; resizing; DPI |
 | M5 | Usable terminal | planned | Keyboard (layout-aware, IME for Cyrillic), selection + copy, paste, scrollback, keybindings, Ghostty-compatible config |
 | M6 | Windows release | planned | Installer, signed binary, auto-update check; CI on GitHub Actions |
 | M7 | macOS | planned | Metal renderer, CoreText discovery, app bundle |
@@ -29,6 +29,12 @@ M3 closed with `crates/font`: `fontdb` discovery, `swash` shaping and
 rasterization, `CellMetrics`, and a CPU shelf-packed glyph atlas; the
 integration test runs the whole pipeline on an installed monospaced font —
 see ADR 0007.
+
+M4 closed with `crates/ui` (render state → scene of quads) and `crates/app`
+(winit 0.30 event loop, ConPTY wiring, D3D11 backend on `windows` 0.58).
+The renderer test draws into an offscreen texture and reads pixels back; the
+manual run shows the cmd banner, prompt and cursor, and the grid reflows on
+resize — see ADR 0008.
 
 ## Backlog
 

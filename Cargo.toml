@@ -1,15 +1,24 @@
 [workspace]
 resolver = "3"
 members = [
+    "crates/app",
     "crates/core",
     "crates/font",
     "crates/pty",
+    "crates/ui",
     "crates/vt-sys",
     "xtask",
 ]
 exclude = ["target"]
-# `cargo build` / `cargo test` stay on the library crates; xtask is run on demand.
-default-members = ["crates/core", "crates/font", "crates/pty", "crates/vt-sys"]
+# `cargo build` / `cargo test` stay on the library crates; xtask and the
+# binary are built on demand.
+default-members = [
+    "crates/core",
+    "crates/font",
+    "crates/pty",
+    "crates/ui",
+    "crates/vt-sys",
+]
 
 [workspace.package]
 version = "0.0.0"
@@ -20,6 +29,9 @@ repository = "https://github.com/boeing240/tking"
 
 [workspace.dependencies]
 tking-core = { path = "crates/core" }
+tking-font = { path = "crates/font" }
+tking-pty = { path = "crates/pty" }
+tking-ui = { path = "crates/ui" }
 tking-vt-sys = { path = "crates/vt-sys" }
 
 [profile.release]
