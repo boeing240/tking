@@ -181,10 +181,16 @@ milestones after it are in `docs/plans/ghostty-parity.md`.
   - Verified: `cargo fmt --all --check`, `cargo clippy --workspace
     --all-targets -- -D warnings` and `cargo test --workspace` green;
     `crates/core/tests/kitty_keys.rs` pins both Ctrl+D encodings.
+  - Released as `v0.3.3` from a tag push (run 49018538111, tag target
+    `bd77aaa`): `sha256sum -c` passes on the downloaded zip and setup exe,
+    and the unpacked exe prints `tking 0.3.3`. The click and Ctrl+D fixes
+    were not driven through the window this time: the input desktop was
+    disconnected (`input desktop open=False`), so SendInput is refused while
+    `PrintWindow` still works. Check them by hand in the shipped build.
 
 ## In progress
 
-None. M9 is next; release `0.3.3` goes out from a tag push.
+None. M9 is next.
 
 ## Next step
 
@@ -194,6 +200,11 @@ implement it.
 
 ## Pitfalls / notes
 
+- `font-size` is in logical pixels, while Windows Terminal's `size` is in
+  points: WT's default 12 pt is 16 px at 96 DPI. To match WT exactly use
+  `font-family = Cascadia Mono` and `font-size = 16`; WT's default weight is
+  `normal`, and its default `intenseTextStyle: "bright"` draws SGR bold as a
+  bright color, while tking still double-draws bold at x+1.
 - `KeyInput.unshifted` must come from `key_without_modifiers()`: without it
   the Kitty encoder treats a modified key with no text as plain UTF-8 (or
   nothing), which is how Ctrl+D vanished under `\x1b[>1u`.
