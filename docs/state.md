@@ -162,6 +162,13 @@ milestones after it are in `docs/plans/ghostty-parity.md`.
     draw 0.2 ms, present 0.3 ms (was 33/0.2/20 ms), 163 fps; `opencode`
     inside tking renders at ~2 ms per frame (build 1.3, draw 0.4, present
     0.3) and its screenshot is correct.
+  - Released as `v0.3.2` from a tag push (run 49009322688, tag target
+    `bfa3d59`): `sha256sum -c` passes on the downloaded zip and setup exe,
+    the unpacked exe reports PE subsystem 2, owns one visible window titled
+    `tking`, and prints `tking 0.3.2`; the setup exe installs the files,
+    shortcut, uninstall entry and PATH entry, and uninstall restores the
+    previous PATH string exactly and leaves nothing behind. CI run
+    49009319831 is green.
 
 ## In progress
 
