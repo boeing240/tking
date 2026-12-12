@@ -33,6 +33,11 @@ dark title bar.
     `--dir` flags, uninstall through a `%TEMP%` helper.
   - CI: `.github/workflows/ci.yml` (fmt, clippy, tests) and `release.yml`
     (tag/manual build, optional signing, GitHub Release).
+  - Release publishing fixed: `release.yml` creates or updates the GitHub
+    Release on `workflow_dispatch` too (`v{version}` from `Cargo.toml`),
+    not only on a tag push; the installer hides its own console on a
+    double-click, shows a message box and offers to launch tking, and
+    `--uninstall` refuses a directory without `tking.exe`.
   - Verified: fmt, clippy `-D warnings`, `cargo test --workspace` green;
     `dist/tking-0.1.0-x86_64-pc-windows-gnu.zip` (exe + DLL + licenses);
     install → shortcut/registry/run → uninstall leaves nothing; self-signed
@@ -58,8 +63,20 @@ with tests and screenshots.
 Release: publish GitHub Releases automatically (dispatch currently only
 uploads workflow artifacts) and fix the installer UX (double-click flashes a
 console and gives no feedback).
-
 ## Pitfalls / notes
+
+- `release.yml` publishes a GitHub Release on a tag push **and** on
+  `workflow_dispatch`: the dispatch path derives `v{version}` from
+  `Cargo.toml` and creates or updates that release. Workflow artifacts alone
+  are not a release (they need a login and expire).
+- The installer hides its console only when the console belongs to the setup
+  process alone (`GetConsoleProcessList`); started from a shell, it keeps the
+  shell's console. A double-click ends with a message box that offers to
+  launch tking.
+- `tking-setup --uninstall` without `--dir` uses the exe's directory only when
+  `tking.exe` sits next to it; otherwise the default install directory. It
+  refuses a directory without `tking.exe`, so it cannot delete an arbitrary
+  folder (the old code would have deleted `Downloads`).
 
 - **`windows` must stay at 0.58.** 0.61+ and `windows-sys` 0.61+ go through
   `windows-link` (raw-dylib); rustc then calls `dlltool.exe`, which this host
@@ -159,6 +176,7 @@ console and gives no feedback).
 ## Files touched
 
 - `crates/core/`: `src/update.rs`, `src/config.rs`, `src/lib.rs`
+- `crates/setup/`: `Cargo.toml`, `build.rs`, `src/main.rs`
 - `crates/app/`: `src/update.rs`, `src/main.rs`, `src/app.rs`, `src/lib.rs`,
   `tests/update.rs`, `Cargo.toml`
 - `crates/setup/`: `Cargo.toml`, `build.rs`, `src/main.rs`

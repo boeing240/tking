@@ -5,15 +5,20 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 use std::time::{Duration, Instant};
 
-use windows::Win32::Foundation::ERROR_SUCCESS;
+use windows::Win32::Foundation::{ERROR_SUCCESS, HWND};
 use windows::Win32::System::Com::{
     CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx, IPersistFile,
 };
+use windows::Win32::System::Console::{GetConsoleProcessList, GetConsoleWindow};
 use windows::Win32::System::Registry::{
     HKEY, KEY_WRITE, REG_OPTION_NON_VOLATILE, REG_SZ, RegCloseKey, RegCreateKeyExW, RegDeleteTreeW,
     RegSetValueExW,
 };
 use windows::Win32::UI::Shell::{IShellLinkW, ShellLink};
+use windows::Win32::UI::WindowsAndMessaging::{
+    IDYES, MB_ICONERROR, MB_ICONQUESTION, MB_SETFOREGROUND, MB_YESNO, MESSAGEBOX_RESULT,
+    MESSAGEBOX_STYLE, MessageBoxW, SW_HIDE, ShowWindow,
+};
 use windows::core::{HSTRING, Interface, PCWSTR};
 
 mod payload {
@@ -27,32 +32,46 @@ const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const DETACHED_PROCESS: u32 = 0x0000_0008;
 
 fn main() -> ExitCode {
+    let owned_console = console_is_owned();
+    if owned_console {
+        hide_console();
+    }
+    let interactive = owned_console && env::args_os().len() == 1;
     match run() {
-        Ok(()) => ExitCode::SUCCESS,
+        Ok(Some(dir)) => {
+            if interactive {
+                ask_to_launch(&dir);
+            }
+            ExitCode::SUCCESS
+        }
+        Ok(None) => ExitCode::SUCCESS,
         Err(err) => {
             eprintln!("tking-setup: {err}");
+            if interactive {
+                message_box(&err, MB_ICONERROR);
+            }
             ExitCode::FAILURE
         }
     }
 }
 
-fn run() -> Result<(), String> {
+fn run() -> Result<Option<PathBuf>, String> {
     let mut args = env::args().skip(1);
     let first = args.next();
     if first.as_deref() == Some("--cleanup") {
         let dir = args
             .next()
             .ok_or_else(|| "`--cleanup` needs a path".to_owned())?;
-        return cleanup(Path::new(&dir));
+        return cleanup(Path::new(&dir)).map(|()| None);
     }
     let Some(options) = Options::parse(first.into_iter().chain(args))? else {
         print_help();
-        return Ok(());
+        return Ok(None);
     };
     if options.uninstall {
-        uninstall(&options)
+        uninstall(&options).map(|()| None)
     } else {
-        install(&options)
+        install(&options).map(Some)
     }
 }
 
@@ -97,7 +116,7 @@ impl Options {
     }
 }
 
-fn install(options: &Options) -> Result<(), String> {
+fn install(options: &Options) -> Result<PathBuf, String> {
     if payload::FILES.is_empty() {
         return Err(
             "this installer was built without a payload; run `cargo xtask setup`".to_owned(),
@@ -133,18 +152,25 @@ fn install(options: &Options) -> Result<(), String> {
             println!("shortcut: {}", shortcut_path().display());
         }
     }
-    Ok(())
+    Ok(dir)
 }
 
 fn uninstall(options: &Options) -> Result<(), String> {
     let dir = match options.dir.clone().or_else(|| {
-        env::current_exe()
-            .ok()
-            .and_then(|exe| exe.parent().map(Path::to_path_buf))
+        env::current_exe().ok().and_then(|exe| {
+            let dir = exe.parent()?.to_path_buf();
+            dir.join("tking.exe").is_file().then_some(dir)
+        })
     }) {
         Some(dir) => dir,
-        None => return Err("cannot tell where tking is installed; pass --dir".to_owned()),
+        None => default_dir(),
     };
+    if !dir.join("tking.exe").is_file() {
+        return Err(format!(
+            "{} does not look like a tking installation; pass --dir",
+            dir.display()
+        ));
+    }
 
     let _ = fs::remove_file(shortcut_path());
     remove_uninstall_entry();
@@ -209,6 +235,40 @@ fn remove_self() {
     ));
     command.creation_flags(CREATE_NO_WINDOW | DETACHED_PROCESS);
     let _ = command.spawn();
+}
+
+fn ask_to_launch(dir: &Path) {
+    let text = format!(
+        "tking {VERSION} is installed to\n{}\n\nLaunch tking now?",
+        dir.display()
+    );
+    if message_box(&text, MB_YESNO | MB_ICONQUESTION) == IDYES {
+        if let Err(err) = Command::new(dir.join("tking.exe")).spawn() {
+            message_box(&format!("Cannot start tking: {err}"), MB_ICONERROR);
+        }
+    }
+}
+
+fn message_box(text: &str, flags: MESSAGEBOX_STYLE) -> MESSAGEBOX_RESULT {
+    let text = HSTRING::from(text);
+    let caption = HSTRING::from("tking setup");
+    unsafe { MessageBoxW(HWND::default(), &text, &caption, flags | MB_SETFOREGROUND) }
+}
+
+/// A console created for this process alone means a double-click; one shared
+/// with a shell is left alone so CLI output stays visible.
+fn console_is_owned() -> bool {
+    let mut pids = [0u32; 2];
+    unsafe { GetConsoleProcessList(&mut pids) == 1 }
+}
+
+fn hide_console() {
+    unsafe {
+        let console = GetConsoleWindow();
+        if !console.is_invalid() {
+            let _ = ShowWindow(console, SW_HIDE);
+        }
+    }
 }
 
 fn default_dir() -> PathBuf {
