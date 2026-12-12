@@ -10,7 +10,8 @@ the repository are the source of truth.
   Summarize current position and confirm before starting non-trivial work.
 - **End of session:** update `docs/state.md` (goal, done, in progress, next
   step, pitfalls, files touched), add an ADR for any architectural decision,
-  update `docs/ROADMAP.md` if a milestone moved, and propose a commit.
+  update `docs/ROADMAP.md` if a milestone moved, then **commit and push**
+  immediately — no confirmation needed.
 
 ## Work cycle
 
