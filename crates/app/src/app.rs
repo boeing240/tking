@@ -165,6 +165,7 @@ impl State {
             _ => return Err("the window has no Win32 handle".into()),
         };
         titlebar::set_dark(hwnd, config.theme.is_dark());
+        titlebar::set_colors(hwnd, config.theme.background, config.theme.foreground);
         let gpu = SwapChain::new(hwnd, width, height)?;
 
         let mut session = Session::new(INITIAL_COLS, INITIAL_ROWS)?;

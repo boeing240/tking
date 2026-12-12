@@ -1,10 +1,14 @@
-//! Dark title bar, so the window frame matches a dark theme.
+//! Window frame colors, so the title bar matches the terminal theme.
 
 use std::ffi::c_void;
 use std::mem::size_of;
 
+use tking_vt_sys::Rgb;
 use windows::Win32::Foundation::{BOOL, HWND};
-use windows::Win32::Graphics::Dwm::{DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute};
+use windows::Win32::Graphics::Dwm::{
+    DWMWA_BORDER_COLOR, DWMWA_CAPTION_COLOR, DWMWA_TEXT_COLOR, DWMWA_USE_IMMERSIVE_DARK_MODE,
+    DwmSetWindowAttribute,
+};
 
 /// Ask DWM to draw a dark or light title bar.
 ///
@@ -21,4 +25,42 @@ pub fn set_dark(hwnd: isize, dark: bool) {
             size_of::<BOOL>() as u32,
         );
     }
+}
+
+/// Paint the caption, the border and the caption text in the theme colors.
+///
+/// The default Windows 11 caption is a dithered material that reads as a
+/// different shade from the terminal background; a flat caption color keeps
+/// the whole window one surface. Windows before build 22000 ignores the
+/// attributes; the failures are not fatal.
+pub fn set_colors(hwnd: isize, background: Rgb, foreground: Rgb) {
+    let hwnd = HWND(hwnd as *mut c_void);
+    let background = colorref(background);
+    let foreground = colorref(foreground);
+    // SAFETY: `hwnd` is the live window handle and each value outlives its call.
+    unsafe {
+        let _ = DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_CAPTION_COLOR,
+            &background as *const u32 as *const c_void,
+            size_of::<u32>() as u32,
+        );
+        let _ = DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_BORDER_COLOR,
+            &background as *const u32 as *const c_void,
+            size_of::<u32>() as u32,
+        );
+        let _ = DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_TEXT_COLOR,
+            &foreground as *const u32 as *const c_void,
+            size_of::<u32>() as u32,
+        );
+    }
+}
+
+/// The `COLORREF` DWM expects: `0x00BBGGRR`.
+fn colorref(rgb: Rgb) -> u32 {
+    u32::from(rgb.r) | (u32::from(rgb.g) << 8) | (u32::from(rgb.b) << 16)
 }
