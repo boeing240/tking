@@ -14,7 +14,8 @@ update check. See [`docs/ROADMAP.md`](docs/ROADMAP.md) and
 
 Run `tking-setup-<version>.exe`. It installs for the current user only — no
 administrator rights — into `%LOCALAPPDATA%\Programs\tking`, adds a Start Menu
-shortcut and registers an uninstall entry.
+shortcut, puts that directory on the user `PATH` (new shells pick it up) and
+registers an uninstall entry.
 
 ```
 tking-setup.exe                 install

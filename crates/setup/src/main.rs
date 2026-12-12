@@ -5,19 +5,20 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 use std::time::{Duration, Instant};
 
-use windows::Win32::Foundation::{ERROR_SUCCESS, HWND};
+use windows::Win32::Foundation::{ERROR_SUCCESS, HWND, LPARAM, WPARAM};
 use windows::Win32::System::Com::{
     CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx, IPersistFile,
 };
 use windows::Win32::System::Console::{GetConsoleProcessList, GetConsoleWindow};
 use windows::Win32::System::Registry::{
-    HKEY, KEY_WRITE, REG_OPTION_NON_VOLATILE, REG_SZ, RegCloseKey, RegCreateKeyExW, RegDeleteTreeW,
-    RegSetValueExW,
+    HKEY, KEY_READ, KEY_WRITE, REG_EXPAND_SZ, REG_OPTION_NON_VOLATILE, REG_SZ, RegCloseKey,
+    RegCreateKeyExW, RegDeleteTreeW, RegOpenKeyExW, RegQueryValueExW, RegSetValueExW,
 };
 use windows::Win32::UI::Shell::{IShellLinkW, ShellLink};
 use windows::Win32::UI::WindowsAndMessaging::{
-    IDYES, MB_ICONERROR, MB_ICONQUESTION, MB_SETFOREGROUND, MB_YESNO, MESSAGEBOX_RESULT,
-    MESSAGEBOX_STYLE, MessageBoxW, SW_HIDE, ShowWindow,
+    HWND_BROADCAST, IDYES, MB_ICONERROR, MB_ICONQUESTION, MB_SETFOREGROUND, MB_YESNO,
+    MESSAGEBOX_RESULT, MESSAGEBOX_STYLE, MessageBoxW, SMTO_ABORTIFHUNG, SW_HIDE,
+    SendMessageTimeoutW, ShowWindow, WM_SETTINGCHANGE,
 };
 use windows::core::{HSTRING, Interface, PCWSTR};
 
@@ -28,6 +29,8 @@ mod payload {
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 const APP: &str = "tking";
 const UNINSTALL_KEY: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\tking";
+const ENVIRONMENT_KEY: &str = "Environment";
+const PATH_VALUE: &str = "Path";
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const DETACHED_PROCESS: u32 = 0x0000_0008;
 
@@ -145,9 +148,11 @@ fn install(options: &Options) -> Result<PathBuf, String> {
         create_shortcut(&exe, &dir)?;
     }
     write_uninstall_entry(&dir, &exe, &uninstaller)?;
+    add_to_user_path(&dir)?;
 
     if !options.silent {
         println!("tking {VERSION} installed to {}", dir.display());
+        println!("path: {} is on the user PATH", dir.display());
         if options.shortcut {
             println!("shortcut: {}", shortcut_path().display());
         }
@@ -174,6 +179,7 @@ fn uninstall(options: &Options) -> Result<(), String> {
 
     let _ = fs::remove_file(shortcut_path());
     remove_uninstall_entry();
+    remove_from_user_path(&dir)?;
 
     let helper = env::temp_dir().join(format!("tking-uninstall-{}.exe", std::process::id()));
     fs::copy(env::current_exe().map_err(|err| err.to_string())?, &helper)
@@ -378,6 +384,165 @@ fn remove_uninstall_entry() {
     }
 }
 
+fn add_to_user_path(dir: &Path) -> Result<(), String> {
+    let dir = normalized(dir);
+    let current = read_user_path()?.unwrap_or_default();
+    if path_contains(&current, &dir) {
+        return Ok(());
+    }
+    let updated = match current.trim().trim_end_matches(';') {
+        "" => dir,
+        rest => format!("{rest};{dir}"),
+    };
+    write_user_path(&updated)?;
+    broadcast_environment_change();
+    Ok(())
+}
+
+fn remove_from_user_path(dir: &Path) -> Result<(), String> {
+    let dir = normalized(dir);
+    let Some(current) = read_user_path()? else {
+        return Ok(());
+    };
+    let mut kept = Vec::new();
+    let mut removed = false;
+    for entry in current.split(';') {
+        if entry.trim().is_empty() {
+            continue;
+        }
+        if same_path(entry, &dir) {
+            removed = true;
+        } else {
+            kept.push(entry.trim());
+        }
+    }
+    if !removed {
+        return Ok(());
+    }
+    write_user_path(&kept.join(";"))?;
+    broadcast_environment_change();
+    Ok(())
+}
+
+fn normalized(dir: &Path) -> String {
+    dir.to_string_lossy()
+        .trim()
+        .trim_matches('"')
+        .trim_end_matches(['\\', '/'])
+        .to_owned()
+}
+
+fn path_contains(path: &str, dir: &str) -> bool {
+    path.split(';').any(|entry| same_path(entry, dir))
+}
+
+fn same_path(entry: &str, dir: &str) -> bool {
+    let entry = entry.trim().trim_matches('"').trim_end_matches(['\\', '/']);
+    entry.eq_ignore_ascii_case(dir)
+}
+
+fn read_user_path() -> Result<Option<String>, String> {
+    unsafe {
+        let mut key = HKEY::default();
+        let status = RegOpenKeyExW(
+            windows::Win32::System::Registry::HKEY_CURRENT_USER,
+            &HSTRING::from(ENVIRONMENT_KEY),
+            0,
+            KEY_READ,
+            &mut key,
+        );
+        if status != ERROR_SUCCESS {
+            return Err(format!("cannot open {ENVIRONMENT_KEY}: {status:?}"));
+        }
+        let name = wide(PATH_VALUE);
+        let mut size = 0u32;
+        let status = RegQueryValueExW(
+            key,
+            PCWSTR(name.as_ptr()),
+            None,
+            None,
+            None,
+            Some(&mut size),
+        );
+        if status != ERROR_SUCCESS {
+            let _ = RegCloseKey(key);
+            return if status == windows::Win32::Foundation::ERROR_FILE_NOT_FOUND {
+                Ok(None)
+            } else {
+                Err(format!("cannot read {PATH_VALUE}: {status:?}"))
+            };
+        }
+        let mut buffer = vec![0u8; size as usize];
+        let status = RegQueryValueExW(
+            key,
+            PCWSTR(name.as_ptr()),
+            None,
+            None,
+            Some(buffer.as_mut_ptr()),
+            Some(&mut size),
+        );
+        let _ = RegCloseKey(key);
+        if status != ERROR_SUCCESS {
+            return Err(format!("cannot read {PATH_VALUE}: {status:?}"));
+        }
+        buffer.truncate(size as usize);
+        let units: Vec<u16> = buffer
+            .chunks_exact(2)
+            .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
+            .collect();
+        Ok(Some(
+            String::from_utf16_lossy(&units)
+                .trim_end_matches('\0')
+                .to_owned(),
+        ))
+    }
+}
+
+fn write_user_path(path: &str) -> Result<(), String> {
+    unsafe {
+        let mut key = HKEY::default();
+        let status = RegCreateKeyExW(
+            windows::Win32::System::Registry::HKEY_CURRENT_USER,
+            &HSTRING::from(ENVIRONMENT_KEY),
+            0,
+            PCWSTR::null(),
+            REG_OPTION_NON_VOLATILE,
+            KEY_WRITE,
+            None,
+            &mut key,
+            None,
+        );
+        if status != ERROR_SUCCESS {
+            return Err(format!("cannot open {ENVIRONMENT_KEY}: {status:?}"));
+        }
+        let name = wide(PATH_VALUE);
+        let value = wide(path);
+        let bytes = std::slice::from_raw_parts(value.as_ptr() as *const u8, value.len() * 2);
+        let status = RegSetValueExW(key, PCWSTR(name.as_ptr()), 0, REG_EXPAND_SZ, Some(bytes));
+        let _ = RegCloseKey(key);
+        if status == ERROR_SUCCESS {
+            Ok(())
+        } else {
+            Err(format!("cannot write {PATH_VALUE}: {status:?}"))
+        }
+    }
+}
+
+fn broadcast_environment_change() {
+    let text = wide("Environment");
+    unsafe {
+        let _ = SendMessageTimeoutW(
+            HWND_BROADCAST,
+            WM_SETTINGCHANGE,
+            WPARAM(0),
+            LPARAM(text.as_ptr() as isize),
+            SMTO_ABORTIFHUNG,
+            5000,
+            None,
+        );
+    }
+}
+
 fn wide(text: &str) -> Vec<u16> {
     text.encode_utf16().chain(std::iter::once(0)).collect()
 }
@@ -395,7 +560,9 @@ Usage:
   tking-setup --uninstall      remove the installation
   tking-setup --help           print this help
 
-No administrator rights are needed: files, the shortcut and the uninstall
-entry all live in the current user's profile."
+Installation adds its directory to the user PATH (new shells pick it up);
+uninstall removes that entry again. No administrator rights are needed: files,
+the shortcut, the uninstall entry and the PATH entry all live in the current
+user's profile."
     );
 }

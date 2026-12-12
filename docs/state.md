@@ -43,6 +43,22 @@ dark title bar.
     install from the release asset creates files, shortcut and uninstall
     entry; a double-click shows the message box and launches tking;
     uninstall leaves nothing behind.
+  - One window: `tking.exe` is a window-subsystem binary in release builds
+    (`windows_subsystem = "windows"`), so Windows no longer adds a console
+    next to the terminal window; the CLI flags attach to the parent console
+    (`AttachConsole` + `CONOUT$`) so `--version`, `--help` and
+    `--check-update` still print, and a startup failure shows a message box
+    instead of vanishing.
+  - Installer PATH: the install directory is appended to the user `PATH`
+    (`HKCU\Environment`, `REG_EXPAND_SZ`, idempotent) with a
+    `WM_SETTINGCHANGE` broadcast, and `--uninstall` removes exactly that
+    entry again.
+  - Verified: the release exe reports PE subsystem 2 (GUI) and owns one
+    visible window, while the debug build still shows the extra console
+    window; `--version`, `--help` and an unknown flag print through a
+    redirected handle; install puts the directory on the user PATH once (a
+    second install keeps one entry), uninstall restores the previous PATH
+    string exactly and leaves no files behind.
   - Verified: fmt, clippy `-D warnings`, `cargo test --workspace` green;
     `dist/tking-0.1.0-x86_64-pc-windows-gnu.zip` (exe + DLL + licenses);
     install → shortcut/registry/run → uninstall leaves nothing; self-signed
@@ -64,10 +80,6 @@ font family and cursor at startup, dark title bar) is not done yet.
 M7: wire the config into `crates/ui` and `crates/app` (theme → render state
 colors, font family → discovery, cursor style/blink, title bar), then verify
 with tests and screenshots.
-
-Release: publish GitHub Releases automatically (dispatch currently only
-uploads workflow artifacts) and fix the installer UX (double-click flashes a
-console and gives no feedback).
 ## Pitfalls / notes
 
 - `release.yml` publishes a GitHub Release on a tag push **and** on
@@ -78,6 +90,14 @@ console and gives no feedback).
   process alone (`GetConsoleProcessList`); started from a shell, it keeps the
   shell's console. A double-click ends with a message box that offers to
   launch tking.
+- `tking.exe` is built for the window subsystem only in release
+  (`cfg_attr(not(debug_assertions), windows_subsystem = "windows")`); debug
+  builds keep the console for backtraces. Any new CLI flag must run after
+  `attach_console`, otherwise its output has no handle.
+- The installer edits the user `PATH` in place: it appends only when the
+  directory is missing, keeps `REG_EXPAND_SZ` so `%USERPROFILE%`-style
+  entries survive, and uninstall filters the entry out instead of rewriting
+  the list.
 - `tking-setup --uninstall` without `--dir` uses the exe's directory only when
   `tking.exe` sits next to it; otherwise the default install directory. It
   refuses a directory without `tking.exe`, so it cannot delete an arbitrary
