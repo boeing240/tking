@@ -95,6 +95,11 @@ plugin mechanism needs an ADR before any code.
     capture silently used the default theme until the BOM was stripped);
     `cursor-blink = true` in a focused window alternates the cursor every
     500 ms (8 captures, 2 distinct frames) and idles at ~0.05 s CPU per 3 s.
+  - Released as `v0.2.0` from a tag push (run 48996350923, tag target
+    `c863829`): the release carries the zip, the setup exe and `SHA256SUMS`;
+    `sha256sum -c` passes on the downloaded assets, the unpacked `tking.exe`
+    reports PE subsystem 2 and `--version` prints 0.2.0, and it renders
+    Catppuccin Latte from a config. CI run 48996346996 is green.
 - [x] M7 (macOS) and M8 (Linux) moved to the backlog; extensions added to
   the backlog as a plugin mechanism (WASM sandbox, declared capabilities).
 
