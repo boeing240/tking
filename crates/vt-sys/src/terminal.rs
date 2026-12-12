@@ -119,28 +119,21 @@ impl Terminal {
                 callbacks: TerminalCallbacks::default(),
             }),
         };
-        terminal.install_callbacks()?;
+        terminal.set_userdata()?;
         Ok(terminal)
     }
 
-    /// Install the `userdata` option for a fresh terminal.
+    /// Point the terminal's `userdata` at this terminal's callbacks.
     ///
-    /// Only `userdata` is per-terminal: the library stores callback *pointers*
-    /// process-wide and resolves them through the `userdata` value, which
-    /// holds the trampolines for that terminal (see [`Terminal::set_callbacks`]).
-    fn install_callbacks(&mut self) -> Result<()> {
+    /// The option value is the pointer itself, not a pointer to it: the
+    /// library stores the `void*` and hands it back to every callback.
+    fn set_userdata(&mut self) -> Result<()> {
         let context = (&*self.callbacks as *const Callbacks)
             .cast_mut()
             .cast::<c_void>();
         check(
             // SAFETY: the library copies the pointer value.
-            unsafe {
-                ghostty_terminal_set(
-                    self.handle,
-                    GhosttyTerminalOption::Userdata,
-                    (&context as *const *mut c_void).cast(),
-                )
-            },
+            unsafe { ghostty_terminal_set(self.handle, GhosttyTerminalOption::Userdata, context) },
             "ghostty_terminal_set(Userdata)",
         )
     }
@@ -164,32 +157,14 @@ impl Terminal {
 
     /// Replace the callbacks.
     ///
-    /// The library keeps callback *pointers* process-wide, not per terminal:
-    /// the `userdata` value is the per-terminal context, while the callback
-    /// slots are global. Installing here makes this terminal's context the
-    /// one every terminal's callbacks resolve through, which is fine for
-    /// `tking` (one terminal per process today) and is documented on
-    /// [`TerminalCallbacks`].
+    /// The pointers are stored on this terminal, and every callback receives
+    /// the `userdata` installed here.
     pub fn set_callbacks(&mut self, callbacks: TerminalCallbacks) -> Result<()> {
         self.callbacks.callbacks = callbacks;
         // The context must be where the library looks before any callback
         // can run: install it first.
-        let context = (&*self.callbacks as *const Callbacks)
-            .cast_mut()
-            .cast::<c_void>();
-        check(
-            // SAFETY: the library copies the pointer value.
-            unsafe {
-                ghostty_terminal_set(
-                    self.handle,
-                    GhosttyTerminalOption::Userdata,
-                    (&context as *const *mut c_void).cast(),
-                )
-            },
-            "ghostty_terminal_set(Userdata)",
-        )?;
-        // The library reads the callback option value as the callback
-        // pointer itself.
+        self.set_userdata()?;
+        // The option value for a callback is the function pointer itself.
         self.install_callback(
             GhosttyTerminalOption::WritePty,
             on_write_pty as *const () as *const c_void,

@@ -5,59 +5,53 @@
 
 ## Goal
 
-M1 — complete the VT core FFI in `crates/vt-sys` for **tking**, a
-cross-platform terminal emulator in Rust on `libghostty-vt`. Windows first,
-macOS/Linux later. Input and render are done; terminal callbacks are the last
-piece.
+M2 — run a real shell over ConPTY: `crates/pty` launches `pwsh`/`cmd`,
+streams its output into `ghostty_terminal_vt_write`, and sends encoded key
+input back. M1 (VT core FFI) is complete.
 
 ## Done
 
 - [x] Approach decided: own GUI on `libghostty-vt` (ADR 0001, ADR 0002)
 - [x] Repository skeleton, docs, private GitHub repo `boeing240/tking`
 - [x] **M0**: toolchain + vendored core (ADR 0004)
-- [x] **M1 input** (commit `3a62929`): `key.rs`, `mouse.rs`, `paste()`.
-- [x] **M1 render**: `render.rs` with styles, cursor, palette, colors.
-- [x] `terminal.rs`: `Terminal`, `Cell`, `TerminalCallbacks`, paste.
-- [x] Green: `cargo test --workspace`, `clippy -D warnings`, `fmt --check`.
-- [x] **Callback crash narrowed down** (this session):
-  - Zig source read: `ghostty_terminal_set` stores callback *pointers*
-    (`?Effects.WritePtyFn` = `callconv(.c)`) per terminal, `userdata` is
-    `?*const anyopaque`. Our `set()` usage (pass function address, userdata
-    first) matches the header and source.
-  - C repro (`zig cc` + `ghostty/vt.h`, same DLL) fires `bell` and
-    `write_pty` correctly → the library path is good; the bug is in our
-    Rust trampoline path.
-  - Mini-debugger (`DebugActiveProcess`) captured the crash: **second-chance
-    `0xC0000005`, access `0x8` (execute), target = a low image offset**
-    (e.g. `0x664E10`), i.e. control jumped to a non-executable/low address —
-    consistent with a bad function pointer / calling-convention mismatch in
-    the Rust side, not a library fault.
+- [x] **M1 complete**: terminal, render state, cell styles/colors, cursor,
+  key/mouse/paste encoders, terminal callbacks.
+  - **Callback crash fixed**: `ghostty_terminal_set(..., USERDATA, value)`
+    takes the userdata pointer **itself**, not a pointer to it. The binding
+    passed `&context` (address of a local), so a callback read a dead stack
+    slot, treated the garbage as a function pointer and jumped to it
+    (`0xC0000005`, execute at a low address). Fixed in `set_userdata`,
+    `crates/vt-sys/src/terminal.rs`.
+  - Callback tests re-added: `bell_callback_fires`,
+    `write_pty_callback_receives_query_replies` (DECRQM reply),
+    `title_changed_callback_fires`,
+    `paste_wraps_in_bracketed_mode_and_flags_unsafe`.
+  - Green: `cargo test --workspace`, `clippy -D warnings`, `fmt --check`.
 
 ## In progress
 
-- Fixing the Rust trampoline ↔ Zig `Effects` calling convention so `bell`,
-  `write_pty`, `title_changed` fire without crashing. Tests were removed from
-  `tests.rs`; re-add once green.
+Nothing; M1 is closed and M2 has not started.
 
 ## Next step
 
-Capture the **thread context at the fault** (Rip, Rsp, registers) with the
-mini-debugger to see *which* pointer was called and from where. The current
-harness gets `GetThreadContext failed: 998` because it attaches late
-(`DebugActiveProcess`); switch to launching the target suspended under the
-debugger (`CreateProcess` with `DEBUG_ONLY_THIS_PROCESS`) so the exception
-event carries a live thread, or use `GetThreadContext` on the event thread
-handle from `CREATE_THREAD_DEBUG_INFO`. Then compare our trampoline address
-with the stored `write_pty` pointer.
+Start M2: `crates/pty` with a ConPTY-backed `Pty` behind a trait in
+`crates/core` (no OS APIs in core), one reader thread per terminal, `write`
+from encoded keys. Headless test: spawn `cmd /c echo hi`, feed the bytes into
+a `Terminal`, read the grid back.
 
 ## Pitfalls / notes
 
+- `ghostty_terminal_set` option values: USERDATA and every callback are the
+  pointer value itself (`(const void*)fn`); sizes/colors are `T*` to the
+  value. Never pass `&local` for the first kind.
 - Zig must be **0.17.x**; pass `-Dtarget=x86_64-windows-gnu` as one token.
 - Zig 0.17 removed `@cImport` from `zig cc`; write C repros in C, not Zig.
 - Rust is GNU-ABI; PATH was set by hand after `--no-modify-path`.
 - Render-state row iterator: create, then `ghostty_render_state_get(
   ROW_ITERATOR, &iterator)` **before** `next()`.
 - Empty cells have codepoint 0; use `GHOSTTY_CELL_DATA_HAS_TEXT`.
+- `ghostty_terminal_paste` applies the state-aware safety rule: a line break
+  is safe inside bracketed paste (mode 2004) and rejected outside it.
 - `cargo xtask` is a `.cargo/config.toml` alias, not the `cargo-xtask` crate.
 - `toml = "1"` is required (0.9 fails on files starting with a comment).
 - `#[path]` module declared inside `mod tests { … }` is not picked up by

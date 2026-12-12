@@ -1,11 +1,32 @@
 //! Integration-style tests against the vendored library: they feed real
 //! VT bytes and read back what the safe wrappers expose.
-//!
-//! Terminal callbacks (`bell`, `title_changed`, `write_pty`) are not tested
-//! here yet: see `docs/state.md` for the open access violation.
+
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use crate::ffi::*;
 use crate::*;
+
+static BELLS: AtomicUsize = AtomicUsize::new(0);
+static TITLE_CHANGES: AtomicUsize = AtomicUsize::new(0);
+static REPLIES: Mutex<Vec<u8>> = Mutex::new(Vec::new());
+static PASTED: Mutex<Vec<u8>> = Mutex::new(Vec::new());
+
+fn count_bell() {
+    BELLS.fetch_add(1, Ordering::SeqCst);
+}
+
+fn count_title_change() {
+    TITLE_CHANGES.fetch_add(1, Ordering::SeqCst);
+}
+
+fn record_reply(bytes: &[u8]) {
+    REPLIES.lock().unwrap().extend_from_slice(bytes);
+}
+
+fn record_paste(bytes: &[u8]) {
+    PASTED.lock().unwrap().extend_from_slice(bytes);
+}
 
 fn ctrl(key: GhosttyKey) -> Vec<u8> {
     let mut encoder = KeyEncoder::new().expect("encoder");
@@ -153,12 +174,84 @@ fn default_colors_and_palette() {
 }
 
 #[test]
-fn paste_wraps_in_bracketed_mode_and_flags_unsafe() {
-    // Paste needs a `write_pty` callback, which is not wired up yet (see the
-    // module docs); the paste encoding itself is tested in `tking-core`.
+fn bell_callback_fires() {
     let mut terminal = Terminal::new(20, 2).expect("terminal");
+    terminal
+        .set_callbacks(TerminalCallbacks {
+            bell: Some(count_bell),
+            ..Default::default()
+        })
+        .expect("callbacks");
+    terminal.vt_write(b"\x07");
+    assert_eq!(BELLS.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn write_pty_callback_receives_query_replies() {
+    let mut terminal = Terminal::new(20, 2).expect("terminal");
+    terminal
+        .set_callbacks(TerminalCallbacks {
+            write_pty: Some(record_reply),
+            ..Default::default()
+        })
+        .expect("callbacks");
+    // DECRQM for mode 7 (autowrap); the terminal answers with DECRPM.
+    terminal.vt_write(b"\x1b[?7$p");
+    let replies = REPLIES.lock().unwrap().clone();
+    assert!(
+        replies.starts_with(b"\x1b[?7;") && replies.ends_with(b"$y"),
+        "unexpected reply: {replies:?}"
+    );
+}
+
+#[test]
+fn title_changed_callback_fires() {
+    let mut terminal = Terminal::new(20, 2).expect("terminal");
+    terminal
+        .set_callbacks(TerminalCallbacks {
+            title_changed: Some(count_title_change),
+            ..Default::default()
+        })
+        .expect("callbacks");
+    terminal.vt_write(b"\x1b]0;tking\x07");
+    assert_eq!(TITLE_CHANGES.load(Ordering::SeqCst), 1);
+    assert_eq!(terminal.title().as_deref(), Some("tking"));
+}
+
+#[test]
+fn paste_wraps_in_bracketed_mode_and_flags_unsafe() {
+    // Without a `write_pty` callback there is nowhere to send the paste.
+    let mut bare = Terminal::new(20, 2).expect("terminal");
+    assert!(bare.paste("hi", false).is_err());
+
+    let mut terminal = Terminal::new(20, 2).expect("terminal");
+    terminal
+        .set_callbacks(TerminalCallbacks {
+            write_pty: Some(record_paste),
+            ..Default::default()
+        })
+        .expect("callbacks");
+
+    // Without bracketed paste mode the text goes through as-is.
+    assert_eq!(
+        terminal.paste("hi", false).expect("paste"),
+        PasteOutcome::Written
+    );
+    // With it, the terminal wraps the text in the bracketed markers.
     terminal.vt_write(b"\x1b[?2004h");
-    assert!(terminal.paste("hi", false).is_err());
+    assert_eq!(
+        terminal.paste("hi", false).expect("paste"),
+        PasteOutcome::Written
+    );
+    assert_eq!(*PASTED.lock().unwrap(), b"hi\x1b[200~hi\x1b[201~");
+
+    // Inside a bracketed paste a line break is safe; outside it could run a
+    // command, so it needs explicit consent.
+    terminal.vt_write(b"\x1b[?2004l");
+    assert_eq!(
+        terminal.paste("rm -rf /\n", false).expect("paste"),
+        PasteOutcome::Unsafe
+    );
 }
 
 #[test]
