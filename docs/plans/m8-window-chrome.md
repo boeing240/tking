@@ -43,21 +43,22 @@ matches the theme; rounded corners on Windows 11.
    `DWMWA_WINDOW_CORNER_PREFERENCE` is `DWMWCP_ROUND`. Windows 10 returns an
    error for these and the existing error-ignoring wrapper covers it;
    `DWMWA_USE_IMMERSIVE_DARK_MODE` stays. The caption, border and text colors
-   shipped in `0.2.2`: the default Windows 11 caption is a dithered material
+   ship in `0.2.3`: the default Windows 11 caption is a dithered material
    that read as a different shade from the terminal, and a flat caption color
    makes the window one surface. Rounded corners are still to do.
-7. **Cursor is a style, not a shape.** `cursor-style` already accepts
-   `block` (default), `bar`, `underline` and `block_hollow`; the bar and the
-   outline stroke scale with the DPI so they stay visible at 150%. The block
-   stays the default. The reported "cursor sits a character to the right" was
-   not the cursor: the cell grid is `ceil(advance)` wide while glyphs were
-   laid out with the raw advance, so text drifted left of the grid by about a
-   cell per 11 characters. Glyphs are now placed on the cell grid and
-   pixel-snapped, which also sharpens the text.
-8. **Text blends in linear space.** The render target is an sRGB view over a
-   plain `UNORM` buffer, so glyph coverage blends linearly (as Ghostty does)
-   and thin light strokes on a dark background read crisper. Solid colors are
-   round-trip exact; the offscreen test asserts that.
+7. **Cursor is a style, not a shape.** `cursor-style` accepts `bar`
+   (default), `block`, `underline` and `block_hollow`; the bar and the
+   outline stroke scale with the DPI so they stay visible at 150%. The
+   reported "cursor sits a character to the right" was not the cursor: the
+   cell grid is `ceil(advance)` wide while glyphs were laid out with the raw
+   advance, so text drifted left of the grid by about a cell per 11
+   characters. Glyphs are now placed on the cell grid and pixel-snapped.
+8. **No linear-space blending yet.** An sRGB render target would blend glyph
+   coverage linearly, but DXGI rejects an sRGB render target view over the
+   flip-model `UNORM` buffer on WARP (the CI runner), and a cast that works on
+   one driver and not another is not shippable. The soft text the user saw
+   came from the old theme and from the grid drift; the default theme is now
+   Dracula.
 
 ## Phases
 
@@ -69,11 +70,10 @@ matches the theme; rounded corners on Windows 11.
    and `release`; verify with `LoadImageW` on the built exe.
 4. **Title policy** — `title` and `title-from-shell` in `tking-core::Config`
    with tests; the app applies the title and only follows OSC when enabled.
-5. **Themed frame** — caption, text and border colors (shipped in `0.2.2`)
+5. **Themed frame** — caption, text and border colors (shipped in `0.2.3`)
    plus `DWMWCP_ROUND` in `crates/app/src/titlebar.rs`.
 6. **Cursor and crisp text** — glyphs on the cell grid and pixel-snapped, the
-   sRGB blend, the DPI-scaled bar and outline stroke (shipped in `0.2.2`);
-   screenshots of all four cursor styles in Mocha and Latte.
+   DPI-scaled bar and outline stroke, `cursor-style = bar` as the default.
 7. **Verification** — fmt, clippy `-D warnings`, `cargo test --workspace`;
    screenshots of the title bar in Mocha and Latte; a taskbar/Alt-Tab check;
    `xtask package` produces an exe whose icon group loads; release `0.3.0`.

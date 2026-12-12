@@ -108,18 +108,21 @@ and the milestones after it are in `docs/plans/ghostty-parity.md`.
   Released as `v0.2.1` (run 48997841904, tag on `e013a97`): checksums pass,
   the unpacked exe prints `0.2.1`, and `ls` lists the home directory from the
   release artifact.
-- [x] Rendering fixes found while planning M8 (release `0.2.2`):
+- [x] Rendering fixes and new defaults (release `0.2.3`):
   - Glyphs are placed on the cell grid. The grid is `ceil(advance)` wide while
     text used the raw advance, so text drifted left of the grid by about a
     cell per 11 characters and the cursor looked offset to the right; a
-    regression test asserts every glyph sits in its own cell.
-  - Glyph quads are pixel-snapped, and the render target is an sRGB view over
-    a plain `UNORM` buffer, so coverage blends in linear space; thin light
-    strokes read crisper and solid colors stay byte-exact.
-  - The bar, underline and hollow cursor strokes scale with the DPI; `block`
-    stays the default and `cursor-style = bar` gives a thin bar.
+    regression test asserts every glyph sits in its own cell. Glyph quads are
+    pixel-snapped.
+  - The bar, underline and hollow cursor strokes scale with the DPI, and
+    `cursor-style = bar` is the default; `block` is one setting away.
+  - The default theme is Dracula.
   - The window caption, border and caption text take the theme colors, so the
     frame and the terminal are one surface instead of two shades of dark.
+  - Dropped: an sRGB render target for linear glyph blending. DXGI rejects an
+    sRGB render target view over the flip-model `UNORM` buffer on WARP, so
+    the approach only worked on one driver. The reported soft text came from
+    the old theme and the grid drift.
 - [x] M7 (macOS) and M8 (Linux) moved to the backlog; extensions added to
   the backlog as a plugin mechanism (WASM sandbox, declared capabilities).
 
