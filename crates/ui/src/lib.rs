@@ -9,8 +9,10 @@ pub mod scene;
 
 use std::fmt;
 
-pub use frame::{Frame, PaneView, TabStrip, tab_rects};
+pub use frame::{CaptionButton, Frame, Header, HeaderHit, HeaderLayout, PaneView, header_layout};
 pub use scene::{GlyphQuad, Scene, SolidQuad};
+
+use frame::{CLOSE_INSET, CLOSE_SIZE, TAB_RADIUS, TAB_TEXT_INSET, scaled};
 
 use tking_core::{PaneId, Rect, Session};
 use tking_font::{
@@ -75,11 +77,11 @@ pub struct UiConfig {
     pub atlas_size: u32,
     /// Background behind the panes; the active tab is filled with it too.
     pub background: Rgb,
-    /// Default text color; the tab strip shades are blended from this and the
+    /// Default text color; the header shades are blended from this and the
     /// background.
     pub foreground: Rgb,
-    /// Tab strip height in logical pixels; 0 hides the strip.
-    pub tab_bar_height: u32,
+    /// Window header (title bar) height in logical pixels.
+    pub header_height: u32,
 }
 
 impl Default for UiConfig {
@@ -98,7 +100,7 @@ impl Default for UiConfig {
                 g: 255,
                 b: 255,
             },
-            tab_bar_height: 30,
+            header_height: 36,
         }
     }
 }
@@ -121,8 +123,8 @@ pub struct Ui {
     selection_foreground: Option<Rgb>,
     background: Rgb,
     foreground: Rgb,
-    tab_bar_height_logical: u32,
-    tab_bar_height: u32,
+    header_height_logical: u32,
+    header_height: u32,
     cursor_visible: bool,
 }
 
@@ -161,8 +163,8 @@ impl Ui {
             selection_foreground: config.selection_foreground,
             background: config.background,
             foreground: config.foreground,
-            tab_bar_height_logical: config.tab_bar_height,
-            tab_bar_height: physical_padding(config.tab_bar_height, scale),
+            header_height_logical: config.header_height,
+            header_height: physical_padding(config.header_height, scale),
             cursor_visible: true,
         })
     }
@@ -177,9 +179,14 @@ impl Ui {
         self.padding
     }
 
-    /// Tab strip height in physical pixels; 0 hides the strip.
-    pub fn tab_bar_height(&self) -> u32 {
-        self.tab_bar_height
+    /// Header height in physical pixels.
+    pub fn header_height(&self) -> u32 {
+        self.header_height
+    }
+
+    /// Where the header draws its parts for `count` tabs.
+    pub fn header_layout(&self, width: u32, count: usize) -> HeaderLayout {
+        frame::header_layout(width, self.header_height, count, self.scale)
     }
 
     /// Current physical pixels per logical pixel.
@@ -212,7 +219,7 @@ impl Ui {
         self.cell = self.font.cell_metrics();
         self.scale = scale;
         self.padding = physical_padding(self.padding_logical, scale);
-        self.tab_bar_height = physical_padding(self.tab_bar_height_logical, scale);
+        self.header_height = physical_padding(self.header_height_logical, scale);
         self.atlas.clear();
         self.atlas_generation += 1;
         Ok(())
@@ -283,7 +290,7 @@ impl Ui {
                 session,
                 focused: true,
             }],
-            tabs: None,
+            header: None,
         };
         self.build_frame(&mut frame)
     }
@@ -304,8 +311,8 @@ impl Ui {
                 atlas_generation: self.atlas_generation,
             };
             let mut overflow = false;
-            if let Some(tabs) = &frame.tabs {
-                self.fill_tabs(&mut scene, tabs, &mut overflow);
+            if let Some(header) = &frame.header {
+                self.fill_header(&mut scene, header, &mut overflow);
             }
             for pane in &mut frame.panes {
                 self.fill_pane(&mut scene, pane, &mut overflow)?;
@@ -418,73 +425,168 @@ impl Ui {
         Ok(())
     }
 
-    fn fill_tabs(&mut self, scene: &mut Scene, tabs: &TabStrip<'_>, overflow: &mut bool) {
-        let height = self.tab_bar_height;
-        if height == 0 || tabs.titles.is_empty() {
+    fn fill_header(&mut self, scene: &mut Scene, header: &Header<'_>, overflow: &mut bool) {
+        let height = self.header_height;
+        if height == 0 {
             return;
         }
+        let layout = self.header_layout(scene.width, header.titles.len());
         let background = self.background;
         let foreground = self.foreground;
-        let strip = blend(background, foreground, 0.08);
-        let border = blend(background, foreground, 0.28);
-        let inactive_text = blend(background, foreground, 0.65);
-        let inset = (6.0 * self.scale).round().max(2.0) as u32;
+        let header_bg = blend(background, foreground, 0.05);
+        let inactive_bg = blend(background, foreground, 0.13);
+        let hover_bg = blend(background, foreground, 0.20);
+        let separator = blend(background, foreground, 0.18);
+        let line = blend(background, foreground, 0.22);
+        let dim = blend(
+            background,
+            foreground,
+            if header.focused { 0.62 } else { 0.40 },
+        );
+        let bright = blend(background, foreground, 0.85);
+        let stroke = self.scale.round().max(1.0);
+        let radius = scaled(TAB_RADIUS, self.scale);
+        let text_inset = scaled(TAB_TEXT_INSET, self.scale);
+        let close_space = scaled(CLOSE_INSET, self.scale) + scaled(CLOSE_SIZE, self.scale);
 
         scene.solids.push(SolidQuad {
             x: 0.0,
             y: 0.0,
             width: scene.width as f32,
             height: height as f32,
-            color: strip,
+            color: header_bg,
+        });
+        scene.solids.push(SolidQuad {
+            x: 0.0,
+            y: height as f32 - 1.0,
+            width: scene.width as f32,
+            height: 1.0,
+            color: line,
         });
 
-        let rects = tab_rects(scene.width, tabs.titles.len(), height, self.scale);
-        let baseline =
-            height.saturating_sub(self.cell.cell_height) as f32 / 2.0 + self.cell.baseline as f32;
-        for (index, (title, rect)) in tabs.titles.iter().zip(rects).enumerate() {
-            let active = index == tabs.active;
+        for (index, (title, rect)) in header.titles.iter().zip(&layout.tabs).enumerate() {
+            let active = index == header.active;
+            let hovered = matches!(
+                header.hover,
+                Some(HeaderHit::Tab(hover) | HeaderHit::CloseTab(hover)) if hover == index
+            );
+            if index > 0 && !active {
+                let previous_active = index - 1 == header.active;
+                if !previous_active {
+                    scene.solids.push(SolidQuad {
+                        x: rect.x as f32 - 1.0,
+                        y: rect.y as f32 + radius as f32,
+                        width: 1.0,
+                        height: (rect.height - radius) as f32,
+                        color: separator,
+                    });
+                }
+            }
+            let fill = if active {
+                background
+            } else if hovered {
+                hover_bg
+            } else {
+                inactive_bg
+            };
+            push_rounded_top(scene, *rect, radius, fill);
             if active {
                 scene.solids.push(SolidQuad {
-                    x: rect.x as f32,
-                    y: 0.0,
-                    width: rect.width as f32,
-                    height: height as f32,
-                    color: background,
+                    x: rect.x as f32 + radius as f32,
+                    y: rect.y as f32,
+                    width: rect.width.saturating_sub(radius * 2) as f32,
+                    height: 2.0,
+                    color: blend(background, foreground, 0.35),
                 });
             }
-            if index > 0 {
-                scene.solids.push(SolidQuad {
-                    x: rect.x as f32,
-                    y: 0.0,
-                    width: 1.0,
-                    height: height as f32,
-                    color: border,
-                });
-            }
-            let max_width = rect.width.saturating_sub(inset * 2) as f32;
-            let max_chars = (max_width / self.cell.cell_width as f32).floor() as usize;
-            let text = truncate(title, max_chars);
-            let color = if active { foreground } else { inactive_text };
+
+            let close = layout.closes[index];
+            let right = if close.width > 0 {
+                close_space
+            } else {
+                text_inset
+            };
+            let max_width = rect.width.saturating_sub(text_inset + right) as f32;
+            let color = if active {
+                if header.focused { foreground } else { bright }
+            } else if hovered {
+                bright
+            } else {
+                dim
+            };
+            let text = truncate(
+                title,
+                (max_width / self.cell.cell_width as f32).floor() as usize,
+            );
+            let baseline = rect.y as f32
+                + rect.height.saturating_sub(self.cell.cell_height) as f32 / 2.0
+                + self.cell.baseline as f32;
             self.push_text(
                 scene,
                 TextRun {
                     text: &text,
-                    x: rect.x as f32 + inset as f32,
+                    x: rect.x as f32 + text_inset as f32,
                     baseline,
                     color,
                     max_width,
                 },
                 overflow,
             );
+
+            if close.width > 0 && (active || hovered) {
+                let color = if header.hover == Some(HeaderHit::CloseTab(index)) {
+                    foreground
+                } else {
+                    dim
+                };
+                push_cross(scene, close, stroke, color);
+            }
         }
 
-        scene.solids.push(SolidQuad {
-            x: 0.0,
-            y: height as f32 - 1.0,
-            width: scene.width as f32,
-            height: 1.0,
-            color: border,
-        });
+        let new_hover = header.hover == Some(HeaderHit::NewTab);
+        if new_hover {
+            push_rounded(scene, layout.new_tab, scaled(4.0, self.scale), hover_bg);
+        }
+        push_plus(
+            scene,
+            layout.new_tab,
+            stroke,
+            if new_hover { foreground } else { dim },
+        );
+
+        for (rect, button) in [
+            (layout.minimize, CaptionButton::Minimize),
+            (layout.maximize, CaptionButton::Maximize),
+            (layout.close, CaptionButton::Close),
+        ] {
+            let hovered = header.hover == Some(HeaderHit::Caption(button));
+            if hovered {
+                let fill = if button == CaptionButton::Close {
+                    CLOSE_HOVER
+                } else {
+                    hover_bg
+                };
+                scene.solids.push(SolidQuad {
+                    x: rect.x as f32,
+                    y: 0.0,
+                    width: rect.width as f32,
+                    height: rect.height as f32,
+                    color: fill,
+                });
+            }
+            let color = if !hovered {
+                dim
+            } else if button == CaptionButton::Close {
+                Rgb {
+                    r: 255,
+                    g: 255,
+                    b: 255,
+                }
+            } else {
+                foreground
+            };
+            push_caption(scene, rect, button, header.maximized, stroke, color);
+        }
     }
 
     fn push_text(&mut self, scene: &mut Scene, run: TextRun<'_>, overflow: &mut bool) {
@@ -786,6 +888,285 @@ fn push_cursor(
             push(x, y + cell_h - stroke, cell_w, stroke);
             push(x, y, stroke, cell_h);
             push(x + cell_w - stroke, y, stroke, cell_h);
+        }
+    }
+}
+
+/// The Windows close-button red; independent of the theme on purpose.
+const CLOSE_HOVER: Rgb = Rgb {
+    r: 232,
+    g: 17,
+    b: 35,
+};
+
+fn push_rounded_top(scene: &mut Scene, rect: Rect, radius: u32, color: Rgb) {
+    let width = rect.width as f32;
+    let height = rect.height as f32;
+    if width <= 0.0 || height <= 0.0 {
+        return;
+    }
+    let radius = radius.min(rect.width / 2).min(rect.height) as f32;
+    if radius < 1.0 {
+        scene.solids.push(SolidQuad {
+            x: rect.x as f32,
+            y: rect.y as f32,
+            width,
+            height,
+            color,
+        });
+        return;
+    }
+    let x = rect.x as f32;
+    let y = rect.y as f32;
+    scene.solids.push(SolidQuad {
+        x: x + radius,
+        y,
+        width: width - 2.0 * radius,
+        height,
+        color,
+    });
+    scene.solids.push(SolidQuad {
+        x,
+        y: y + radius,
+        width: radius,
+        height: height - radius,
+        color,
+    });
+    scene.solids.push(SolidQuad {
+        x: x + width - radius,
+        y: y + radius,
+        width: radius,
+        height: height - radius,
+        color,
+    });
+    for row in 0..radius as u32 {
+        let fill = radius - corner_inset(radius, row);
+        if fill <= 0.0 {
+            continue;
+        }
+        scene.solids.push(SolidQuad {
+            x: x + radius - fill,
+            y: y + row as f32,
+            width: fill,
+            height: 1.0,
+            color,
+        });
+        scene.solids.push(SolidQuad {
+            x: x + width - radius,
+            y: y + row as f32,
+            width: fill,
+            height: 1.0,
+            color,
+        });
+    }
+}
+
+fn push_rounded(scene: &mut Scene, rect: Rect, radius: u32, color: Rgb) {
+    let width = rect.width as f32;
+    let height = rect.height as f32;
+    if width <= 0.0 || height <= 0.0 {
+        return;
+    }
+    let radius = radius.min(rect.width / 2).min(rect.height / 2) as f32;
+    if radius < 1.0 {
+        scene.solids.push(SolidQuad {
+            x: rect.x as f32,
+            y: rect.y as f32,
+            width,
+            height,
+            color,
+        });
+        return;
+    }
+    let x = rect.x as f32;
+    let y = rect.y as f32;
+    scene.solids.push(SolidQuad {
+        x: x + radius,
+        y,
+        width: width - 2.0 * radius,
+        height,
+        color,
+    });
+    scene.solids.push(SolidQuad {
+        x,
+        y: y + radius,
+        width: radius,
+        height: height - 2.0 * radius,
+        color,
+    });
+    scene.solids.push(SolidQuad {
+        x: x + width - radius,
+        y: y + radius,
+        width: radius,
+        height: height - 2.0 * radius,
+        color,
+    });
+    for row in 0..radius as u32 {
+        let fill = radius - corner_inset(radius, row);
+        if fill <= 0.0 {
+            continue;
+        }
+        let top = y + row as f32;
+        let bottom = y + height - 1.0 - row as f32;
+        for (corner_x, corner_y) in [
+            (x + radius - fill, top),
+            (x + width - radius, top),
+            (x + radius - fill, bottom),
+            (x + width - radius, bottom),
+        ] {
+            scene.solids.push(SolidQuad {
+                x: corner_x,
+                y: corner_y,
+                width: fill,
+                height: 1.0,
+                color,
+            });
+        }
+    }
+}
+
+/// How far a rounded corner is pulled in on `row`, in whole pixels.
+fn corner_inset(radius: f32, row: u32) -> f32 {
+    let dy = radius - (row as f32 + 0.5);
+    (radius - (radius * radius - dy * dy).max(0.0).sqrt()).round()
+}
+
+fn push_outline(
+    scene: &mut Scene,
+    x: f32,
+    y: f32,
+    width: f32,
+    height: f32,
+    stroke: f32,
+    color: Rgb,
+) {
+    scene.solids.push(SolidQuad {
+        x,
+        y,
+        width,
+        height: stroke,
+        color,
+    });
+    scene.solids.push(SolidQuad {
+        x,
+        y: y + height - stroke,
+        width,
+        height: stroke,
+        color,
+    });
+    scene.solids.push(SolidQuad {
+        x,
+        y,
+        width: stroke,
+        height,
+        color,
+    });
+    scene.solids.push(SolidQuad {
+        x: x + width - stroke,
+        y,
+        width: stroke,
+        height,
+        color,
+    });
+}
+
+fn push_line(scene: &mut Scene, x0: f32, y0: f32, x1: f32, y1: f32, stroke: f32, color: Rgb) {
+    if (y1 - y0).abs() < 0.5 {
+        scene.solids.push(SolidQuad {
+            x: x0.min(x1),
+            y: y0.round() - stroke / 2.0,
+            width: (x1 - x0).abs().max(stroke),
+            height: stroke,
+            color,
+        });
+        return;
+    }
+    if (x1 - x0).abs() < 0.5 {
+        scene.solids.push(SolidQuad {
+            x: x0.round() - stroke / 2.0,
+            y: y0.min(y1),
+            width: stroke,
+            height: (y1 - y0).abs().max(stroke),
+            color,
+        });
+        return;
+    }
+    let steps = (x1 - x0).abs().max((y1 - y0).abs()).max(1.0).round() as i32;
+    let dx = (x1 - x0) / steps as f32;
+    let dy = (y1 - y0) / steps as f32;
+    for step in 0..=steps {
+        scene.solids.push(SolidQuad {
+            x: (x0 + dx * step as f32).round(),
+            y: (y0 + dy * step as f32).round(),
+            width: stroke,
+            height: stroke,
+            color,
+        });
+    }
+}
+
+fn push_cross(scene: &mut Scene, rect: Rect, stroke: f32, color: Rgb) {
+    let size = (rect.width as f32 * 0.42).round().max(3.0);
+    let cx = rect.x as f32 + rect.width as f32 / 2.0;
+    let cy = rect.y as f32 + rect.height as f32 / 2.0;
+    let half = (size / 2.0).round();
+    push_line(
+        scene,
+        cx - half,
+        cy - half,
+        cx + half,
+        cy + half,
+        stroke,
+        color,
+    );
+    push_line(
+        scene,
+        cx - half,
+        cy + half,
+        cx + half,
+        cy - half,
+        stroke,
+        color,
+    );
+}
+
+fn push_plus(scene: &mut Scene, rect: Rect, stroke: f32, color: Rgb) {
+    let size = (rect.width as f32 * 0.36).round().max(4.0);
+    let cx = (rect.x as f32 + rect.width as f32 / 2.0).round();
+    let cy = (rect.y as f32 + rect.height as f32 / 2.0).round();
+    let half = (size / 2.0).round();
+    push_line(scene, cx - half, cy, cx + half, cy, stroke, color);
+    push_line(scene, cx, cy - half, cx, cy + half, stroke, color);
+}
+
+fn push_caption(
+    scene: &mut Scene,
+    rect: Rect,
+    button: CaptionButton,
+    maximized: bool,
+    stroke: f32,
+    color: Rgb,
+) {
+    let size = (rect.height as f32 * 0.28).round().max(6.0);
+    let left = (rect.x as f32 + rect.width as f32 / 2.0 - size / 2.0).round();
+    let top = (rect.y as f32 + rect.height as f32 / 2.0 - size / 2.0).round();
+    let right = left + size;
+    let bottom = top + size;
+    match button {
+        CaptionButton::Minimize => {
+            let middle = (top + bottom) / 2.0;
+            push_line(scene, left, middle, right, middle, stroke, color);
+        }
+        CaptionButton::Maximize if maximized => {
+            let offset = (size * 0.2).round().max(1.0);
+            let inner = size - offset;
+            push_outline(scene, left + offset, top, inner, inner, stroke, color);
+            push_outline(scene, left, top + offset, inner, inner, stroke, color);
+        }
+        CaptionButton::Maximize => push_outline(scene, left, top, size, size, stroke, color),
+        CaptionButton::Close => {
+            push_line(scene, left, top, right, bottom, stroke, color);
+            push_line(scene, left, bottom, right, top, stroke, color);
         }
     }
 }

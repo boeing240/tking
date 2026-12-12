@@ -76,14 +76,13 @@
    `Shaper`, rasterizes new glyphs into `GlyphAtlas`, and emits a `Scene`:
    background color, solid quads (cell backgrounds, cursor, decorations) and
    glyph quads `(x, y, u, v, w, h, color)` in physical pixels. Panes are
-   translated into their rectangles and the tab strip is drawn from the same
-   font and atlas.
+   translated into their rectangles and the window header is drawn from the
+   same font and atlas.
 5. `crates/app` uploads the atlas when its version changes, maps the scene
    into vertex buffers and presents the swap chain.
 6. Window events (keys, mouse, focus, paste) are encoded and written to the
    focused pane's PTY; actions (tabs, splits, paste, scroll, …) are handled by
    `crates/app` against the `Workspace`.
-
 ## Tabs and splits
 
 `crates/core/src/layout.rs` holds the pane tree: a `SplitTree` of leaves and
@@ -92,8 +91,20 @@ and a pane-id allocator. It computes pane rectangles for an area with a
 minimum size, geometric focus, split resizing (the nearest ancestor on the
 matching axis, clamped by the minimum) and the zoomed view. `crates/app` maps
 `PaneId` to a `Surface { Session, Pty, exited }` and owns the geometry pass:
-one layout pass sizes the strip (two or more tabs), divides the area and
-resizes every visible pane's session and pty.
+one layout pass divides the area below the header and resizes every visible
+pane's session and pty.
+
+## Window header
+
+The window has no native caption (ADR 0015): `crates/app` creates it with
+`with_decorations(false)` and lets DWM extend a 1 px frame for the shadow.
+`crates/ui::frame::header_layout` splits the top `36 * scale` px into tabs, the
+new-tab button and the minimize/maximize/close controls, and
+`HeaderLayout::hit` is the one hit-test the app uses for clicks, hover and the
+pointer shape. The app turns those hits into workspace actions, drags the
+window from empty header space (`Window::drag_window`), resizes from its own
+edge band (`Window::drag_resize_window`) and toggles maximize on a double
+click, because a frameless winit window answers `HTCLIENT` everywhere.
 
 ## Input
 

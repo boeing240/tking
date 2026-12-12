@@ -1,7 +1,7 @@
 #![cfg(windows)]
 
 use tking_core::{PaneId, Rect, Session};
-use tking_ui::{Frame, PaneView, TabStrip, Ui, UiConfig, tab_rects};
+use tking_ui::{CaptionButton, Frame, Header, HeaderHit, PaneView, Ui, UiConfig};
 use tking_vt_sys::{CursorStyle, Rgb};
 
 fn ui() -> Ui {
@@ -245,7 +245,7 @@ fn panes_draw_inside_their_own_rectangles() {
                 focused: false,
             },
         ],
-        tabs: None,
+        header: None,
     };
     let scene = ui.build_frame(&mut frame).expect("scene");
 
@@ -269,7 +269,7 @@ fn panes_draw_inside_their_own_rectangles() {
 }
 
 #[test]
-fn the_tab_strip_draws_titles_inside_their_tabs() {
+fn the_header_draws_each_title_inside_its_tab() {
     let mut ui = Ui::new(UiConfig {
         background: Rgb {
             r: 40,
@@ -287,47 +287,124 @@ fn the_tab_strip_draws_titles_inside_their_tabs() {
     let mut session = Session::new(20, 4).expect("session");
     session.feed(b"x");
     let titles = vec!["one".to_owned(), "two".to_owned()];
-    let strip = ui.tab_bar_height();
-    assert_eq!(strip, 30);
+    let header = ui.header_height();
+    assert_eq!(header, 36);
 
     let mut frame = Frame {
-        width: 400,
+        width: 800,
         height: 200,
         panes: vec![PaneView {
             id: PaneId(1),
             rect: Rect {
                 x: 0,
-                y: strip,
-                width: 400,
-                height: 200 - strip,
+                y: header,
+                width: 800,
+                height: 200 - header,
             },
             session: &mut session,
             focused: true,
         }],
-        tabs: Some(TabStrip {
+        header: Some(Header {
             titles: &titles,
             active: 0,
+            hover: None,
+            maximized: false,
+            focused: true,
         }),
     };
     let scene = ui.build_frame(&mut frame).expect("scene");
 
-    let rects = tab_rects(400, 2, strip, 1.0);
-    assert_eq!(rects[0].width, 200, "two tabs share the strip");
+    let layout = ui.header_layout(800, 2);
+    assert_eq!(
+        layout.tabs[0].width, 220,
+        "tabs stop growing at the maximum"
+    );
     let title_quads: Vec<_> = scene
         .glyphs
         .iter()
-        .filter(|quad| quad.y + quad.height <= strip as f32)
+        .filter(|quad| quad.y + quad.height <= header as f32)
         .collect();
-    assert!(!title_quads.is_empty(), "the strip draws its titles");
+    assert_eq!(title_quads.len(), 6, "one glyph per letter of both titles");
     for quad in title_quads {
         assert!(
-            rects
+            layout
+                .tabs
                 .iter()
                 .any(|rect| quad.x >= rect.x as f32 && quad.x < (rect.x + rect.width) as f32),
             "title glyph at x = {} stays inside a tab",
             quad.x
         );
     }
+
+    let active: Vec<_> = scene
+        .solids
+        .iter()
+        .filter(|quad| quad.y == 4.0 && quad.height == 32.0 && quad.width > 100.0)
+        .collect();
+    assert!(
+        active.iter().any(|quad| quad.color
+            == Rgb {
+                r: 40,
+                g: 42,
+                b: 54
+            }),
+        "the active tab merges with the terminal background"
+    );
+    assert!(
+        active.iter().any(|quad| quad.color
+            != Rgb {
+                r: 40,
+                g: 42,
+                b: 54
+            }),
+        "the inactive tab keeps its own shade"
+    );
+}
+
+#[test]
+fn the_header_places_tabs_before_the_window_controls() {
+    let layout = tking_ui::header_layout(1000, 36, 3, 1.0);
+    let last = *layout.tabs.last().expect("tabs");
+    assert!(last.x + last.width <= layout.new_tab.x);
+    assert!(layout.new_tab.x + layout.new_tab.width <= layout.minimize.x);
+    assert!(layout.close.x + layout.close.width <= 1000);
+
+    let first = layout.tabs[0];
+    assert_eq!(
+        layout.hit(first.x as f64 + 2.0, 20.0),
+        Some(HeaderHit::Tab(0))
+    );
+    assert_eq!(
+        layout.hit(995.0, 20.0),
+        Some(HeaderHit::Caption(CaptionButton::Close))
+    );
+    assert_eq!(
+        layout.hit(800.0, 20.0),
+        Some(HeaderHit::Drag),
+        "empty header space drags the window"
+    );
+    assert_eq!(layout.hit(5.0, 100.0), None, "below the header is the pane");
+
+    let close = layout.closes[0];
+    assert_eq!(
+        layout.hit(close.x as f64 + 1.0, close.y as f64 + 1.0),
+        Some(HeaderHit::CloseTab(0)),
+        "the close button wins over the tab"
+    );
+}
+
+#[test]
+fn many_tabs_shrink_to_fit_before_the_controls() {
+    let layout = tking_ui::header_layout(800, 36, 20, 1.0);
+    let last = *layout.tabs.last().expect("tabs");
+    assert!(
+        last.x + last.width < layout.minimize.x,
+        "20 tabs still end left of the controls"
+    );
+    assert_eq!(
+        layout.closes[19].width, 0,
+        "narrow tabs keep no close button"
+    );
 }
 
 #[test]

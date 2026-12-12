@@ -67,8 +67,18 @@ cursor-blink = false
 Individual colors override the theme: `background`, `foreground`,
 `cursor-color`, `selection-background`, `selection-foreground` (any
 `#rgb`/`#rrggbb`) and `palette = 0=#rrggbb` for the 16 ANSI slots. The
-window frame takes the theme colors too: caption, border and caption text,
-with rounded corners on Windows 11. Changes apply at startup.
+window frame takes the theme colors too: border and header, with rounded
+corners on Windows 11. Changes apply at startup.
+
+## Window header
+
+The window draws its own header instead of a Windows caption: the tabs, a `+`
+button for a new tab and the minimize/maximize/close controls share one row in
+the theme colors, and the active tab merges with the terminal below it. Drag
+the window by empty header space, double-click the header to maximize, and
+resize from the window edges; the pointer changes shape over tabs, the
+buttons and the edges. The close control asks before it kills a running
+child.
 
 ## Window title
 
@@ -82,7 +92,8 @@ title-from-shell = true
 ```
 
 With `title-from-shell = true` an OSC title wins and `title` is the fallback
-when the program sets none.
+when the program sets none. The title names the tab and the taskbar entry;
+the header shows the tab titles instead.
 
 The icon ships in `tking.exe` (window, taskbar, Start Menu and Explorer) and
 in the window itself; it is drawn once by `assets/make-icon.ps1` into

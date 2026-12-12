@@ -8,8 +8,9 @@ use windows::Win32::Foundation::{BOOL, HWND};
 use windows::Win32::Graphics::Dwm::{
     DWM_WINDOW_CORNER_PREFERENCE, DWMWA_BORDER_COLOR, DWMWA_CAPTION_COLOR, DWMWA_TEXT_COLOR,
     DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND,
-    DwmSetWindowAttribute,
+    DwmExtendFrameIntoClientArea, DwmSetWindowAttribute,
 };
+use windows::Win32::UI::Controls::MARGINS;
 
 /// Ask DWM to draw a dark or light title bar.
 ///
@@ -78,5 +79,21 @@ pub fn set_rounded(hwnd: isize) {
             &preference as *const DWM_WINDOW_CORNER_PREFERENCE as *const c_void,
             size_of::<DWM_WINDOW_CORNER_PREFERENCE>() as u32,
         );
+    }
+}
+
+/// Give the frameless window the drop shadow and the 1px frame DWM draws for
+/// a normal window; without it the window looks pasted onto the desktop.
+pub fn set_shadow(hwnd: isize) {
+    let hwnd = HWND(hwnd as *mut c_void);
+    let margins = MARGINS {
+        cxLeftWidth: 1,
+        cyTopHeight: 1,
+        cxRightWidth: 1,
+        cyBottomHeight: 1,
+    };
+    // SAFETY: `hwnd` is the live window handle and `margins` outlives the call.
+    unsafe {
+        let _ = DwmExtendFrameIntoClientArea(hwnd, &margins);
     }
 }

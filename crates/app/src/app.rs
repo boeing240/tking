@@ -12,7 +12,7 @@ use tking_core::{
     SplitDirection, Version, Workspace,
 };
 use tking_pty::WinPtySystem;
-use tking_ui::{Frame, PaneView, TabStrip, Ui, UiConfig, tab_rects};
+use tking_ui::{CaptionButton, Frame, Header, HeaderHit, HeaderLayout, PaneView, Ui, UiConfig};
 use tking_vt_sys::PasteOutcome;
 use windows::Win32::UI::WindowsAndMessaging::HICON;
 use winit::application::ApplicationHandler;
@@ -21,7 +21,7 @@ use winit::event::{ElementState, Ime, Modifiers, MouseButton, MouseScrollDelta, 
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
 use winit::keyboard::ModifiersState;
 use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
-use winit::window::{Window, WindowId};
+use winit::window::{CursorIcon, ResizeDirection, Window, WindowId};
 
 use crate::d3d11::SwapChain;
 use crate::{clipboard, dialog, icon, input, titlebar, update};
@@ -84,6 +84,9 @@ impl ApplicationHandler<UserEvent> for App {
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
         if matches!(event, WindowEvent::CloseRequested) {
             if let Some(state) = &mut self.state {
+                if !state.request_close() {
+                    return;
+                }
                 state.shutdown();
             }
             self.state = None;
@@ -151,9 +154,14 @@ struct State {
     _icons: (Option<HICON>, Option<HICON>),
     /// Where the panes are drawn, from the last layout pass.
     pane_rects: Vec<(PaneId, Rect)>,
-    /// Tab hit areas, empty when the strip is hidden.
-    tab_rects: Vec<Rect>,
-    strip_height: u32,
+    /// Where the header draws its parts, from the last layout pass.
+    header_layout: HeaderLayout,
+    /// What the pointer is over in the header.
+    header_hover: Option<HeaderHit>,
+    /// The pointer shape the window currently shows.
+    cursor_icon: CursorIcon,
+    /// The last press in empty header space, for double-click maximize.
+    header_click: Option<(Instant, PhysicalPosition<f64>)>,
     title: Option<String>,
     update: Option<Version>,
     mods: ModifiersState,
@@ -179,7 +187,11 @@ impl State {
     ) -> Result<State, Box<dyn Error>> {
         let config = load_config();
         let window = Arc::new(
-            event_loop.create_window(Window::default_attributes().with_title(&config.title))?,
+            event_loop.create_window(
+                Window::default_attributes()
+                    .with_title(&config.title)
+                    .with_decorations(false),
+            )?,
         );
         window.set_ime_allowed(true);
         let scale = window.scale_factor() as f32;
@@ -197,7 +209,7 @@ impl State {
 
         let cell = ui.cell_metrics();
         let width = INITIAL_COLS as u32 * cell.cell_width + ui.padding() * 2;
-        let height = INITIAL_ROWS as u32 * cell.cell_height + ui.padding() * 2;
+        let height = INITIAL_ROWS as u32 * cell.cell_height + ui.padding() * 2 + ui.header_height();
         let _ = window.request_inner_size(PhysicalSize::new(width, height));
 
         let hwnd = match window.window_handle()?.as_raw() {
@@ -207,8 +219,10 @@ impl State {
         titlebar::set_dark(hwnd, config.theme.is_dark());
         titlebar::set_colors(hwnd, config.theme.background, config.theme.foreground);
         titlebar::set_rounded(hwnd);
+        titlebar::set_shadow(hwnd);
         let icons = icon::apply(hwnd);
         let gpu = SwapChain::new(hwnd, width, height)?;
+        let header_layout = ui.header_layout(width, 1);
 
         let (workspace, _first) = Workspace::new();
         let mut state = State {
@@ -220,8 +234,10 @@ impl State {
             surfaces: HashMap::new(),
             _icons: icons,
             pane_rects: Vec::new(),
-            tab_rects: Vec::new(),
-            strip_height: 0,
+            header_layout,
+            header_hover: None,
+            cursor_icon: CursorIcon::Default,
+            header_click: None,
             title: None,
             update: None,
             mods: ModifiersState::empty(),
@@ -288,6 +304,7 @@ impl State {
             self.mods = ModifiersState::empty();
         }
         self.show_cursor(true);
+        self.refresh();
     }
 
     fn show_cursor(&mut self, visible: bool) {
@@ -567,38 +584,33 @@ impl State {
     fn split_area(&self) -> (Rect, u32, u32) {
         let size = self.window.inner_size();
         let cell = self.ui.cell_metrics();
+        let header = self.ui.header_height();
         let area = Rect {
             x: 0,
-            y: self.strip_height,
+            y: header,
             width: size.width,
-            height: size.height.saturating_sub(self.strip_height),
+            height: size.height.saturating_sub(header),
         };
         (area, cell.cell_width * 2, cell.cell_height * 2)
     }
 
     fn apply_layout(&mut self) {
         let size = self.window.inner_size();
+        let header = self.ui.header_height();
         let tabs = self.workspace.tab_count();
-        self.strip_height = if tabs > 1 {
-            self.ui.tab_bar_height()
-        } else {
-            0
-        };
+        self.header_layout = self.ui.header_layout(size.width, tabs);
         let cell = self.ui.cell_metrics();
         let area = Rect {
             x: 0,
-            y: self.strip_height,
+            y: header,
             width: size.width,
-            height: size.height.saturating_sub(self.strip_height),
+            height: size.height.saturating_sub(header),
         };
         let min_width = cell.cell_width * 2;
         let min_height = cell.cell_height * 2;
         self.pane_rects = self.workspace.visible_rects(area, min_width, min_height);
-        self.tab_rects = if self.strip_height > 0 {
-            tab_rects(size.width, tabs, self.strip_height, self.ui.scale())
-        } else {
-            Vec::new()
-        };
+        self.header_hover = self.header_hit(self.cursor);
+        self.update_cursor();
 
         let rects = self.pane_rects.clone();
         for (pane, rect) in rects {
@@ -675,13 +687,72 @@ impl State {
         Some((*pane, x, y))
     }
 
-    fn tab_at(&self, position: PhysicalPosition<f64>) -> Option<usize> {
-        if position.y >= self.strip_height as f64 {
+    fn header_hit(&self, position: PhysicalPosition<f64>) -> Option<HeaderHit> {
+        self.header_layout.hit(position.x, position.y)
+    }
+
+    /// The edge under `position`, when the window can be resized from there.
+    ///
+    /// The window has no native frame, so DefWindowProc reports `HTCLIENT`
+    /// everywhere and the edges need their own band.
+    fn resize_direction(&self, position: PhysicalPosition<f64>) -> Option<ResizeDirection> {
+        if self.window.is_maximized() {
             return None;
         }
-        self.tab_rects
-            .iter()
-            .position(|rect| rect.contains(position.x, position.y))
+        let size = self.window.inner_size();
+        let band = (5.0 * self.ui.scale() as f64).round().max(4.0);
+        edge_at(position.x, position.y, size.width, size.height, band)
+    }
+
+    fn update_cursor(&mut self) {
+        let icon = match self.resize_direction(self.cursor) {
+            Some(direction) => resize_cursor(direction),
+            None => cursor_icon(self.header_hover),
+        };
+        if icon != self.cursor_icon {
+            self.window.set_cursor(icon);
+            self.cursor_icon = icon;
+        }
+    }
+
+    fn caption(&mut self, button: CaptionButton) {
+        match button {
+            CaptionButton::Minimize => self.window.set_minimized(true),
+            CaptionButton::Maximize => {
+                let maximized = self.window.is_maximized();
+                self.window.set_maximized(!maximized);
+                self.refresh();
+            }
+            CaptionButton::Close => {
+                if self.request_close() {
+                    self.quit = true;
+                }
+            }
+        }
+    }
+
+    /// Ask before closing the window while a child is still running.
+    fn request_close(&self) -> bool {
+        if !self.config.confirm_close_surface {
+            return true;
+        }
+        let live = self.surfaces.values().any(|surface| !surface.exited);
+        !live || dialog::confirm_close()
+    }
+
+    fn drag_header(&mut self) {
+        let now = Instant::now();
+        let double_click = is_double_click(self.header_click, now, self.cursor);
+        self.header_click = Some((now, self.cursor));
+        if double_click {
+            let maximized = self.window.is_maximized();
+            self.window.set_maximized(!maximized);
+            self.refresh();
+            return;
+        }
+        if let Err(err) = self.window.drag_window() {
+            eprintln!("tking: {err}");
+        }
     }
 
     fn activate_tab(&mut self, index: usize) {
@@ -694,6 +765,17 @@ impl State {
 
     fn cursor_moved(&mut self, position: PhysicalPosition<f64>) {
         self.cursor = position;
+        let hover = if self.resize_direction(position).is_some() {
+            None
+        } else {
+            self.header_hit(position)
+        };
+        let hover_changed = hover != self.header_hover;
+        self.header_hover = hover;
+        self.update_cursor();
+        if hover_changed {
+            self.refresh();
+        }
         if !self.dragging {
             return;
         }
@@ -723,9 +805,34 @@ impl State {
     fn mouse_left(&mut self, press: ElementState) {
         match press {
             ElementState::Pressed => {
-                if let Some(index) = self.tab_at(self.cursor) {
-                    self.activate_tab(index);
+                if let Some(direction) = self.resize_direction(self.cursor) {
+                    if let Err(err) = self.window.drag_resize_window(direction) {
+                        eprintln!("tking: {err}");
+                    }
                     return;
+                }
+                match self.header_hit(self.cursor) {
+                    Some(HeaderHit::Tab(index)) => {
+                        self.activate_tab(index);
+                        return;
+                    }
+                    Some(HeaderHit::CloseTab(index)) => {
+                        self.close_tab(index);
+                        return;
+                    }
+                    Some(HeaderHit::NewTab) => {
+                        self.new_tab();
+                        return;
+                    }
+                    Some(HeaderHit::Caption(button)) => {
+                        self.caption(button);
+                        return;
+                    }
+                    Some(HeaderHit::Drag) => {
+                        self.drag_header();
+                        return;
+                    }
+                    None => {}
                 }
                 let Some((pane, x, y)) = self.pane_at(self.cursor) else {
                     return;
@@ -771,7 +878,8 @@ impl State {
 
     fn mouse_middle(&mut self, press: ElementState) {
         if press == ElementState::Pressed
-            && let Some(index) = self.tab_at(self.cursor)
+            && let Some(HeaderHit::Tab(index) | HeaderHit::CloseTab(index)) =
+                self.header_hit(self.cursor)
         {
             self.close_tab(index);
         }
@@ -922,10 +1030,13 @@ impl State {
         let titles: Vec<String> = (0..self.workspace.tab_count())
             .map(|index| self.tab_title(index))
             .collect();
-        let tabs = (titles.len() > 1).then(|| TabStrip {
+        let header = Header {
             titles: &titles,
             active: self.workspace.active_index(),
-        });
+            hover: self.header_hover,
+            maximized: self.window.is_maximized(),
+            focused: self.focused,
+        };
 
         let scene = {
             let focused = self.workspace.focused_pane();
@@ -945,7 +1056,7 @@ impl State {
                 width: size.width,
                 height: size.height,
                 panes,
-                tabs,
+                header: Some(header),
             };
             match self.ui.build_frame(&mut frame) {
                 Ok(scene) => scene,
@@ -1021,6 +1132,58 @@ impl State {
     }
 }
 
+/// Which window edge `(x, y)` is within `band` pixels of, for resizing.
+fn edge_at(x: f64, y: f64, width: u32, height: u32, band: f64) -> Option<ResizeDirection> {
+    let width = width as f64;
+    let height = height as f64;
+    let left = x < band;
+    let right = x >= width - band;
+    let top = y < band;
+    let bottom = y >= height - band;
+    match (left, right, top, bottom) {
+        (true, _, true, _) => Some(ResizeDirection::NorthWest),
+        (true, _, _, true) => Some(ResizeDirection::SouthWest),
+        (_, true, true, _) => Some(ResizeDirection::NorthEast),
+        (_, true, _, true) => Some(ResizeDirection::SouthEast),
+        (true, ..) => Some(ResizeDirection::West),
+        (_, true, ..) => Some(ResizeDirection::East),
+        (_, _, true, _) => Some(ResizeDirection::North),
+        (_, _, _, true) => Some(ResizeDirection::South),
+        _ => None,
+    }
+}
+
+/// Whether `position` is the second press of a double click on the header.
+fn is_double_click(
+    previous: Option<(Instant, PhysicalPosition<f64>)>,
+    now: Instant,
+    position: PhysicalPosition<f64>,
+) -> bool {
+    previous.is_some_and(|(at, last)| {
+        now.duration_since(at) < Duration::from_millis(400)
+            && (last.x - position.x).abs() < 4.0
+            && (last.y - position.y).abs() < 4.0
+    })
+}
+
+/// The pointer shape over a clickable part of the header.
+fn cursor_icon(hover: Option<HeaderHit>) -> CursorIcon {
+    match hover {
+        Some(HeaderHit::Tab(_) | HeaderHit::CloseTab(_) | HeaderHit::NewTab) => CursorIcon::Pointer,
+        _ => CursorIcon::Default,
+    }
+}
+
+/// The pointer shape for resizing from a window edge.
+fn resize_cursor(direction: ResizeDirection) -> CursorIcon {
+    match direction {
+        ResizeDirection::East | ResizeDirection::West => CursorIcon::EwResize,
+        ResizeDirection::North | ResizeDirection::South => CursorIcon::NsResize,
+        ResizeDirection::NorthEast | ResizeDirection::SouthWest => CursorIcon::NeswResize,
+        ResizeDirection::NorthWest | ResizeDirection::SouthEast => CursorIcon::NwseResize,
+    }
+}
+
 /// The shell to launch: the configured command, else PowerShell.
 fn shell_command(config: &Config) -> CommandSpec {
     let mut spec = config.command.clone().unwrap_or_else(|| CommandSpec {
@@ -1092,5 +1255,57 @@ mod tests {
         let spec = shell_command(&config);
         assert_eq!(spec.program, "pwsh");
         assert_eq!(spec.args, ["-NoLogo"]);
+    }
+
+    #[test]
+    fn the_edges_of_a_frameless_window_resize_it() {
+        let band = 5.0;
+        assert_eq!(
+            edge_at(1.0, 100.0, 800, 600, band),
+            Some(ResizeDirection::West)
+        );
+        assert_eq!(
+            edge_at(798.0, 100.0, 800, 600, band),
+            Some(ResizeDirection::East)
+        );
+        assert_eq!(
+            edge_at(400.0, 1.0, 800, 600, band),
+            Some(ResizeDirection::North)
+        );
+        assert_eq!(
+            edge_at(400.0, 598.0, 800, 600, band),
+            Some(ResizeDirection::South)
+        );
+        assert_eq!(
+            edge_at(1.0, 1.0, 800, 600, band),
+            Some(ResizeDirection::NorthWest)
+        );
+        assert_eq!(
+            edge_at(798.0, 598.0, 800, 600, band),
+            Some(ResizeDirection::SouthEast)
+        );
+        assert_eq!(edge_at(400.0, 300.0, 800, 600, band), None);
+    }
+
+    #[test]
+    fn a_second_header_press_within_the_threshold_maximizes() {
+        let now = Instant::now();
+        let at = PhysicalPosition::new(120.0, 18.0);
+        assert!(is_double_click(
+            Some((now, at)),
+            now + Duration::from_millis(120),
+            at
+        ));
+        assert!(!is_double_click(
+            Some((now, at)),
+            now + Duration::from_millis(900),
+            at
+        ));
+        assert!(!is_double_click(
+            Some((now, at)),
+            now + Duration::from_millis(120),
+            PhysicalPosition::new(400.0, 18.0)
+        ));
+        assert!(!is_double_click(None, now, at));
     }
 }

@@ -76,6 +76,11 @@ and a tab strip above them (`crates/ui::frame`), Ghostty-compatible tab and
 split actions, and a close policy that confirms before killing a running
 child — see ADR 0014 and `docs/plans/m9.md`.
 
+M9 also closed the window chrome: the window is frameless, and the tabs, the
+new-tab button and the minimize/maximize/close controls share one 36 px
+header, with the app owning drag, edge resize and double-click gestures — see
+ADR 0015.
+
 ## Backlog
 
 - **macOS (was M7)** — Metal renderer, CoreText font discovery, `.app`
