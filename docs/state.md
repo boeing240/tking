@@ -26,10 +26,10 @@ terminal emulator in Rust on `libghostty-vt`. Windows first, macOS/Linux later.
 
 ## In progress
 
-- M1: `vt-sys` currently covers terminal basics, grid cells (codepoint, wide,
-  has_text), render-state rows/cells text, background color. Missing: style
-  structs (`GhosttyStyle`), fg/bg per cell, cursor data, key/mouse/paste
-  encoders, terminal callbacks (write_pty, bell, title_changed).
+- M1, nothing started yet. `vt-sys` covers terminal basics, grid cells
+  (codepoint, wide, has_text), render-state rows/cells text, background color.
+  Missing: style structs (`GhosttyStyle`), fg/bg per cell, cursor data,
+  key/mouse/paste encoders, terminal callbacks (write_pty, bell, title_changed).
 
 ## Next step
 
@@ -59,6 +59,8 @@ M1: bind the input side — `ghostty_key_encoder_*`, `ghostty_mouse_encoder_*`,
   reinstall properly before the temp dir is cleared.
 - `libghostty-vt` public API is the VT core only; windows/tabs/splits/fonts/
   rendering/config application are ours.
+- `docs/state.md` was written mid-session; no code changed after the M0
+  commit `7046b24`.
 
 ## Files touched
 
