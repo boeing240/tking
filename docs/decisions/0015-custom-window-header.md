@@ -36,9 +36,12 @@ at 13%, hovered tabs at 20%. The active tab is the terminal background with
 rounded top corners (6 px), so its color alone marks it and it merges with the
 pane below; tabs are separated by even 2 px gaps, with no accent stripe and no
 separator lines. The close button is a vector `×` on the active and
-the hovered tab, the window controls are vector glyphs (a dash, a square or two
-overlapping squares when maximized, a `×`) that turn red on hover as on
-Windows, and the whole header dims its text when the window loses focus.
+the hovered tab, centred on the header row so it lines up with the `+`
+button and the window controls, drawn 2 px thick; the window's own `×`
+uses the same stroke, the window controls are vector glyphs (a dash, a
+square or two overlapping squares when maximized, a `×`) that turn red on
+hover as on Windows, and the whole header dims its text when the window
+loses focus.
 
 **Input.** Every point of a frameless winit window answers `HTCLIENT`, so the
 app owns the window gestures: the outer `5 * scale` px start

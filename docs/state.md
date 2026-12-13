@@ -254,6 +254,11 @@ milestones after it are in `docs/plans/ghostty-parity.md`.
     top and the separator lines between tabs are gone, leaving even 2 px gaps.
     Verified by window captures with three tabs (each position active) and a
     hovered inactive tab.
+  - Tab close marks: the `×` of a tab is centred on the header row instead of
+    inside the tab box, which put it 2 px below the `+` button and the window
+    controls; it is drawn 8 px across with a 2 px stroke, and the window's
+    own `×` takes the same stroke at 10 px. A regression test pins the close
+    box to the header middle.
   - Released as `v0.5.0` from a tag push (run 49030977077, CI run
     49030965851): `sha256sum -c` passes on the downloaded zip and setup exe,
     the unpacked exe reports PE subsystem 2 and `tking 0.5.0`, and it opens
