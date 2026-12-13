@@ -259,6 +259,11 @@ milestones after it are in `docs/plans/ghostty-parity.md`.
     the unpacked exe reports PE subsystem 2 and `tking 0.5.0`, and it opens
     one window that draws the header, adds tabs from `+`, maximizes from its
     own control and exits from its own close control.
+  - Released as `v0.5.1` from a tag push (run 49076788831, CI run
+    49076780520): `sha256sum -c` passes on the downloaded zip and setup exe,
+    the unpacked exe reports PE subsystem 2 and `tking 0.5.1`, and the window
+    capture of the released build shows the color-only active tab with even
+    gaps and no separators.
 
 ## In progress
 
