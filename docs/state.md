@@ -90,14 +90,11 @@ is history, is in `docs/history.md`.
   (~20 ms per frame under RDP). See ADR 0013.
 - `GlyphAtlas` coordinates are only valid for the generation that produced
   them; `Ui` bumps `atlas_generation` on insert, clear and DPI change.
-- A scene paints in layers, not in push order: the backend draws every base
-  solid, then every base glyph, so a panel pushed after a pane covers its cell
-  backgrounds but not its text. Anything that must cover text (the find bar
-  today) calls `Scene::begin_overlay` first; forgetting it makes the panel
-  look translucent over whatever text sits under it.
-- `cargo build --release` builds only the workspace's `default-members`
-  (libraries); the window comes from `cargo build --release -p tking-app`, and
-  a stale `target/release/tking.exe` will happily show an old frame.
+- A scene paints in layers, not in push order: every base solid, then every
+  base glyph. Anything that must cover text (the find bar) calls
+  `Scene::begin_overlay` first, or it looks translucent over that text.
+- `cargo build --release` builds only the libraries; the window comes from
+  `-p tking-app`, and a stale `target/release/tking.exe` shows an old frame.
 
 ### Search, links and clipboard
 
@@ -122,7 +119,7 @@ is history, is in `docs/history.md`.
 
 - `KeyInput.unshifted` must come from `key_without_modifiers()`; without it
   the Kitty encoder drops a modified key that carries no text (Ctrl+D).
-- Empty cells have codepoint 0 — use `GHOSTTY_CELL_DATA_HAS_TEXT`; a wide
+- Empty cells have no text (the graphemes buffer reports length 0); a wide
   character's trailing cell is empty, so style runs break there.
 - `ghostty_tracked_grid_ref_snapshot(ref, out)` takes **no terminal**; a drag
   anchor must be tracked, because plain refs die on the next mutating call.
