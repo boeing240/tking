@@ -1,9 +1,8 @@
 # State
 
 > The current position, and the only file read at session start. Evidence
-> (run ids, measurements, checksums, screenshots) lives in `docs/history.md`
-> and is read by offset on demand. Keep this file under 10 KB: if it grows,
-> move evidence out, never the next step.
+> (run ids, measurements, screenshots) lives in `docs/history.md`, read by
+> offset on demand. Keep this file under 10 KB; the next step never moves out.
 > Last updated: 2026-12-13
 
 ## Goal
