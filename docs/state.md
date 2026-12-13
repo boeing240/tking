@@ -15,20 +15,22 @@ and grapheme clusters, Kitty graphics. Plan: `docs/plans/m12.md`. Gap list:
 ## Now
 
 - M11 shipped as `0.7.1` (ADR 0018).
-- M12 steps 1–5 done: `FontStack` loads four styles per family plus a
+- M12 steps 1–6 done: `FontStack` loads four styles per family plus a
   fallback chain and synthesizes a missing bold (embolden) or italic (12°
   shear) face; the atlas is keyed by `(face, glyph)`, colour glyphs go to an
   RGBA atlas with its own shader, `font-family`/`font-feature` are
   configurable, and a cell carries its grapheme cluster with the clusters
   the core splits (emoji modifier, ZWJ) joined back in the run builder.
-  Glyphs are placed by grid column. Verified in the window: bold/italic
-  faces, colour emoji, one skin-toned thumbs up, joined arrows.
-- Next step: M12 step 6 — Kitty graphics: `ImagePlacement` from
-  `render::images()`, `Session::images()`, image quads between solids and
-  glyphs, texture cache by `(image_id, generation)`.
+  Glyphs are placed by grid column. Kitty graphics images are decoded,
+  cached by `(id, generation)` and drawn in three layers;
+  `kitty-image-protocol = disabled` turns the protocol off.
+- Next step: M12 step 7 — documentation, version `0.8.0`, tag and a GitHub
+  release whose notes list the new typography and image work.
 - Live pitfalls: the vendored libghostty-vt applies GB9 only (extend and ZWJ
   attach leftwards); Segoe UI Emoji has no flag glyph, so regional
-  indicators stay separate and read "R U".
+  indicators stay separate and read "R U"; ConPTY drops kitty APC/DCS on
+  Windows 11 23H2 and earlier, so images only arrive on 24H2+ (the render
+  path is proven by the offscreen test).
 - Last release: `v0.7.1` (2026-12-13), release run green.
 
 ## Milestones

@@ -51,9 +51,42 @@ pub struct StyledCell {
     pub bg: Option<Rgb>,
 }
 
+/// One Kitty graphics placement from the last update.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ImagePlacement {
+    /// Image id inside the Kitty graphics storage.
+    pub image_id: u32,
+    /// Changes whenever the image's pixels change; the texture cache key.
+    pub generation: u64,
+    /// Where the image draws relative to the text.
+    pub layer: GhosttyImageLayer,
+    /// Order inside the layer, lowest first.
+    pub z: i32,
+    /// Column of the top-left cell; negative when the image starts to the
+    /// left of the viewport.
+    pub viewport_col: i32,
+    /// Row of the top-left cell; negative when it starts above the viewport.
+    pub viewport_row: i32,
+    /// Cells the placement covers.
+    pub grid_cols: u32,
+    pub grid_rows: u32,
+    /// Offset from the top-left cell's corner, in pixels.
+    pub cell_offset_x: u32,
+    pub cell_offset_y: u32,
+    /// Size to draw at, in pixels.
+    pub pixel_width: u32,
+    pub pixel_height: u32,
+    /// The part of the image to draw, in image pixels.
+    pub source_x: u32,
+    pub source_y: u32,
+    pub source_width: u32,
+    pub source_height: u32,
+}
+
 /// Owned render state: a snapshot of the terminal for drawing.
 pub struct RenderState {
     handle: GhosttyRenderState,
+    images: GhosttyRenderStateImageIterator,
 }
 
 impl RenderState {
@@ -70,7 +103,13 @@ impl RenderState {
                 context: "ghostty_render_state_new returned a null handle",
             });
         }
-        Ok(RenderState { handle })
+        let mut images: GhosttyRenderStateImageIterator = std::ptr::null_mut();
+        check(
+            // SAFETY: null allocator, valid out pointer.
+            unsafe { ghostty_render_state_image_iterator_new(std::ptr::null(), &mut images) },
+            "ghostty_render_state_image_iterator_new",
+        )?;
+        Ok(RenderState { handle, images })
     }
 
     /// Refresh the snapshot from the terminal.
@@ -102,6 +141,105 @@ impl RenderState {
     /// Whether anything changed since the last [`RenderState::clean`].
     pub fn dirty(&self) -> Result<bool> {
         self.get(GhosttyRenderStateData::Dirty, false)
+    }
+
+    /// Every image placement the last update reported, unsorted.
+    ///
+    /// Draw them by `layer`, then by `z`, lowest first.
+    pub fn images(&mut self) -> Result<Vec<ImagePlacement>> {
+        check(
+            // SAFETY: the iterator is ours and the state is valid.
+            unsafe {
+                ghostty_render_state_get(
+                    self.handle,
+                    GhosttyRenderStateData::ImageIterator,
+                    (&mut self.images as *mut GhosttyRenderStateImageIterator).cast(),
+                )
+            },
+            "ghostty_render_state_get(ImageIterator)",
+        )?;
+        let mut placements = Vec::new();
+        // SAFETY: filled above from a valid render state.
+        while unsafe { ghostty_render_state_image_iterator_next(self.images) } {
+            placements.push(self.read_placement()?);
+        }
+        Ok(placements)
+    }
+
+    /// Changes whenever the last update moved, added or dropped a
+    /// placement; compare it to know a frame with images must be redrawn.
+    pub fn placements_generation(&self) -> Result<u64> {
+        self.get(GhosttyRenderStateData::ImagePlacementsGeneration, 0u64)
+    }
+
+    fn read_placement(&self) -> Result<ImagePlacement> {
+        let read = |data: GhosttyRenderStateImageData, init: u32| -> Result<u32> {
+            let mut out = init;
+            check(
+                // SAFETY: `u32` matches every integer field we read here.
+                unsafe {
+                    ghostty_render_state_image_get(self.images, data, (&mut out as *mut u32).cast())
+                },
+                "ghostty_render_state_image_get",
+            )?;
+            Ok(out)
+        };
+        let mut generation: u64 = 0;
+        check(
+            // SAFETY: generation is a uint64_t.
+            unsafe {
+                ghostty_render_state_image_get(
+                    self.images,
+                    GhosttyRenderStateImageData::ImageGeneration,
+                    (&mut generation as *mut u64).cast(),
+                )
+            },
+            "ghostty_render_state_image_get(ImageGeneration)",
+        )?;
+        let mut layer: GhosttyImageLayer = GhosttyImageLayer::BelowText;
+        check(
+            // SAFETY: layer is a GhosttyImageLayer.
+            unsafe {
+                ghostty_render_state_image_get(
+                    self.images,
+                    GhosttyRenderStateImageData::Layer,
+                    (&mut layer as *mut GhosttyImageLayer).cast(),
+                )
+            },
+            "ghostty_render_state_image_get(Layer)",
+        )?;
+        let mut z: i32 = 0;
+        check(
+            // SAFETY: z is an int32_t.
+            unsafe {
+                ghostty_render_state_image_get(
+                    self.images,
+                    GhosttyRenderStateImageData::Z,
+                    (&mut z as *mut i32).cast(),
+                )
+            },
+            "ghostty_render_state_image_get(Z)",
+        )?;
+        let viewport_col = read(GhosttyRenderStateImageData::ViewportCol, 0)? as i32;
+        let viewport_row = read(GhosttyRenderStateImageData::ViewportRow, 0)? as i32;
+        Ok(ImagePlacement {
+            image_id: read(GhosttyRenderStateImageData::ImageId, 0)?,
+            generation,
+            layer,
+            z,
+            viewport_col,
+            viewport_row,
+            grid_cols: read(GhosttyRenderStateImageData::GridCols, 0)?,
+            grid_rows: read(GhosttyRenderStateImageData::GridRows, 0)?,
+            cell_offset_x: read(GhosttyRenderStateImageData::CellOffsetX, 0)?,
+            cell_offset_y: read(GhosttyRenderStateImageData::CellOffsetY, 0)?,
+            pixel_width: read(GhosttyRenderStateImageData::PixelWidth, 0)?,
+            pixel_height: read(GhosttyRenderStateImageData::PixelHeight, 0)?,
+            source_x: read(GhosttyRenderStateImageData::SourceX, 0)?,
+            source_y: read(GhosttyRenderStateImageData::SourceY, 0)?,
+            source_width: read(GhosttyRenderStateImageData::SourceWidth, 0)?,
+            source_height: read(GhosttyRenderStateImageData::SourceHeight, 0)?,
+        })
     }
 
     /// Cursor color set by the terminal, or `None` for the default.
@@ -552,8 +690,11 @@ impl StyleColor {
 
 impl Drop for RenderState {
     fn drop(&mut self) {
-        // SAFETY: we own the handle and free it exactly once.
-        unsafe { ghostty_render_state_free(self.handle) }
+        // SAFETY: we own both handles and free each exactly once.
+        unsafe {
+            ghostty_render_state_image_iterator_free(self.images);
+            ghostty_render_state_free(self.handle);
+        }
     }
 }
 

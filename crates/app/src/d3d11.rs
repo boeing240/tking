@@ -5,9 +5,11 @@
 //! target, `Renderer` owns the device and pipelines and is also usable with
 //! an offscreen texture (the renderer test does that).
 
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 
-use tking_ui::{GlyphQuad, Scene, SolidQuad, Ui};
+use tking_ui::{GlyphQuad, ImageQuad, Scene, SolidQuad, Ui};
+use tking_vt_sys::GhosttyImageLayer;
 use windows::Win32::Foundation::{BOOL, HMODULE, HWND};
 use windows::Win32::Graphics::Direct3D::Fxc::D3DCompile;
 use windows::Win32::Graphics::Direct3D::*;
@@ -141,6 +143,15 @@ struct AtlasTexture {
     size: u32,
 }
 
+/// One uploaded image, keyed by `(image_id, generation)` in the renderer.
+struct ImageTexture {
+    #[allow(dead_code)]
+    texture: ID3D11Texture2D,
+    view: ID3D11ShaderResourceView,
+    width: u32,
+    height: u32,
+}
+
 /// Device, pipelines and the atlas; draw into any render target view.
 pub struct Renderer {
     device: ID3D11Device,
@@ -159,6 +170,7 @@ pub struct Renderer {
     raster: ID3D11RasterizerState,
     atlas: Option<AtlasTexture>,
     color_atlas: Option<AtlasTexture>,
+    images: HashMap<(u32, u64), ImageTexture>,
     atlas_generation: Option<u64>,
 }
 
@@ -247,6 +259,7 @@ impl Renderer {
             raster,
             atlas: None,
             color_atlas: None,
+            images: HashMap::new(),
             atlas_generation: None,
         })
     }
@@ -274,6 +287,8 @@ impl Renderer {
             return Ok(());
         }
         self.sync_atlas(ui)?;
+        self.sync_images(ui, scene)?;
+        let image_batches = build_images(&scene.images, &self.images, width, height);
 
         let atlas_size = self.atlas.as_ref().map_or(1.0, |atlas| atlas.size as f32);
         let (solid_split, glyph_split) = scene.overlay.map_or(
@@ -330,7 +345,12 @@ impl Renderer {
                 .IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
             self.context.ClearRenderTargetView(target, &clear);
 
-            for (solid_vertices, glyph_vertices, color_vertices) in &batches {
+            for (index, (solid_vertices, glyph_vertices, color_vertices)) in
+                batches.iter().enumerate()
+            {
+                if index == 0 {
+                    self.draw_images(&image_batches, GhosttyImageLayer::BelowBackground)?;
+                }
                 if !solid_vertices.is_empty() {
                     self.solid_buffer
                         .upload(&self.device, &self.context, solid_vertices)?;
@@ -340,6 +360,10 @@ impl Renderer {
                     self.context.VSSetShader(Some(&self.solid_vs), None);
                     self.context.PSSetShader(Some(&self.solid_ps), None);
                     self.context.Draw(solid_vertices.len() as u32, 0);
+                }
+
+                if index == 0 {
+                    self.draw_images(&image_batches, GhosttyImageLayer::BelowText)?;
                 }
 
                 if !glyph_vertices.is_empty() {
@@ -377,6 +401,10 @@ impl Renderer {
                         .PSSetSamplers(0, Some(&[Some(self.sampler.clone())]));
                     self.context.Draw(color_vertices.len() as u32, 0);
                 }
+
+                if index == 0 {
+                    self.draw_images(&image_batches, GhosttyImageLayer::AboveText)?;
+                }
             }
         }
         Ok(())
@@ -399,6 +427,64 @@ impl Renderer {
             refresh,
         )?;
         self.atlas_generation = Some(ui.atlas_generation());
+        Ok(())
+    }
+
+    /// Upload the images the scene references and drop the ones it doesn't.
+    fn sync_images(&mut self, ui: &Ui, scene: &Scene) -> Result<(), GpuError> {
+        let mut shown: HashSet<(u32, u64)> = HashSet::new();
+        for quad in &scene.images {
+            let key = (quad.image_id, quad.generation);
+            if !shown.insert(key) || self.images.contains_key(&key) {
+                continue;
+            }
+            let Some(image) = ui.image_pixels(quad.image_id, quad.generation) else {
+                continue;
+            };
+            let (texture, view) = create_image_texture(&self.device, image)?;
+            self.images.insert(
+                key,
+                ImageTexture {
+                    texture,
+                    view,
+                    width: image.width,
+                    height: image.height,
+                },
+            );
+        }
+        self.images.retain(|key, _| shown.contains(key));
+        Ok(())
+    }
+
+    /// Draw every image batch of one layer.
+    fn draw_images(
+        &mut self,
+        batches: &[(GhosttyImageLayer, (u32, u64), Vec<GlyphVertex>)],
+        layer: GhosttyImageLayer,
+    ) -> Result<(), GpuError> {
+        for (batch_layer, key, vertices) in batches {
+            if *batch_layer != layer || vertices.is_empty() {
+                continue;
+            }
+            let Some(texture) = self.images.get(key) else {
+                continue;
+            };
+            self.glyph_buffer
+                .upload(&self.device, &self.context, vertices)?;
+            unsafe {
+                self.context
+                    .OMSetBlendState(Some(&self.blend), None, 0xFFFF_FFFF);
+                self.context.IASetInputLayout(Some(&self.glyph_layout));
+                bind_vertex_buffer(&self.context, &self.glyph_buffer, size_of::<GlyphVertex>());
+                self.context.VSSetShader(Some(&self.glyph_vs), None);
+                self.context.PSSetShader(Some(&self.color_ps), None);
+                self.context
+                    .PSSetShaderResources(0, Some(&[Some(texture.view.clone())]));
+                self.context
+                    .PSSetSamplers(0, Some(&[Some(self.sampler.clone())]));
+                self.context.Draw(vertices.len() as u32, 0);
+            }
+        }
         Ok(())
     }
 }
@@ -756,6 +842,95 @@ fn create_raster(device: &ID3D11Device) -> Result<ID3D11RasterizerState, GpuErro
     unsafe { device.CreateRasterizerState(&desc, Some(&mut raster)) }
         .map_err(|err| hresult("CreateRasterizerState", err))?;
     raster.ok_or_else(|| GpuError::Windows("no rasterizer state".into()))
+}
+
+fn build_images(
+    quads: &[ImageQuad],
+    textures: &HashMap<(u32, u64), ImageTexture>,
+    width: u32,
+    height: u32,
+) -> Vec<(GhosttyImageLayer, (u32, u64), Vec<GlyphVertex>)> {
+    let mut batches: Vec<(GhosttyImageLayer, (u32, u64), Vec<GlyphVertex>)> = Vec::new();
+    for quad in quads {
+        let key = (quad.image_id, quad.generation);
+        let Some(texture) = textures.get(&key) else {
+            continue;
+        };
+        if texture.width == 0 || texture.height == 0 {
+            continue;
+        }
+        let [sx, sy, sw, sh] = quad.source;
+        let u0 = sx as f32 / texture.width as f32;
+        let v0 = sy as f32 / texture.height as f32;
+        let u1 = (sx + sw) as f32 / texture.width as f32;
+        let v1 = (sy + sh) as f32 / texture.height as f32;
+        let slot = batches
+            .iter_mut()
+            .find(|(layer, batch_key, _)| *layer == quad.layer && *batch_key == key);
+        let vertices = match slot {
+            Some((_, _, vertices)) => vertices,
+            None => {
+                batches.push((quad.layer, key, Vec::new()));
+                &mut batches.last_mut().expect("just pushed a batch").2
+            }
+        };
+        push_quad(
+            vertices,
+            width,
+            height,
+            quad.x,
+            quad.y,
+            quad.width,
+            quad.height,
+            |x, y, right, bottom| GlyphVertex {
+                x,
+                y,
+                u: if right { u1 } else { u0 },
+                v: if bottom { v1 } else { v0 },
+                r: 1.0,
+                g: 1.0,
+                b: 1.0,
+                a: 1.0,
+            },
+        );
+    }
+    batches
+}
+
+fn create_image_texture(
+    device: &ID3D11Device,
+    image: &tking_vt_sys::Image,
+) -> Result<(ID3D11Texture2D, ID3D11ShaderResourceView), GpuError> {
+    let desc = D3D11_TEXTURE2D_DESC {
+        Width: image.width,
+        Height: image.height,
+        MipLevels: 1,
+        ArraySize: 1,
+        Format: DXGI_FORMAT_R8G8B8A8_UNORM,
+        SampleDesc: DXGI_SAMPLE_DESC {
+            Count: 1,
+            Quality: 0,
+        },
+        Usage: D3D11_USAGE_DEFAULT,
+        BindFlags: D3D11_BIND_SHADER_RESOURCE.0 as u32,
+        CPUAccessFlags: 0,
+        MiscFlags: 0,
+    };
+    let pitch = image.width * 4;
+    let data = D3D11_SUBRESOURCE_DATA {
+        pSysMem: image.rgba.as_ptr().cast(),
+        SysMemPitch: pitch,
+        SysMemSlicePitch: pitch * image.height,
+    };
+    let mut texture = None;
+    unsafe { device.CreateTexture2D(&desc, Some(&data), Some(&mut texture)) }
+        .map_err(|err| hresult("CreateTexture2D", err))?;
+    let texture = texture.ok_or_else(|| GpuError::Windows("no image texture".into()))?;
+    let mut view = None;
+    unsafe { device.CreateShaderResourceView(&texture, None, Some(&mut view)) }
+        .map_err(|err| hresult("CreateShaderResourceView", err))?;
+    let view = view.ok_or_else(|| GpuError::Windows("no image view".into()))?;
+    Ok((texture, view))
 }
 
 fn create_atlas(

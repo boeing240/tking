@@ -130,6 +130,8 @@ pub struct Config {
     pub clipboard_read: Access,
     /// Whether programs may write the clipboard with OSC 52.
     pub clipboard_write: Access,
+    /// Whether Kitty graphics images are stored and drawn.
+    pub kitty_graphics: bool,
     /// Load the PowerShell shell integration on start.
     pub shell_integration: bool,
     /// Show OSC 9/777 desktop notifications.
@@ -173,6 +175,7 @@ impl Default for Config {
             confirm_close_surface: true,
             clipboard_read: ClipboardPolicy::default().read,
             clipboard_write: ClipboardPolicy::default().write,
+            kitty_graphics: true,
             shell_integration: true,
             desktop_notifications: true,
             progress_style: true,
@@ -271,6 +274,9 @@ impl Config {
                     }
                     "clipboard-write" => {
                         parse_access(value).map(|access| config.clipboard_write = access)
+                    }
+                    "kitty-image-protocol" => {
+                        parse_kitty_image_protocol(value).map(|on| config.kitty_graphics = on)
                     }
                     "shell-integration" => {
                         parse_bool(value).map(|enabled| config.shell_integration = enabled)
@@ -644,6 +650,14 @@ fn parse_access(value: &str) -> Result<Access, String> {
     }
 }
 
+fn parse_kitty_image_protocol(value: &str) -> Result<bool, String> {
+    match value {
+        "detect" | "enabled" => Ok(true),
+        "disabled" => Ok(false),
+        other => Err(format!("`{other}` is not detect, enabled or disabled")),
+    }
+}
+
 fn parse_bell(value: &str) -> Result<bool, String> {
     match value {
         "audible" => Ok(true),
@@ -964,6 +978,23 @@ mod tests {
         assert!(!config.clipboard_write.is_allowed());
 
         let (_, errors) = Config::parse("clipboard-read = ask\n");
+        assert_eq!(errors.len(), 1, "{errors:?}");
+    }
+
+    #[test]
+    fn kitty_image_protocol_parses_and_can_be_disabled() {
+        let config = Config::default();
+        assert!(config.kitty_graphics);
+
+        let (config, errors) = Config::parse("kitty-image-protocol = disabled\n");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert!(!config.kitty_graphics);
+
+        let (config, errors) = Config::parse("kitty-image-protocol = detect\n");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert!(config.kitty_graphics);
+
+        let (_, errors) = Config::parse("kitty-image-protocol = sometimes\n");
         assert_eq!(errors.len(), 1, "{errors:?}");
     }
 

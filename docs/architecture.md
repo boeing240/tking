@@ -98,7 +98,12 @@
    glyphs — so the find bar calls `Scene::begin_overlay` and everything it
    pushes afterwards paints above the grid text it covers.
 5. `crates/app` uploads the atlas when its version changes, maps the scene
-   into vertex buffers and presents the swap chain.
+   into vertex buffers and presents the swap chain. Kitty graphics images
+   travel the same way: the `Ui` caches decoded pixels by
+   `(image_id, generation)`, the scene carries image quads with their source
+   rect, and the backend keeps one RGBA texture per image, drawing the
+   below-background, below-text and above-text layers around the solids and
+   glyphs.
 6. Window events (keys, mouse, focus, paste) are encoded and written to the
    focused pane's PTY; actions (tabs, splits, paste, scroll, …) are handled by
    `crates/app` against the `Workspace`.

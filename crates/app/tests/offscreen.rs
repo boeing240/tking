@@ -29,6 +29,7 @@ fn solid_quads_reach_the_target_texture() {
         }],
         glyphs: Vec::new(),
         color_glyphs: Vec::new(),
+        images: Vec::new(),
         overlay: None,
         atlas_generation: ui.atlas_generation(),
     };
@@ -46,6 +47,34 @@ fn solid_quads_reach_the_target_texture() {
     .expect("read back");
     let center = ((HEIGHT / 2 * WIDTH + WIDTH / 2) * 4) as usize;
     assert_eq!(&pixels[center..center + 4], &[255, 0, 0, 255]);
+}
+
+#[test]
+fn a_kitty_image_reaches_the_target_texture() {
+    let mut renderer = Renderer::new().expect("a D3D11 device");
+    let mut ui = Ui::new(UiConfig::default()).expect("ui");
+    let mut session = Session::new(20, 4).expect("session");
+    session.resize(20, 4, 10, 20).expect("resize");
+    session.feed(b"\x1b[?25l\x1b_Ga=T,f=32,s=2,v=2,i=9;AP8A/wD/AP8A/wD/AP8A/w==\x1b\\");
+
+    let scene = ui.build(&mut session, 200, 100).expect("scene");
+    assert_eq!(scene.images.len(), 1, "the placement is one quad");
+    let quad = scene.images[0];
+
+    let texture = create_target_texture(renderer.device(), 200, 100).expect("texture");
+    let view = create_target_view(renderer.device(), &texture).expect("view");
+    renderer.draw(&view, 200, 100, &ui, &scene).expect("draw");
+    let pixels =
+        read_pixels(renderer.device(), renderer.context(), &texture, 200, 100).expect("read back");
+
+    let x = (quad.x + quad.width / 2.0) as u32;
+    let y = (quad.y + quad.height / 2.0) as u32;
+    let at = ((y * 200 + x) * 4) as usize;
+    assert_eq!(
+        &pixels[at..at + 4],
+        &[0, 255, 0, 255],
+        "the image's green reaches the target at ({x}, {y})"
+    );
 }
 
 #[test]

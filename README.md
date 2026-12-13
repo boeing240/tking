@@ -64,6 +64,7 @@ font-family-bold = Cascadia Code       # optional per-style overrides
 font-family-italic = Cascadia Code
 font-family-bold-italic = Cascadia Code
 font-feature = -calt           # liga/calt/clig are on; -tag turns one off
+kitty-image-protocol = detect  # detect, enabled or disabled
 font-size = 16
 window-padding-x = 8
 window-padding-y = 8
@@ -79,7 +80,10 @@ it; the terminal uses the first installed family, and a codepoint that family
 lacks falls through the rest of the list. A family with no bold or italic
 face gets a synthesized one. `font-feature` sets OpenType features on top of
 the built-in `liga`, `calt` and `clig`: `-calt` turns ligatures off, `+ss01`
-turns a stylistic set on, `zero=2` passes a value. The
+turns a stylistic set on, `zero=2` passes a value. `kitty-image-protocol`
+gates Kitty graphics images (`disabled` stores nothing). On Windows the
+images reach the terminal only where ConPTY forwards the program's control
+strings: Windows 11 24H2 and later. The
 window frame takes the theme colors too: border and header, with rounded
 corners on Windows 11. Changes apply at startup.
 

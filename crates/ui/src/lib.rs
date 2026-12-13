@@ -7,13 +7,15 @@
 pub mod frame;
 pub mod scene;
 
+use std::collections::{HashMap, HashSet};
 use std::fmt;
+use std::sync::Arc;
 
 pub use frame::{
     CaptionButton, FindBar, FindBarHit, FindBarLayout, Frame, Header, HeaderHit, HeaderLayout,
     PaneView, find_bar_layout, header_layout,
 };
-pub use scene::{GlyphQuad, Scene, SolidQuad};
+pub use scene::{GlyphQuad, ImageQuad, Scene, SolidQuad};
 
 use frame::{CLOSE_INSET, CLOSE_SIZE, TAB_RADIUS, TAB_TEXT_INSET, scaled};
 
@@ -23,7 +25,7 @@ use tking_font::{
     FontStyle, GlyphAtlas, GlyphContent, GlyphImage, GlyphKey, Rasterizer, Shaper,
 };
 use tking_vt_sys::{
-    CursorStyle, Error as VtError, GhosttySgrUnderline, Rgb, Style, StyleColor, StyledCell,
+    CursorStyle, Error as VtError, GhosttySgrUnderline, Image, Rgb, Style, StyleColor, StyledCell,
 };
 
 /// Why a scene could not be built.
@@ -143,6 +145,9 @@ pub struct Ui {
     header_height_logical: u32,
     header_height: u32,
     cursor_visible: bool,
+    /// Pixels of every image the last frame referenced, keyed by
+    /// `(image_id, generation)`.
+    images: HashMap<(u32, u64), Arc<Image>>,
 }
 
 impl Ui {
@@ -195,6 +200,7 @@ impl Ui {
             header_height_logical: config.header_height,
             header_height: physical_padding(config.header_height, scale),
             cursor_visible: true,
+            images: HashMap::new(),
         })
     }
 
@@ -246,6 +252,13 @@ impl Ui {
     /// Show or hide the cursor; the app hides it while blinking.
     pub fn set_cursor_visible(&mut self, visible: bool) {
         self.cursor_visible = visible;
+    }
+
+    /// Pixels of an image the last scene referenced.
+    pub fn image_pixels(&self, image_id: u32, generation: u64) -> Option<&Image> {
+        self.images
+            .get(&(image_id, generation))
+            .map(|image| image.as_ref())
     }
 
     /// Reload the font for a new DPI scale, discarding the atlas.
@@ -351,6 +364,7 @@ impl Ui {
                 solids: Vec::new(),
                 glyphs: Vec::new(),
                 color_glyphs: Vec::new(),
+                images: Vec::new(),
                 overlay: None,
                 atlas_generation: self.atlas_generation,
             };
@@ -367,6 +381,13 @@ impl Ui {
                 scene.begin_overlay();
                 self.fill_find(&mut scene, find, &mut overflow);
             }
+            scene.images.sort_by_key(|quad| (quad.layer as i32, quad.z));
+            let shown: HashSet<(u32, u64)> = scene
+                .images
+                .iter()
+                .map(|quad| (quad.image_id, quad.generation))
+                .collect();
+            self.images.retain(|key, _| shown.contains(key));
             if !overflow || attempt == 1 {
                 return Ok(scene);
             }
@@ -392,17 +413,50 @@ impl Ui {
                 *slot = Some(mark.kind);
             }
         }
+        let placements = pane.session.images()?;
+        let cell_w = self.cell.cell_width as f32;
+        let cell_h = self.cell.cell_height as f32;
+        let origin_x = pane.rect.x as f32 + self.padding as f32;
+        let origin_y = pane.rect.y as f32 + self.padding as f32;
+
+        for placement in placements {
+            let key = (placement.image_id, placement.generation);
+            if let std::collections::hash_map::Entry::Vacant(slot) = self.images.entry(key) {
+                if let Some(image) = pane.session.image_pixels(placement.image_id) {
+                    slot.insert(Arc::new(image));
+                }
+            }
+            if !self.images.contains_key(&key) {
+                continue;
+            }
+            scene.images.push(ImageQuad {
+                x: origin_x
+                    + placement.viewport_col as f32 * cell_w
+                    + placement.cell_offset_x as f32,
+                y: origin_y
+                    + placement.viewport_row as f32 * cell_h
+                    + placement.cell_offset_y as f32,
+                width: placement.pixel_width as f32,
+                height: placement.pixel_height as f32,
+                source: [
+                    placement.source_x,
+                    placement.source_y,
+                    placement.source_width,
+                    placement.source_height,
+                ],
+                image_id: placement.image_id,
+                generation: placement.generation,
+                layer: placement.layer,
+                z: placement.z,
+            });
+        }
+
         let render = pane.session.render_mut()?;
         let default_bg = render.background()?;
         let default_fg = render.foreground()?;
         let palette = render.palette()?;
         let cursor = render.cursor()?;
         let cursor_color = render.cursor_color()?.unwrap_or(default_fg);
-
-        let cell_w = self.cell.cell_width as f32;
-        let cell_h = self.cell.cell_height as f32;
-        let origin_x = pane.rect.x as f32 + self.padding as f32;
-        let origin_y = pane.rect.y as f32 + self.padding as f32;
 
         for y in 0..rows {
             let cells = render.row_cells(y)?;

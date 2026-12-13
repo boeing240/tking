@@ -3,7 +3,7 @@
 //! Everything is in physical pixels; the scene knows nothing about the
 //! window, the GPU or the platform.
 
-use tking_vt_sys::Rgb;
+use tking_vt_sys::{GhosttyImageLayer, Rgb};
 
 /// A filled rectangle.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -30,6 +30,27 @@ pub struct GlyphQuad {
     pub color: Rgb,
 }
 
+/// One image quad: a rectangle of a Kitty graphics image.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ImageQuad {
+    /// Position and size in physical pixels.
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
+    /// Part of the image to draw, in image pixels, as `(x, y, width,
+    /// height)`.
+    pub source: [u32; 4],
+    /// The stored image this quad samples.
+    pub image_id: u32,
+    /// Changes whenever the pixels change; part of the texture key.
+    pub generation: u64,
+    /// Where it draws relative to the text.
+    pub layer: GhosttyImageLayer,
+    /// Order inside the layer, lowest first.
+    pub z: i32,
+}
+
 /// One frame, ready for a GPU backend.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Scene {
@@ -49,6 +70,11 @@ pub struct Scene {
     /// content is the only source, so they always paint in the base layer,
     /// under an overlay panel.
     pub color_glyphs: Vec<GlyphQuad>,
+    /// Images to draw, sorted by `layer` and then `z`.
+    ///
+    /// The pixels live in the `Ui` that built the scene; a backend uploads
+    /// them keyed by `(image_id, generation)`.
+    pub images: Vec<ImageQuad>,
     /// Where the overlay layer starts, as `(solid, glyph)` counts.
     ///
     /// Glyphs paint after every solid, so a panel that must cover text needs

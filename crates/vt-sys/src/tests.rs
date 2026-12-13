@@ -150,6 +150,38 @@ fn a_variation_selector_joins_the_base_cell() {
 }
 
 #[test]
+fn a_kitty_image_reports_a_placement_and_pixels() {
+    let mut terminal = Terminal::new(20, 4).expect("terminal");
+    if terminal.kitty_graphics().is_none() {
+        return;
+    }
+    // Placements need a cell size: without one the library reports zero
+    // sized images and drops them from the list.
+    terminal.resize(20, 4, 10, 20).expect("resize");
+    // 2x2 opaque red, transmitted inline as raw RGBA (f=32).
+    terminal.vt_write(b"\x1b_Ga=T,f=32,s=2,v=2,i=7;/wAA//8AAP//AAD//wAA/w==\x1b\\");
+
+    let mut render = RenderState::new().expect("render");
+    render.update(&terminal).expect("update");
+    println!(
+        "stored = {:?}",
+        terminal.image_pixels(7).map(|i| (i.width, i.height))
+    );
+    let placements = render.images().expect("images");
+    assert_eq!(placements.len(), 1, "one placement for one image");
+    let placement = placements[0];
+    assert_eq!(placement.image_id, 7);
+    assert_eq!(placement.grid_cols, 1, "a 2 px image in a wide cell");
+    assert!(placement.generation > 0);
+
+    let image = terminal.image_pixels(7).expect("pixels");
+    assert_eq!((image.width, image.height), (2, 2));
+    assert_eq!(image.rgba.len(), 16);
+    assert_eq!(&image.rgba[..4], &[255, 0, 0, 255]);
+    assert!(terminal.image_pixels(99).is_none(), "unknown id");
+}
+
+#[test]
 fn underline_and_italic_flags() {
     let mut terminal = Terminal::new(20, 2).expect("terminal");
     terminal.vt_write(b"\x1b[3;4;38;2;10;20;30mx\x1b[0m");

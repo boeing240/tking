@@ -146,18 +146,38 @@ impl Pty for WinPty {
 
 struct ConPty(HPCON);
 
+/// `PSEUDOCONSOLE_PASSTHROUGH_MODE`: hand the client control strings the
+/// console itself does not understand (kitty graphics among them). The
+/// bindings in use predate the constant; Windows 11 24H2 and later honour
+/// it and older builds reject or ignore it.
+const PASSTHROUGH_MODE: u32 = 0x8;
+
 impl ConPty {
     fn new(size: PtySize, input: &OwnedHandle, output: &OwnedHandle) -> io::Result<ConPty> {
         let mut console: HPCON = 0;
-        let hr = unsafe {
+        let mut hr = unsafe {
             CreatePseudoConsole(
                 coord(size)?,
                 input.as_raw_handle(),
                 output.as_raw_handle(),
-                0,
+                PASSTHROUGH_MODE,
                 &mut console,
             )
         };
+        if hr < 0 {
+            // Older conhosts reject the flag; they also drop the control
+            // strings it exists to forward, so fall back rather than fail.
+            console = 0;
+            hr = unsafe {
+                CreatePseudoConsole(
+                    coord(size)?,
+                    input.as_raw_handle(),
+                    output.as_raw_handle(),
+                    0,
+                    &mut console,
+                )
+            };
+        }
         if hr < 0 {
             return Err(io::Error::other(format!(
                 "CreatePseudoConsole failed: HRESULT {hr:#010x}"

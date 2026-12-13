@@ -10,8 +10,9 @@ use std::time::{Duration, Instant};
 use tking_vt_sys::{
     ClipboardContent, ClipboardReadOutcome, ClipboardReadReply, ClipboardReadRequest,
     ClipboardWrite, ClipboardWriteOutcome, CursorStyle, GhosttyKey, GhosttyPoint, GhosttyPointTag,
-    GhosttySelection, KeyEncoder, KeyEvent, PasteOutcome, ProgressState, PromptStep, RenderState,
-    Result, Search, SearchStatus, SemanticPromptEvent, Terminal, TerminalCallbacks, TrackedRef,
+    GhosttySelection, Image, ImagePlacement, KeyEncoder, KeyEvent, PasteOutcome, ProgressState,
+    PromptStep, RenderState, Result, Search, SearchStatus, SemanticPromptEvent, Terminal,
+    TerminalCallbacks, TrackedRef,
 };
 
 use crate::clipboard::{Clipboard, ClipboardPolicy};
@@ -884,8 +885,8 @@ impl Session {
 
     /// Resize the grid and refresh the snapshot.
     ///
-    /// The cell size is in physical pixels and is only used for size reports
-    /// the application can query (CSI 18 t and friends).
+    /// The cell size is in physical pixels; image protocols and the size
+    /// reports (CSI 18 t and friends) need it.
     pub fn resize(
         &mut self,
         cols: u16,
@@ -895,6 +896,31 @@ impl Session {
     ) -> Result<()> {
         self.terminal.resize(cols, rows, cell_width, cell_height)?;
         self.render.update(&self.terminal)
+    }
+
+    /// Every Kitty graphics image placement in the last snapshot.
+    ///
+    /// Draw them by `layer`, then by `z`, lowest first.
+    pub fn images(&mut self) -> Result<Vec<ImagePlacement>> {
+        self.refresh()?;
+        self.render.images()
+    }
+
+    /// Store and draw Kitty graphics images, or turn the protocol off.
+    pub fn set_kitty_graphics(&mut self, enabled: bool) -> Result<()> {
+        self.terminal
+            .set_kitty_storage_limit(if enabled { None } else { Some(0) })
+    }
+
+    /// Changes whenever a placement moved, appeared or went away.
+    pub fn image_generation(&mut self) -> Result<u64> {
+        self.refresh()?;
+        self.render.placements_generation()
+    }
+
+    /// RGBA pixels of a stored image, read once per `(id, generation)`.
+    pub fn image_pixels(&self, image_id: u32) -> Option<Image> {
+        self.terminal.image_pixels(image_id)
     }
 
     /// Grid size in cells.

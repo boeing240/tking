@@ -295,6 +295,24 @@ fn an_emoji_cluster_does_not_shift_the_row() {
 }
 
 #[test]
+fn a_kitty_image_lands_in_the_scene() {
+    let mut ui = ui();
+    let mut session = Session::new(20, 4).expect("session");
+    session.resize(20, 4, 10, 20).expect("resize");
+    session.feed(b"\x1b_Ga=T,f=32,s=2,v=2,i=3;/wAA//8AAP//AAD//wAA/w==\x1b\\");
+
+    let scene = ui.build(&mut session, 200, 100).expect("scene");
+    assert_eq!(scene.images.len(), 1, "one placement is one quad");
+    let quad = scene.images[0];
+    assert_eq!(quad.image_id, 3);
+    assert_eq!(quad.source, [0, 0, 2, 2]);
+    assert!(
+        ui.image_pixels(3, quad.generation).is_some(),
+        "the ui caches the pixels the quad needs"
+    );
+}
+
+#[test]
 fn bold_text_draws_one_quad_per_glyph() {
     let mut ui = ui();
     let mut session = Session::new(20, 4).expect("session");

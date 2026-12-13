@@ -747,3 +747,37 @@ them, so text and cursor agree. In the window `caps-graphemes/zoom.png` shows
 one skin-toned thumbs up, one woman-technologist and no stray swatch. Tests:
 `an_emoji_cluster_does_not_shift_the_row` (one colour quad, the following
 letter stays on the core's column 5), plus the whole suite and clippy.
+
+M12 step 6 added Kitty graphics end to end. `vt-sys` binds the image API:
+`RenderState::images()` walks the placement iterator into `ImagePlacement`
+(id, generation, layer, z, viewport cell, grid size, pixel size, source rect),
+`Terminal::image_pixels` reads a stored image decoded to RGBA (RGB, gray and
+gray-alpha widened), and `set_kitty_storage_limit` turns the protocol off by
+setting a zero limit. `Session` exposes `images`, `image_pixels`,
+`image_generation` and `set_kitty_graphics`. `Ui` caches pixels by
+`(id, generation)` and emits `Scene::images` sorted by layer then z; the d3d11
+backend uploads one RGBA texture per image, drops the ones the scene no longer
+uses and draws three layers (below background, below text, above text) with
+the colour pixel shader and a white vertex colour.
+
+Two measurements shaped the work. First, the render state only reports
+placements when the terminal knows its pixel size: `ghostty_terminal_resize`
+carries the cell size, and a session created without it reports zero-sized
+images and the iterator drops them. Second, a placement can appear without any
+cell changing, so the app's `dirty` check kept the frame off screen; `Surface`
+now also compares `Session::image_generation` (`IMAGE_PLACEMENTS_GENERATION`).
+
+The blocker on this machine is ConPTY, not our code. A child's `ESC _ G ...`
+never reaches the client: `powershell` writing the bytes through
+`[Console]::OpenStandardOutput()` yields zero bytes on the pty while the same
+command piped to a file writes them, and a DCS (`ESC P`) is dropped the same
+way — conhost parses and swallows every control string it does not implement.
+`PSEUDOCONSOLE_PASSTHROUGH_MODE` (0x8) is now passed to `CreatePseudoConsole`
+with a fallback to flags 0 when a build rejects it, but Windows 11 23H2
+(build 22631, this machine) accepts the flag and still drops the sequence, and
+a `ESC[?9001h` handshake changes nothing. So images render only where the OS
+forwards them (Windows 11 24H2 and later); the pipeline itself is proven by
+tests: `a_kitty_image_reports_a_placement_and_pixels` (vt-sys),
+`a_kitty_image_lands_in_the_scene` (ui) and
+`a_kitty_image_reaches_the_target_texture` (offscreen D3D11, green pixels at
+the quad's centre).

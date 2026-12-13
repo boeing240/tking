@@ -153,6 +153,8 @@ struct Surface {
     exited: bool,
     /// The last OSC 9;4 report of this pane.
     progress: Option<(ProgressState, Option<u8>)>,
+    /// Image placements the last frame drew; a change means a redraw.
+    images: u64,
 }
 
 /// The find bar's state; the drawing data is rebuilt each frame.
@@ -921,6 +923,7 @@ impl State {
         session.set_scrollback_lines(self.config.scrollback_lines)?;
         session.apply_theme(&self.config.theme)?;
         session.set_cursor(self.config.cursor_style, self.config.cursor_blink)?;
+        session.set_kitty_graphics(self.config.kitty_graphics)?;
 
         let system = WinPtySystem;
         let size = PtySize { cols, rows };
@@ -972,6 +975,7 @@ impl State {
                 pty,
                 exited: false,
                 progress: None,
+                images: 0,
             },
         );
         Ok(())
@@ -1444,6 +1448,11 @@ impl State {
                     .map(|render| render.dirty().unwrap_or(true))
                     .unwrap_or(true);
                 render_dirty |= dirty;
+                // A placement can move without touching a cell, so the row
+                // dirty flag alone would keep the image off screen.
+                let images = surface.session.image_generation().unwrap_or(0);
+                render_dirty |= images != surface.images;
+                surface.images = images;
             }
         }
         if !self.dirty && !render_dirty {

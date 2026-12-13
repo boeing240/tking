@@ -20,6 +20,12 @@ pub type GhosttyRenderState = *mut c_void;
 pub type GhosttyRenderStateRowIterator = *mut c_void;
 /// Opaque render-state row cells handle.
 pub type GhosttyRenderStateRowCells = *mut c_void;
+/// Opaque render-state image iterator handle.
+pub type GhosttyRenderStateImageIterator = *mut c_void;
+/// Opaque Kitty graphics storage handle.
+pub type GhosttyKittyGraphics = *mut c_void;
+/// Opaque Kitty graphics image handle.
+pub type GhosttyKittyGraphicsImage = *mut c_void;
 
 /// Packed cell value.
 pub type GhosttyCell = u64;
@@ -170,6 +176,70 @@ pub enum GhosttyRenderStateData {
     OverscanRequest = 21,
     ImageIterator = 22,
     ImagePlacementsGeneration = 23,
+}
+
+/// Where an image draws relative to the text (`GhosttyImageLayer`).
+#[repr(i32)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GhosttyImageLayer {
+    BelowBackground = 0,
+    BelowText = 1,
+    AboveText = 2,
+}
+
+/// Data kinds for one image placement (`GhosttyRenderStateImageData`).
+#[repr(i32)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GhosttyRenderStateImageData {
+    Invalid = 0,
+    Protocol = 1,
+    ImageId = 2,
+    ImageGeneration = 3,
+    Layer = 4,
+    Z = 5,
+    ViewportCol = 6,
+    ViewportRow = 7,
+    GridCols = 8,
+    GridRows = 9,
+    CellOffsetX = 10,
+    CellOffsetY = 11,
+    PixelWidth = 12,
+    PixelHeight = 13,
+    SourceX = 14,
+    SourceY = 15,
+    SourceWidth = 16,
+    SourceHeight = 17,
+    KittyPlacementId = 18,
+    KittyKind = 19,
+}
+
+/// Pixel formats a stored Kitty image can report
+/// (`GhosttyKittyImageFormat`); PNG is decoded before storage.
+#[repr(i32)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GhosttyKittyImageFormat {
+    Rgb = 0,
+    Rgba = 1,
+    Png = 2,
+    GrayAlpha = 3,
+    Gray = 4,
+}
+
+/// Data kinds for a stored Kitty image
+/// (`GhosttyKittyGraphicsImageData`).
+#[repr(i32)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GhosttyKittyGraphicsImageData {
+    Invalid = 0,
+    Id = 1,
+    Number = 2,
+    Width = 3,
+    Height = 4,
+    Format = 5,
+    Compression = 6,
+    Pixels = 7,
+    ExpectedLen = 8,
+    Generation = 9,
 }
 
 /// Render state row data kinds (`GhosttyRenderStateRowData`).
@@ -1577,6 +1647,28 @@ unsafe extern "C" {
         out_iterator: *mut GhosttyRenderStateRowIterator,
     ) -> GhosttyResult;
     pub fn ghostty_render_state_row_iterator_free(iterator: GhosttyRenderStateRowIterator);
+    pub fn ghostty_render_state_image_iterator_new(
+        allocator: *const c_void,
+        out_iterator: *mut GhosttyRenderStateImageIterator,
+    ) -> GhosttyResult;
+    pub fn ghostty_render_state_image_iterator_free(iterator: GhosttyRenderStateImageIterator);
+    pub fn ghostty_render_state_image_iterator_next(
+        iterator: GhosttyRenderStateImageIterator,
+    ) -> bool;
+    pub fn ghostty_render_state_image_get(
+        iterator: GhosttyRenderStateImageIterator,
+        data: GhosttyRenderStateImageData,
+        out: *mut c_void,
+    ) -> GhosttyResult;
+    pub fn ghostty_kitty_graphics_image(
+        graphics: GhosttyKittyGraphics,
+        image_id: u32,
+    ) -> GhosttyKittyGraphicsImage;
+    pub fn ghostty_kitty_graphics_image_get(
+        image: GhosttyKittyGraphicsImage,
+        data: GhosttyKittyGraphicsImageData,
+        out: *mut c_void,
+    ) -> GhosttyResult;
     pub fn ghostty_render_state_row_iterator_next(iterator: GhosttyRenderStateRowIterator) -> bool;
     pub fn ghostty_render_state_row_get(
         iterator: GhosttyRenderStateRowIterator,

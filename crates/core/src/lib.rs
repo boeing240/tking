@@ -25,5 +25,8 @@ pub use layout::{CloseEffect, PaneId, Rect, SplitAxis, SplitDirection, SplitTree
 pub use pty::{CommandSpec, Pty, PtySize, PtySystem};
 pub use session::{PromptMark, PromptMarkKind, SearchProgress, Session, SessionEvent};
 pub use theme::{DEFAULT_THEME, THEME_NAMES, Theme, builtin as builtin_theme, parse_color};
-pub use tking_vt_sys::{GhosttyKey, GhosttyMods, KeyAction, ProgressState, PromptStep};
+pub use tking_vt_sys::{
+    GhosttyImageLayer, GhosttyKey, GhosttyMods, Image, ImagePlacement, KeyAction, ProgressState,
+    PromptStep,
+};
 pub use update::{Version, release_tag};

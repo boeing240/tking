@@ -780,6 +780,28 @@ impl Terminal {
         )
     }
 
+    /// Cap the bytes stored for Kitty images; `None` restores the default.
+    ///
+    /// A zero limit is how Kitty graphics are turned off: the terminal
+    /// stores nothing and answers programs that try.
+    pub fn set_kitty_storage_limit(&mut self, bytes: Option<u64>) -> Result<()> {
+        let pointer = bytes
+            .as_ref()
+            .map_or(std::ptr::null(), |value| (value as *const u64).cast());
+        check(
+            // SAFETY: the option expects a `uint64_t*` or NULL; `bytes`
+            // outlives the call.
+            unsafe {
+                ghostty_terminal_set(
+                    self.handle,
+                    GhosttyTerminalOption::KittyImageStorageLimit,
+                    pointer,
+                )
+            },
+            "ghostty_terminal_set(KittyImageStorageLimit)",
+        )
+    }
+
     /// Set the default foreground color.
     pub fn set_color_foreground(&mut self, color: Rgb) -> Result<()> {
         let value: GhosttyColorRgb = color.into();
@@ -941,6 +963,76 @@ impl Terminal {
     /// Working directory set via OSC 7, if any.
     pub fn pwd(&self) -> Option<String> {
         self.get_string(GhosttyTerminalData::Pwd)
+    }
+
+    /// Kitty graphics storage, `None` when the library was built without it.
+    pub fn kitty_graphics(&self) -> Option<GhosttyKittyGraphics> {
+        let mut graphics: GhosttyKittyGraphics = std::ptr::null_mut();
+        // SAFETY: the handle is valid and the output type is a handle.
+        let code = unsafe {
+            ghostty_terminal_get(
+                self.handle,
+                GhosttyTerminalData::KittyGraphics,
+                (&mut graphics as *mut GhosttyKittyGraphics).cast(),
+            )
+        };
+        (code == GHOSTTY_SUCCESS && !graphics.is_null()).then_some(graphics)
+    }
+
+    /// RGBA pixels of a stored Kitty image.
+    ///
+    /// `None` when the image is unknown or its pixels have not arrived yet.
+    /// The library stores every image decoded, so a PNG payload needs no
+    /// work here; RGB, gray and gray-alpha are widened to RGBA.
+    pub fn image_pixels(&self, image_id: u32) -> Option<Image> {
+        let graphics = self.kitty_graphics()?;
+        // SAFETY: a valid storage handle; an unknown id returns null.
+        let image = unsafe { ghostty_kitty_graphics_image(graphics, image_id) };
+        if image.is_null() {
+            return None;
+        }
+        let mut width: u32 = 0;
+        let mut height: u32 = 0;
+        let mut format = GhosttyKittyImageFormat::Rgba;
+        let mut pixels = GhosttyString {
+            ptr: std::ptr::null(),
+            len: 0,
+        };
+        // SAFETY: every output matches the documented type for its key.
+        unsafe {
+            if ghostty_kitty_graphics_image_get(
+                image,
+                GhosttyKittyGraphicsImageData::Width,
+                (&mut width as *mut u32).cast(),
+            ) != GHOSTTY_SUCCESS
+                || ghostty_kitty_graphics_image_get(
+                    image,
+                    GhosttyKittyGraphicsImageData::Height,
+                    (&mut height as *mut u32).cast(),
+                ) != GHOSTTY_SUCCESS
+                || ghostty_kitty_graphics_image_get(
+                    image,
+                    GhosttyKittyGraphicsImageData::Format,
+                    (&mut format as *mut GhosttyKittyImageFormat).cast(),
+                ) != GHOSTTY_SUCCESS
+                || ghostty_kitty_graphics_image_get(
+                    image,
+                    GhosttyKittyGraphicsImageData::Pixels,
+                    (&mut pixels as *mut GhosttyString).cast(),
+                ) != GHOSTTY_SUCCESS
+            {
+                return None;
+            }
+            if width == 0 || height == 0 || pixels.ptr.is_null() {
+                return None;
+            }
+            let source = std::slice::from_raw_parts(pixels.ptr, pixels.len);
+            Some(Image {
+                width,
+                height,
+                rgba: to_rgba(source, width, height, format)?,
+            })
+        }
     }
 
     /// Scroll the viewport by `delta` rows; negative is up.
@@ -1293,6 +1385,57 @@ unsafe extern "C" fn read_paste_text(
         Some(write) => unsafe { write(writer.userdata, text.as_ptr(), text.len()) },
         None => false,
     }
+}
+
+/// A stored Kitty graphics image, decoded to RGBA.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Image {
+    pub width: u32,
+    pub height: u32,
+    /// `width * height * 4` bytes, row-major, top row first.
+    pub rgba: Vec<u8>,
+}
+
+/// Widen the library's stored pixel format to RGBA.
+fn to_rgba(
+    source: &[u8],
+    width: u32,
+    height: u32,
+    format: GhosttyKittyImageFormat,
+) -> Option<Vec<u8>> {
+    let pixels = width as usize * height as usize;
+    let expected = match format {
+        GhosttyKittyImageFormat::Rgb => pixels * 3,
+        GhosttyKittyImageFormat::Rgba => pixels * 4,
+        GhosttyKittyImageFormat::GrayAlpha => pixels * 2,
+        GhosttyKittyImageFormat::Gray => pixels,
+        // PNG never reaches storage: the library decodes it to RGBA.
+        GhosttyKittyImageFormat::Png => return None,
+    };
+    if source.len() < expected {
+        return None;
+    }
+    let mut rgba = Vec::with_capacity(pixels * 4);
+    match format {
+        GhosttyKittyImageFormat::Rgba => rgba.extend_from_slice(&source[..expected]),
+        GhosttyKittyImageFormat::Rgb => {
+            for pixel in source[..expected].chunks_exact(3) {
+                rgba.extend_from_slice(&[pixel[0], pixel[1], pixel[2], 255]);
+            }
+        }
+        GhosttyKittyImageFormat::GrayAlpha => {
+            for pixel in source[..expected].chunks_exact(2) {
+                rgba.extend_from_slice(&[pixel[0], pixel[0], pixel[0], pixel[1]]);
+            }
+        }
+        GhosttyKittyImageFormat::Gray => {
+            for &value in &source[..expected] {
+                rgba.extend_from_slice(&[value, value, value, 255]);
+            }
+        }
+        GhosttyKittyImageFormat::Png => unreachable!(),
+    }
+    Some(rgba)
 }
 
 impl Drop for Terminal {
