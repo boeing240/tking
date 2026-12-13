@@ -65,16 +65,20 @@ attempt and dies on a default Windows machine: Windows PowerShell 5.1's
 execution policy is `Restricted`, so the file is refused, while a command line
 has no such gate.
 
-**The marks are written from a read-line wrapper, not from the prompt
-string.** The script wraps `PSConsoleHostReadLine` once and writes
-`OSC 133;D;<exit>`, `OSC 9;9;<cwd>`, `OSC 133;A` and `OSC 133;B` before the
-line editor reads, and `OSC 133;C` after the line is accepted. Marks in the
-prompt string are erased on the first prompt (see above) and `B` lands at
-column 0 instead of the input position, because Windows PowerShell writes a
-prompt's escape sequences first, then clears, then prints the text. The
-wrapper runs after the prompt is drawn, where the cursor already stands at the
-input. Without PSReadLine the script writes the same marks from the prompt
-function and loses only `C`.
+**The marks are split between the prompt function and a read-line
+wrapper.** The prompt function writes `OSC 9;9;<cwd>` and `OSC 133;A` before
+it returns the prompt text; the wrapper around `PSConsoleHostReadLine` writes
+`OSC 133;D;<exit>` and `OSC 133;B` once the text is drawn, where the cursor
+already stands at the input, and `OSC 133;C` after the line is accepted.
+Marks in the prompt *string* are erased on the first prompt (see above), so
+they are written to the console instead of returned with the text. The split
+exists because `133;A` starts a fresh line when the cursor is not in the left
+margin: written after the text it lands the mark one row below the prompt,
+and on a cold shell — where PSReadLine finishes loading after the first
+prompt — that row is the *next* prompt's, which put a failed command's bar on
+the wrong line. `133;A` therefore comes before the text and no longer clears
+the input row of the command its `133;D` closes. Without PSReadLine the script
+writes all the marks from the prompt function and loses only `C`.
 
 **Notifications are a tray balloon and progress is `ITaskbarList3`.** A
 `Shell_NotifyIconW` icon with `NIF_INFO` needs no WinRT, no shortcut and no

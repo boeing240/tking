@@ -197,8 +197,10 @@ click, because a frameless winit window answers `HTCLIENT` everywhere.
   title that ignores a title that is only the shell's executable path.
 - `shell::inject` appends `-NoExit -EncodedCommand <base64 UTF-16LE>` with the
   embedded PowerShell integration to a `powershell`/`pwsh` command that has
-  none of its own; the script wraps `PSConsoleHostReadLine` to emit the marks
-  after the prompt is drawn. See ADR 0018.
+  none of its own; the script writes `9;9` and `133;A` from the prompt
+  function before the prompt text and `133;D`/`133;B` from a
+  `PSConsoleHostReadLine` wrapper after it, because `133;A` starts a fresh
+  line. See ADR 0018.
 
 ## Config
 
