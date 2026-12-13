@@ -7,7 +7,7 @@
 
 use std::fmt;
 
-use tking_ui::{Scene, Ui};
+use tking_ui::{GlyphQuad, Scene, SolidQuad, Ui};
 use windows::Win32::Foundation::{BOOL, HMODULE, HWND};
 use windows::Win32::Graphics::Direct3D::Fxc::D3DCompile;
 use windows::Win32::Graphics::Direct3D::*;
@@ -269,49 +269,30 @@ impl Renderer {
         }
         self.sync_atlas(ui)?;
 
-        let mut solid_vertices = Vec::with_capacity(scene.solids.len() * 6);
-        for quad in &scene.solids {
-            let [r, g, b, a] = color(quad.color);
-            push_quad(
-                &mut solid_vertices,
-                width,
-                height,
-                quad.x,
-                quad.y,
-                quad.width,
-                quad.height,
-                |x, y, _, _| SolidVertex { x, y, r, g, b, a },
-            );
-        }
-
         let atlas_size = self.atlas.as_ref().map_or(1.0, |atlas| atlas.size as f32);
-        let mut glyph_vertices = Vec::with_capacity(scene.glyphs.len() * 6);
-        for quad in &scene.glyphs {
-            let [r, g, b, a] = color(quad.color);
-            let u0 = quad.u / atlas_size;
-            let v0 = quad.v / atlas_size;
-            let u1 = (quad.u + quad.width) / atlas_size;
-            let v1 = (quad.v + quad.height) / atlas_size;
-            push_quad(
-                &mut glyph_vertices,
-                width,
-                height,
-                quad.x,
-                quad.y,
-                quad.width,
-                quad.height,
-                |x, y, right, bottom| GlyphVertex {
-                    x,
-                    y,
-                    u: if right { u1 } else { u0 },
-                    v: if bottom { v1 } else { v0 },
-                    r,
-                    g,
-                    b,
-                    a,
-                },
-            );
-        }
+        let (solid_split, glyph_split) = scene.overlay.map_or(
+            (scene.solids.len(), scene.glyphs.len()),
+            |(solids, glyphs)| {
+                (
+                    solids.min(scene.solids.len()),
+                    glyphs.min(scene.glyphs.len()),
+                )
+            },
+        );
+        // The base layer then the overlay one; each paints its solids before
+        // its glyphs, so an overlay panel covers the text underneath it.
+        let batches: Vec<_> = [
+            (&scene.solids[..solid_split], &scene.glyphs[..glyph_split]),
+            (&scene.solids[solid_split..], &scene.glyphs[glyph_split..]),
+        ]
+        .into_iter()
+        .map(|(solids, glyphs)| {
+            (
+                build_solids(solids, width, height),
+                build_glyphs(glyphs, atlas_size, width, height),
+            )
+        })
+        .collect();
 
         let [br, bg, bb, _] = color(scene.background);
         let clear = [br, bg, bb, 1.0];
@@ -333,33 +314,35 @@ impl Renderer {
                 .IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
             self.context.ClearRenderTargetView(target, &clear);
 
-            if !solid_vertices.is_empty() {
-                self.solid_buffer
-                    .upload(&self.device, &self.context, &solid_vertices)?;
-                self.context.OMSetBlendState(None, None, 0xFFFF_FFFF);
-                self.context.IASetInputLayout(Some(&self.solid_layout));
-                bind_vertex_buffer(&self.context, &self.solid_buffer, size_of::<SolidVertex>());
-                self.context.VSSetShader(Some(&self.solid_vs), None);
-                self.context.PSSetShader(Some(&self.solid_ps), None);
-                self.context.Draw(solid_vertices.len() as u32, 0);
-            }
-
-            if !glyph_vertices.is_empty() {
-                self.glyph_buffer
-                    .upload(&self.device, &self.context, &glyph_vertices)?;
-                self.context
-                    .OMSetBlendState(Some(&self.blend), None, 0xFFFF_FFFF);
-                self.context.IASetInputLayout(Some(&self.glyph_layout));
-                bind_vertex_buffer(&self.context, &self.glyph_buffer, size_of::<GlyphVertex>());
-                self.context.VSSetShader(Some(&self.glyph_vs), None);
-                self.context.PSSetShader(Some(&self.glyph_ps), None);
-                if let Some(atlas) = &self.atlas {
-                    self.context
-                        .PSSetShaderResources(0, Some(&[Some(atlas.view.clone())]));
+            for (solid_vertices, glyph_vertices) in &batches {
+                if !solid_vertices.is_empty() {
+                    self.solid_buffer
+                        .upload(&self.device, &self.context, solid_vertices)?;
+                    self.context.OMSetBlendState(None, None, 0xFFFF_FFFF);
+                    self.context.IASetInputLayout(Some(&self.solid_layout));
+                    bind_vertex_buffer(&self.context, &self.solid_buffer, size_of::<SolidVertex>());
+                    self.context.VSSetShader(Some(&self.solid_vs), None);
+                    self.context.PSSetShader(Some(&self.solid_ps), None);
+                    self.context.Draw(solid_vertices.len() as u32, 0);
                 }
-                self.context
-                    .PSSetSamplers(0, Some(&[Some(self.sampler.clone())]));
-                self.context.Draw(glyph_vertices.len() as u32, 0);
+
+                if !glyph_vertices.is_empty() {
+                    self.glyph_buffer
+                        .upload(&self.device, &self.context, glyph_vertices)?;
+                    self.context
+                        .OMSetBlendState(Some(&self.blend), None, 0xFFFF_FFFF);
+                    self.context.IASetInputLayout(Some(&self.glyph_layout));
+                    bind_vertex_buffer(&self.context, &self.glyph_buffer, size_of::<GlyphVertex>());
+                    self.context.VSSetShader(Some(&self.glyph_vs), None);
+                    self.context.PSSetShader(Some(&self.glyph_ps), None);
+                    if let Some(atlas) = &self.atlas {
+                        self.context
+                            .PSSetShaderResources(0, Some(&[Some(atlas.view.clone())]));
+                    }
+                    self.context
+                        .PSSetSamplers(0, Some(&[Some(self.sampler.clone())]));
+                    self.context.Draw(glyph_vertices.len() as u32, 0);
+                }
             }
         }
         Ok(())
@@ -797,6 +780,55 @@ fn push_quad<V>(
 
 fn ndc(x: f32, y: f32, width: u32, height: u32) -> (f32, f32) {
     (x / width as f32 * 2.0 - 1.0, 1.0 - y / height as f32 * 2.0)
+}
+
+fn build_solids(quads: &[SolidQuad], width: u32, height: u32) -> Vec<SolidVertex> {
+    let mut vertices = Vec::with_capacity(quads.len() * 6);
+    for quad in quads {
+        let [r, g, b, a] = color(quad.color);
+        push_quad(
+            &mut vertices,
+            width,
+            height,
+            quad.x,
+            quad.y,
+            quad.width,
+            quad.height,
+            |x, y, _, _| SolidVertex { x, y, r, g, b, a },
+        );
+    }
+    vertices
+}
+
+fn build_glyphs(quads: &[GlyphQuad], atlas_size: f32, width: u32, height: u32) -> Vec<GlyphVertex> {
+    let mut vertices = Vec::with_capacity(quads.len() * 6);
+    for quad in quads {
+        let [r, g, b, a] = color(quad.color);
+        let u0 = quad.u / atlas_size;
+        let v0 = quad.v / atlas_size;
+        let u1 = (quad.u + quad.width) / atlas_size;
+        let v1 = (quad.v + quad.height) / atlas_size;
+        push_quad(
+            &mut vertices,
+            width,
+            height,
+            quad.x,
+            quad.y,
+            quad.width,
+            quad.height,
+            |x, y, right, bottom| GlyphVertex {
+                x,
+                y,
+                u: if right { u1 } else { u0 },
+                v: if bottom { v1 } else { v0 },
+                r,
+                g,
+                b,
+                a,
+            },
+        );
+    }
+    vertices
 }
 
 /// The interface the offscreen test uses to allocate a target texture.

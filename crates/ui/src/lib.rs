@@ -317,6 +317,7 @@ impl Ui {
                 background: self.background,
                 solids: Vec::new(),
                 glyphs: Vec::new(),
+                overlay: None,
                 atlas_generation: self.atlas_generation,
             };
             let mut overflow = false;
@@ -327,6 +328,9 @@ impl Ui {
                 self.fill_pane(&mut scene, pane, &mut overflow)?;
             }
             if let Some(find) = &frame.find {
+                // The bar covers grid text, so it needs its own layer: glyphs
+                // otherwise paint after every solid and bleed through it.
+                scene.begin_overlay();
                 self.fill_find(&mut scene, find, &mut overflow);
             }
             if !overflow || attempt == 1 {
@@ -467,7 +471,7 @@ impl Ui {
         let layout = frame::find_bar_layout(find.pane, self.scale);
         let background = self.background;
         let foreground = self.foreground;
-        let fill = blend(background, foreground, 0.12);
+        let fill = blend(background, foreground, 0.18);
         let border = self
             .selection_background
             .unwrap_or_else(|| blend(background, foreground, 0.45));

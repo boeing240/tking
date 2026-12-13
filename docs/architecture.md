@@ -77,7 +77,9 @@
    background color, solid quads (cell backgrounds, cursor, decorations) and
    glyph quads `(x, y, u, v, w, h, color)` in physical pixels. Panes are
    translated into their rectangles and the window header is drawn from the
-   same font and atlas.
+   same font and atlas. The renderer paints one layer at a time — solids then
+   glyphs — so the find bar calls `Scene::begin_overlay` and everything it
+   pushes afterwards paints above the grid text it covers.
 5. `crates/app` uploads the atlas when its version changes, maps the scene
    into vertex buffers and presents the swap chain.
 6. Window events (keys, mouse, focus, paste) are encoded and written to the

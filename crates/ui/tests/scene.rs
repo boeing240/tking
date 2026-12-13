@@ -552,6 +552,86 @@ fn the_find_bar_draws_only_inside_its_rect() {
 }
 
 #[test]
+fn the_find_bar_paints_in_the_overlay_layer() {
+    let mut ui = ui();
+    let mut session = Session::new(20, 4).expect("session");
+    session.feed(b"needle here");
+    settled_search(&mut session, "needle");
+    let pane = Rect {
+        x: 0,
+        y: 0,
+        width: 600,
+        height: 200,
+    };
+    let layout = ui.find_bar_layout(pane);
+
+    let mut bare = Frame {
+        width: 600,
+        height: 200,
+        panes: vec![PaneView {
+            id: PaneId(1),
+            rect: pane,
+            session: &mut session,
+            focused: true,
+        }],
+        header: None,
+        find: None,
+    };
+    let without = ui.build_frame(&mut bare).expect("scene");
+
+    let mut with_bar = Frame {
+        width: 600,
+        height: 200,
+        panes: vec![PaneView {
+            id: PaneId(1),
+            rect: pane,
+            session: &mut session,
+            focused: true,
+        }],
+        header: None,
+        find: Some(tking_ui::FindBar {
+            needle: "needle",
+            focused: true,
+            total: 1,
+            selected: None,
+            running: false,
+            pane,
+        }),
+    };
+    let scene = ui.build_frame(&mut with_bar).expect("scene");
+
+    let (solids, glyphs) = scene
+        .overlay
+        .expect("the bar opens an overlay layer above the grid text");
+    assert_eq!(
+        (solids, glyphs),
+        (without.solids.len(), without.glyphs.len()),
+        "every grid quad stays in the base layer"
+    );
+    let fill = scene.solids[solids];
+    let centre_x = layout.rect.x as f32 + layout.rect.width as f32 / 2.0;
+    let centre_y = layout.rect.y as f32 + layout.rect.height as f32 / 2.0;
+    assert!(
+        fill.x >= layout.rect.x as f32
+            && fill.y >= layout.rect.y as f32
+            && fill.x + fill.width <= (layout.rect.x + layout.rect.width) as f32
+            && fill.y + fill.height <= (layout.rect.y + layout.rect.height) as f32,
+        "the bar background stays inside the bar, got {fill:?}"
+    );
+    assert!(
+        fill.x <= centre_x
+            && centre_x <= fill.x + fill.width
+            && fill.y <= centre_y
+            && centre_y <= fill.y + fill.height,
+        "the bar background covers the bar's centre, got {fill:?}"
+    );
+    assert_ne!(
+        fill.color, scene.background,
+        "the bar separates from the grid"
+    );
+}
+
+#[test]
 fn search_matches_take_the_selection_colors() {
     let selection_bg = Rgb { r: 1, g: 2, b: 3 };
     let selection_fg = Rgb { r: 9, g: 8, b: 7 };

@@ -75,3 +75,21 @@ program knows. `crates/core` owns a `Clipboard` trait and
   without re-entering the event loop.
 - Regex, case-sensitive and whole-word search, link hover underline, and URLs
   that wrap across rows stay out of M10.
+
+## The bar needs its own layer
+
+A scene is not a single paint order: the renderer batches every solid quad and
+then every glyph quad, because the two use different pipelines. A panel drawn
+after a pane therefore covered the pane's cell backgrounds but not its text —
+measured on the release window, sixteen grid glyph pixels came through the
+find bar at `(520,48)-(620,70)` and the bar read as translucent over the
+banner underneath it.
+
+`Scene` carries an overlay boundary instead: `begin_overlay` records the
+current `(solid, glyph)` counts, and the backend draws base solids, base
+glyphs, overlay solids, overlay glyphs. The find bar opens the overlay layer,
+so its fill, border, chevrons, text and caret all paint above the grid. The
+bar's fill also moved from 12 % to 18 % toward the foreground so it reads as a
+panel over any theme. Everything else — the header, cell backgrounds, the
+cursor — stays in the base layer, which keeps the common frame at two draw
+calls per pipeline.
