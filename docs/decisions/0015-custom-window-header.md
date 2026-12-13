@@ -33,9 +33,9 @@ renderer use that one layout, so a click lands on the pixels it looks like.
 
 **Look.** The header sits 5% between background and foreground, inactive tabs
 at 13%, hovered tabs at 20%. The active tab is the terminal background with
-rounded top corners (6 px) and a 2 px accent, so it merges with the pane below;
-a 1 px separator runs between inactive neighbours and the header's bottom line
-stops under the active tab. The close button is a vector `×` on the active and
+rounded top corners (6 px), so its color alone marks it and it merges with the
+pane below; tabs are separated by even 2 px gaps, with no accent stripe and no
+separator lines. The close button is a vector `×` on the active and
 the hovered tab, the window controls are vector glyphs (a dash, a square or two
 overlapping squares when maximized, a `×`) that turn red on hover as on
 Windows, and the whole header dims its text when the window loses focus.

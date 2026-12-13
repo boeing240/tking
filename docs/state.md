@@ -1,7 +1,7 @@
 # State
 
 > Keep this file short and current. Overwrite stale content. No secrets.
-> Last updated: 2026-12-12
+> Last updated: 2026-12-13
 
 ## Goal
 
@@ -249,6 +249,11 @@ milestones after it are in `docs/plans/ghostty-parity.md`.
     `WM_MOUSEMOVE`/`WM_LBUTTONDOWN`/`WM_LBUTTONUP` because the session has no
     input desktop; dragging, edge resizing and double-click maximize still
     need a manual check.
+  - Tab styling: the active tab is marked by its color alone (the terminal
+    background, so it merges with the pane below). The 2 px accent stripe on
+    top and the separator lines between tabs are gone, leaving even 2 px gaps.
+    Verified by window captures with three tabs (each position active) and a
+    hovered inactive tab.
   - Released as `v0.5.0` from a tag push (run 49030977077, CI run
     49030965851): `sha256sum -c` passes on the downloaded zip and setup exe,
     the unpacked exe reports PE subsystem 2 and `tking 0.5.0`, and it opens

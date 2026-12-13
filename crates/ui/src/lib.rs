@@ -436,7 +436,6 @@ impl Ui {
         let header_bg = blend(background, foreground, 0.05);
         let inactive_bg = blend(background, foreground, 0.13);
         let hover_bg = blend(background, foreground, 0.20);
-        let separator = blend(background, foreground, 0.18);
         let line = blend(background, foreground, 0.22);
         let dim = blend(
             background,
@@ -470,18 +469,6 @@ impl Ui {
                 header.hover,
                 Some(HeaderHit::Tab(hover) | HeaderHit::CloseTab(hover)) if hover == index
             );
-            if index > 0 && !active {
-                let previous_active = index - 1 == header.active;
-                if !previous_active {
-                    scene.solids.push(SolidQuad {
-                        x: rect.x as f32 - 1.0,
-                        y: rect.y as f32 + radius as f32,
-                        width: 1.0,
-                        height: (rect.height - radius) as f32,
-                        color: separator,
-                    });
-                }
-            }
             let fill = if active {
                 background
             } else if hovered {
@@ -490,15 +477,6 @@ impl Ui {
                 inactive_bg
             };
             push_rounded_top(scene, *rect, radius, fill);
-            if active {
-                scene.solids.push(SolidQuad {
-                    x: rect.x as f32 + radius as f32,
-                    y: rect.y as f32,
-                    width: rect.width.saturating_sub(radius * 2) as f32,
-                    height: 2.0,
-                    color: blend(background, foreground, 0.35),
-                });
-            }
 
             let close = layout.closes[index];
             let right = if close.width > 0 {
