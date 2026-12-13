@@ -1,9 +1,21 @@
 //! Glyph rasterization through swash.
 
 use swash::scale::{Render, ScaleContext, Source};
-use swash::zeno::Format;
+use swash::zeno::{Angle, Format, Transform};
 
 use crate::Font;
+
+/// The slant applied to an italic face the family does not ship.
+const ITALIC_SKEW_DEGREES: f32 = 12.0;
+
+/// Faux weight and slant for a family that has no such face.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Synthesis {
+    /// Embolden the outline by a fraction of the pixel size.
+    pub bold: bool,
+    /// Skew the outline as an italic face would be.
+    pub italic: bool,
+}
 
 /// An 8-bit alpha mask of one glyph.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -35,7 +47,12 @@ impl Rasterizer {
     /// Render one glyph at the font's size with hinting.
     ///
     /// Returns `None` when the font has no outline for the glyph.
-    pub fn rasterize(&mut self, font: &Font, glyph_id: u16) -> Option<GlyphImage> {
+    pub fn rasterize(
+        &mut self,
+        font: &Font,
+        glyph_id: u16,
+        synth: Synthesis,
+    ) -> Option<GlyphImage> {
         let font_ref = font.font_ref()?;
         let mut scaler = self
             .context
@@ -43,9 +60,22 @@ impl Rasterizer {
             .size(font.size())
             .hint(true)
             .build();
-        let image = Render::new(&[Source::Outline])
-            .format(Format::Alpha)
-            .render(&mut scaler, glyph_id)?;
+        let mut render = Render::new(&[Source::Outline]);
+        render.format(Format::Alpha);
+        if synth.bold {
+            render.embolden(font.size() * 0.03);
+        } else if synth.italic {
+            // A shear spreads stem coverage, so the skewed face reads lighter
+            // than the upright one; a hair of emboldening restores the weight.
+            render.embolden(font.size() * 0.0125);
+        }
+        if synth.italic {
+            render.transform(Some(Transform::skew(
+                Angle::from_degrees(ITALIC_SKEW_DEGREES),
+                Angle::ZERO,
+            )));
+        }
+        let image = render.render(&mut scaler, glyph_id)?;
         if image.data.is_empty() {
             return None;
         }

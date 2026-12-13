@@ -37,7 +37,7 @@ fn text_becomes_glyph_quads_in_cell_coordinates() {
 }
 
 #[test]
-fn styled_cells_use_palette_colors_and_bold_doubles_quads() {
+fn styled_cells_use_palette_colors_and_a_real_bold_face() {
     let mut ui = ui();
     let mut session = Session::new(20, 4).expect("session");
     session.feed(b"\x1b[1;31mX\x1b[0m");
@@ -53,8 +53,11 @@ fn styled_cells_use_palette_colors_and_bold_doubles_quads() {
         .iter()
         .filter(|quad| quad.color == red)
         .collect();
-    assert_eq!(x_quads.len(), 2, "bold draws the glyph twice");
-    assert_eq!(x_quads[1].x - x_quads[0].x, 1.0, "the bold copy is offset");
+    assert_eq!(
+        x_quads.len(),
+        1,
+        "a bold glyph is drawn once from its bold face"
+    );
 }
 
 #[test]
@@ -164,6 +167,39 @@ fn scale_change_reloads_the_font() {
     assert!(
         after.cell_width > before.cell_width && after.cell_height > before.cell_height,
         "2x scale must grow the cells: {before:?} -> {after:?}"
+    );
+}
+
+#[test]
+fn bold_text_draws_one_quad_per_glyph() {
+    let mut ui = ui();
+    let mut session = Session::new(20, 4).expect("session");
+    session.feed(b"\x1b[1mAB\x1b[0m");
+    let scene = ui.build(&mut session, 200, 100).expect("scene");
+    assert_eq!(
+        scene.glyphs.len(),
+        2,
+        "a bold glyph is drawn once, not as a doubled offset copy"
+    );
+}
+
+#[test]
+fn bold_and_italic_cells_take_their_own_atlas_entries() {
+    let mut ui = ui();
+    let mut session = Session::new(20, 4).expect("session");
+    session.feed(b"A\x1b[1mA\x1b[3mA\x1b[0m");
+    let scene = ui.build(&mut session, 200, 100).expect("scene");
+    let mut sources: Vec<(u32, u32)> = scene
+        .glyphs
+        .iter()
+        .map(|q| (q.u as u32, q.v as u32))
+        .collect();
+    sources.sort_unstable();
+    sources.dedup();
+    assert_eq!(
+        sources.len(),
+        3,
+        "regular, bold and italic A must not share one cached glyph"
     );
 }
 
@@ -720,7 +756,7 @@ fn the_selected_match_gets_an_outline() {
 #[test]
 fn an_unknown_font_family_falls_back_to_the_default() {
     let ui = Ui::new(UiConfig {
-        font_family: Some("No Such Font 12345".to_owned()),
+        font_families: vec!["No Such Font 12345".to_owned()],
         ..Default::default()
     });
     assert!(ui.is_ok(), "a missing family must not break startup");

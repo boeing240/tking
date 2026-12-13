@@ -17,13 +17,16 @@ and grapheme clusters, Kitty graphics. Plan: `docs/plans/m12.md`. Gap list:
 
 - M11 shipped as `0.7.1` (ADR 0018, `docs/plans/m11.md`); `0.7.0`'s release
   run failed twice on the new end-to-end test, so the fix shipped as `0.7.1`.
-- M12 plan written: `docs/plans/m12.md` — `FontStack` faces and synthesis, an
-  atlas keyed by `(face, glyph)` plus an RGBA atlas, ligatures, graphemes from
-  the row-cells API, emoji fallback, Kitty images. Seven checked steps.
-- Next step: start step 1 (faces and the stack) once the plan is approved.
-- Last release: `v0.7.1` (2026-12-13), release run green, with
-  `tking-0.7.1-x86_64-pc-windows-gnu.zip`, `tking-setup-0.7.1.exe` and
-  `SHA256SUMS`.
+- M12 step 1 done: `FontStack` in `crates/font` loads four styles per
+  configured family plus a fallback chain, caches codepoint to face, and
+  synthesizes missing bold (embolden) and italic (12° shear) faces; the atlas
+  is keyed by `(face, glyph)` and the old 1 px double-draw for bold is gone.
+  `font-family` is a comma-separated list with `font-family-bold`/`-italic`/
+  `-bold-italic` overrides. Verified in the window: bold, italic and
+  bold-italic render as distinct faces.
+- Next step: M12 step 2 — the RGBA colour atlas and the `PSColor` pipeline
+  (the `(face, glyph)` key landed with step 1).
+- Last release: `v0.7.1` (2026-12-13), release run green.
 
 ## Milestones
 

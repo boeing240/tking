@@ -51,18 +51,26 @@
 - `FontDatabase` wraps `fontdb`: it scans the system font directories and
   resolves the default family order (Cascadia Mono, Cascadia Code, Consolas,
   Lucida Console, Courier New, then any monospaced face).
+- `FontStack` loads the faces one grid needs: the configured families in
+  order, four styles each (regular, bold, italic, bold-italic) picked with
+  `fontdb`'s weight and slant matching, and a per-codepoint cache that maps a
+  character to the first face in the chain that has it. A family without a
+  bold or italic face gets a synthesized one: the rasterizer emboldens or
+  shears the outline, and the synthesized face keeps its own atlas slot.
 - `Font` owns the font file and exposes `CellMetrics`:
   `cell_width = ceil(advance('0'))`,
   `cell_height = ceil(ascent + descent + leading)`,
   `baseline = ceil(ascent)`. Width and height are ceiled to whole pixels so
-  the grid stays pixel-aligned.
+  the grid stays pixel-aligned. The stack takes its cell metrics from the
+  regular face of the first family.
 - `Shaper` and `Rasterizer` hold the reusable `swash` contexts; keep one of
-  each per thread. Shaping is one run at the font's size; itemization by
-  script/direction and font fallback belong to the row renderer.
+  each per thread. Shaping is one run at the font's size, always inside one
+  face; itemization by script/direction belongs to the row renderer.
 - `GlyphAtlas` packs 8-bit alpha masks with shelf packing and 1 px padding;
-  one atlas belongs to one font at one size. The scene builder bumps an atlas
-  generation whenever the pixels change, and the D3D11 backend re-uploads
-  the `R8_UNORM` texture on that generation.
+  entries are keyed by `GlyphKey { face, glyph }`, so the same glyph id from
+  two faces never shares a slot. One atlas belongs to one stack at one size.
+  The scene builder bumps an atlas generation whenever the pixels change, and
+  the D3D11 backend re-uploads the `R8_UNORM` texture on that generation.
 
 ## Data flow
 

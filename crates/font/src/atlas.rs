@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 
 use crate::Font;
-use crate::raster::{GlyphImage, Rasterizer};
+use crate::raster::{GlyphImage, Rasterizer, Synthesis};
 
 /// Space kept between packed glyphs so bilinear sampling cannot bleed.
 const PADDING: u32 = 1;
@@ -35,16 +35,25 @@ struct Shelf {
     next_x: u32,
 }
 
+/// Identifies one cached glyph: which face drew it and its glyph id.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct GlyphKey {
+    /// Index of the face in the [`FontStack`](crate::FontStack).
+    pub face: u8,
+    /// Glyph id inside that face.
+    pub glyph: u16,
+}
+
 /// An alpha atlas packed with one shelf per glyph height class.
 ///
-/// One atlas belongs to one font at one size; create a new atlas when either
+/// One atlas belongs to one stack at one size; create a new atlas when either
 /// changes.
 pub struct GlyphAtlas {
     width: u32,
     height: u32,
     pixels: Vec<u8>,
     shelves: Vec<Shelf>,
-    entries: HashMap<u16, AtlasEntry>,
+    entries: HashMap<GlyphKey, AtlasEntry>,
 }
 
 impl GlyphAtlas {
@@ -94,32 +103,38 @@ impl GlyphAtlas {
         self.entries.is_empty()
     }
 
-    /// The entry for `glyph_id`, if it is already cached.
-    pub fn lookup(&self, glyph_id: u16) -> Option<AtlasEntry> {
-        self.entries.get(&glyph_id).copied()
+    /// The entry for `key`, if it is already cached.
+    pub fn lookup(&self, key: GlyphKey) -> Option<AtlasEntry> {
+        self.entries.get(&key).copied()
     }
 
-    /// Rasterize `glyph_id` and pack it, or return the cached entry.
+    /// Rasterize `glyph_id` of `face` and pack it, or return the cached entry.
     ///
     /// Returns `None` when the glyph has no outline or the atlas is full.
     pub fn get_or_insert(
         &mut self,
         rasterizer: &mut Rasterizer,
+        face: u8,
         font: &Font,
         glyph_id: u16,
+        synth: Synthesis,
     ) -> Option<AtlasEntry> {
-        if let Some(entry) = self.lookup(glyph_id) {
+        let key = GlyphKey {
+            face,
+            glyph: glyph_id,
+        };
+        if let Some(entry) = self.lookup(key) {
             return Some(entry);
         }
-        let image = rasterizer.rasterize(font, glyph_id)?;
-        self.insert(glyph_id, &image)
+        let image = rasterizer.rasterize(font, glyph_id, synth)?;
+        self.insert(key, &image)
     }
 
     /// Pack an already rasterized glyph, or return the cached entry.
     ///
     /// Returns `None` when the atlas is full.
-    pub fn insert(&mut self, glyph_id: u16, image: &GlyphImage) -> Option<AtlasEntry> {
-        if let Some(entry) = self.lookup(glyph_id) {
+    pub fn insert(&mut self, key: GlyphKey, image: &GlyphImage) -> Option<AtlasEntry> {
+        if let Some(entry) = self.lookup(key) {
             return Some(entry);
         }
 
@@ -146,7 +161,7 @@ impl GlyphAtlas {
             left: image.left,
             top: image.top,
         };
-        self.entries.insert(glyph_id, entry);
+        self.entries.insert(key, entry);
         Some(entry)
     }
 
@@ -194,11 +209,19 @@ mod tests {
         }
     }
 
+    fn key(face: u8, glyph: u16) -> GlyphKey {
+        GlyphKey { face, glyph }
+    }
+
     #[test]
     fn packed_glyphs_land_at_their_entries() {
         let mut atlas = GlyphAtlas::new(16, 16);
-        let a = atlas.insert(1, &image(3, 3, 7)).expect("first glyph");
-        let b = atlas.insert(2, &image(3, 3, 9)).expect("second glyph");
+        let a = atlas
+            .insert(key(0, 1), &image(3, 3, 7))
+            .expect("first glyph");
+        let b = atlas
+            .insert(key(0, 2), &image(3, 3, 9))
+            .expect("second glyph");
 
         assert_ne!((a.x, a.y), (b.x, b.y));
         assert_eq!(a.width, 3);
@@ -217,8 +240,10 @@ mod tests {
     #[test]
     fn cached_glyphs_are_returned_without_repacking() {
         let mut atlas = GlyphAtlas::new(16, 16);
-        let first = atlas.insert(1, &image(4, 4, 5)).expect("glyph");
-        let second = atlas.insert(1, &image(4, 4, 0)).expect("cached glyph");
+        let first = atlas.insert(key(0, 1), &image(4, 4, 5)).expect("glyph");
+        let second = atlas
+            .insert(key(0, 1), &image(4, 4, 0))
+            .expect("cached glyph");
 
         assert_eq!(first, second);
         assert_eq!(atlas.len(), 1);
@@ -226,9 +251,26 @@ mod tests {
     }
 
     #[test]
+    fn the_same_glyph_id_of_two_faces_gets_two_entries() {
+        let mut atlas = GlyphAtlas::new(16, 16);
+        let regular = atlas
+            .insert(key(0, 7), &image(4, 4, 3))
+            .expect("regular glyph");
+        let bold = atlas
+            .insert(key(1, 7), &image(4, 4, 6))
+            .expect("bold glyph");
+
+        assert_ne!((regular.x, regular.y), (bold.x, bold.y));
+        assert_eq!(atlas.len(), 2);
+        assert_eq!(atlas.pixels()[0], 3);
+    }
+
+    #[test]
     fn whitespace_takes_no_space() {
         let mut atlas = GlyphAtlas::new(4, 4);
-        let entry = atlas.insert(3, &image(0, 0, 0)).expect("whitespace");
+        let entry = atlas
+            .insert(key(0, 3), &image(0, 0, 0))
+            .expect("whitespace");
         assert_eq!((entry.x, entry.y, entry.width, entry.height), (0, 0, 0, 0));
         assert!(atlas.pixels().iter().all(|&pixel| pixel == 0));
     }
@@ -236,8 +278,8 @@ mod tests {
     #[test]
     fn a_full_atlas_rejects_new_glyphs() {
         let mut atlas = GlyphAtlas::new(4, 4);
-        assert!(atlas.insert(1, &image(3, 3, 1)).is_some());
-        assert!(atlas.insert(2, &image(3, 3, 2)).is_none());
+        assert!(atlas.insert(key(0, 1), &image(3, 3, 1)).is_some());
+        assert!(atlas.insert(key(0, 2), &image(3, 3, 2)).is_none());
     }
 
     #[test]
@@ -247,7 +289,7 @@ mod tests {
             let height = 6 + u32::from(id) % 25;
             let width = 6 + u32::from(id) % 5;
             assert!(
-                atlas.insert(id, &image(width, height, 1)).is_some(),
+                atlas.insert(key(0, id), &image(width, height, 1)).is_some(),
                 "glyph {id} (height {height}) did not fit: {} packed",
                 atlas.len()
             );

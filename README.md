@@ -59,7 +59,10 @@ The config file also sets the look; the default is Dracula at 16 px with
 theme = dracula                 # or catppuccin-mocha, catppuccin-latte,
                                 # tokyo-night, nord, gruvbox-dark,
                                 # solarized-dark, one-dark
-font-family = Cascadia Mono     # falls back to the default list when missing
+font-family = Cascadia Mono, Consolas   # tried in order; defaults when missing
+font-family-bold = Cascadia Code       # optional per-style overrides
+font-family-italic = Cascadia Code
+font-family-bold-italic = Cascadia Code
 font-size = 16
 window-padding-x = 8
 window-padding-y = 8
@@ -69,7 +72,11 @@ cursor-blink = false
 
 Individual colors override the theme: `background`, `foreground`,
 `cursor-color`, `selection-background`, `selection-foreground` (any
-`#rgb`/`#rrggbb`) and `palette = 0=#rrggbb` for the 16 ANSI slots. The
+`#rgb`/`#rrggbb`) and `palette = 0=#rrggbb` for the 16 ANSI slots. A
+`font-family` line takes a comma-separated list and repeated lines append to
+it; the terminal uses the first installed family, and a codepoint that family
+lacks falls through the rest of the list. A family with no bold or italic
+face gets a synthesized one. The
 window frame takes the theme colors too: border and header, with rounded
 corners on Windows 11. Changes apply at startup.
 

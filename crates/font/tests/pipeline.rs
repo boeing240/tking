@@ -1,6 +1,6 @@
 #![cfg(windows)]
 
-use tking_font::{Font, FontDatabase, GlyphAtlas, Rasterizer, Shaper};
+use tking_font::{Font, FontDatabase, GlyphAtlas, GlyphKey, Rasterizer, Shaper, Synthesis};
 
 #[test]
 fn system_font_pipeline_works_end_to_end() {
@@ -43,7 +43,9 @@ fn system_font_pipeline_works_end_to_end() {
 
     let h = shaper.shape(&font, "H").glyphs[0].glyph_id;
     let mut rasterizer = Rasterizer::new();
-    let image = rasterizer.rasterize(&font, h).expect("rasterize H");
+    let image = rasterizer
+        .rasterize(&font, h, Synthesis::default())
+        .expect("rasterize H");
     assert!(image.width > 0 && image.height > 0, "H has a visible mask");
     assert!(
         image.data.iter().any(|&alpha| alpha > 0),
@@ -51,16 +53,82 @@ fn system_font_pipeline_works_end_to_end() {
     );
 
     let mut atlas = GlyphAtlas::new(256, 256);
+    let key = GlyphKey { face: 0, glyph: h };
     let first = atlas
-        .get_or_insert(&mut rasterizer, &font, h)
+        .get_or_insert(&mut rasterizer, 0, &font, h, Synthesis::default())
         .expect("pack H");
     let second = atlas
-        .get_or_insert(&mut rasterizer, &font, h)
+        .get_or_insert(&mut rasterizer, 0, &font, h, Synthesis::default())
         .expect("H comes from the cache");
     assert_eq!(first, second);
+    assert_eq!(atlas.lookup(key), Some(first));
     assert_eq!(atlas.len(), 1);
     assert!(
         atlas.pixels().iter().any(|&alpha| alpha > 0),
         "atlas must contain the rasterized mask"
     );
+}
+
+#[test]
+fn synthesis_changes_the_rasterized_mask() {
+    let db = FontDatabase::new();
+    let face = db
+        .resolve_default()
+        .expect("a monospaced system font is installed");
+    let font = Font::from_database(&db, face, 32.0).expect("load the font");
+    let mut rasterizer = Rasterizer::new();
+    let glyph = Shaper::new().shape(&font, "H").glyphs[0].glyph_id;
+
+    let plain = rasterizer
+        .rasterize(&font, glyph, Synthesis::default())
+        .expect("plain H");
+    let bold = rasterizer
+        .rasterize(
+            &font,
+            glyph,
+            Synthesis {
+                bold: true,
+                italic: false,
+            },
+        )
+        .expect("emboldened H");
+    let italic = rasterizer
+        .rasterize(
+            &font,
+            glyph,
+            Synthesis {
+                bold: false,
+                italic: true,
+            },
+        )
+        .expect("skewed H");
+
+    assert_ne!(plain.data, bold.data, "emboldening must change the pixels");
+    assert!(bold.width >= plain.width, "a faux bold glyph is wider");
+    assert_ne!(plain.data, italic.data, "the skew must change the pixels");
+    let lean = ink_lean(&italic) - ink_lean(&plain);
+    assert!(
+        lean > 1.0,
+        "a skewed glyph leans right: top half sits {lean:.1}px right of the bottom half"
+    );
+}
+
+fn ink_lean(image: &tking_font::GlyphImage) -> f32 {
+    let width = image.width as usize;
+    let half = image.height as usize / 2;
+    let centroid = |rows: std::ops::Range<usize>| {
+        let mut sum = 0.0f32;
+        let mut weight = 0.0f32;
+        for row in rows {
+            for col in 0..width {
+                let alpha = image.data[row * width + col] as f32;
+                sum += alpha * col as f32;
+                weight += alpha;
+            }
+        }
+        if weight == 0.0 { 0.0 } else { sum / weight }
+    };
+    let top = centroid(0..half);
+    let bottom = centroid(half..image.height as usize);
+    top - bottom
 }

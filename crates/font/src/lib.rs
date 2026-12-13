@@ -9,17 +9,19 @@ pub mod discovery;
 pub mod metrics;
 pub mod raster;
 pub mod shape;
+pub mod stack;
 
 use std::fmt;
 use std::sync::Arc;
 
 use swash::FontRef;
 
-pub use atlas::{AtlasEntry, GlyphAtlas};
-pub use discovery::{DEFAULT_FAMILIES, FaceId, FontDatabase};
+pub use atlas::{AtlasEntry, GlyphAtlas, GlyphKey};
+pub use discovery::{DEFAULT_FAMILIES, FaceId, FaceStyle, FontDatabase};
 pub use metrics::CellMetrics;
-pub use raster::{GlyphImage, Rasterizer};
+pub use raster::{GlyphImage, Rasterizer, Synthesis};
 pub use shape::{ShapedGlyph, ShapedText, Shaper};
+pub use stack::{FamilySet, FontStack, FontStyle};
 
 /// Why a font could not be loaded or measured.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -31,6 +33,8 @@ pub enum FontError {
     InvalidFont,
     /// The requested pixel size is not a positive finite number.
     InvalidSize,
+    /// No configured or built-in family is installed.
+    NoFace,
 }
 
 impl fmt::Display for FontError {
@@ -39,6 +43,7 @@ impl fmt::Display for FontError {
             FontError::UnreadableFace => f.write_str("font face is unreadable"),
             FontError::InvalidFont => f.write_str("file is not a usable font"),
             FontError::InvalidSize => f.write_str("font size must be positive and finite"),
+            FontError::NoFace => f.write_str("no usable font is installed"),
         }
     }
 }
@@ -93,6 +98,12 @@ impl Font {
 
     pub(crate) fn font_ref(&self) -> Option<FontRef<'_>> {
         FontRef::from_index(&self.data, self.index as usize)
+    }
+
+    /// Whether the face has a glyph for `ch`.
+    pub fn has_glyph(&self, ch: char) -> bool {
+        self.font_ref()
+            .is_some_and(|font| font.charmap().map(ch) != 0)
     }
 }
 

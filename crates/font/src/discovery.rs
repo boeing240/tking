@@ -20,6 +20,15 @@ pub const DEFAULT_FAMILIES: &[&str] = &[
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct FaceId(fontdb::ID);
 
+/// Weight and slant a face declares in its own metadata.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FaceStyle {
+    /// The face is at least semibold.
+    pub bold: bool,
+    /// The face is italic or oblique.
+    pub italic: bool,
+}
+
 /// The set of fonts installed on this machine.
 pub struct FontDatabase {
     db: Database,
@@ -66,6 +75,39 @@ impl FontDatabase {
     pub fn resolve_default(&self) -> Option<FaceId> {
         self.resolve(DEFAULT_FAMILIES)
             .or_else(|| self.first_monospaced())
+    }
+
+    /// Resolve the best face of `families` for a weight and slant.
+    ///
+    /// `fontdb` matches the nearest available face, so a family with only a
+    /// regular face returns it for every combination; compare with
+    /// [`FontDatabase::face_style`] to tell a real face from a substitute.
+    pub fn resolve_styled(&self, families: &[&str], bold: bool, italic: bool) -> Option<FaceId> {
+        let families: Vec<Family<'_>> = families.iter().map(|name| Family::Name(name)).collect();
+        let query = Query {
+            families: &families,
+            weight: if bold {
+                fontdb::Weight::BOLD
+            } else {
+                fontdb::Weight::NORMAL
+            },
+            style: if italic {
+                fontdb::Style::Italic
+            } else {
+                fontdb::Style::Normal
+            },
+            ..Query::default()
+        };
+        self.db.query(&query).map(FaceId)
+    }
+
+    /// What a face declares about its own weight and slant.
+    pub fn face_style(&self, face: FaceId) -> Option<FaceStyle> {
+        let info = self.db.face(face.0)?;
+        Some(FaceStyle {
+            bold: info.weight.0 >= 600,
+            italic: info.style != fontdb::Style::Normal,
+        })
     }
 
     fn first_monospaced(&self) -> Option<FaceId> {

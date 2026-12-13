@@ -19,8 +19,8 @@ use frame::{CLOSE_INSET, CLOSE_SIZE, TAB_RADIUS, TAB_TEXT_INSET, scaled};
 
 use tking_core::{PaneId, PromptMarkKind, Rect, Session};
 use tking_font::{
-    AtlasEntry, CellMetrics, Font, FontDatabase, FontError, GlyphAtlas, GlyphImage, Rasterizer,
-    Shaper,
+    AtlasEntry, CellMetrics, FamilySet, FontDatabase, FontError, FontStack, FontStyle, GlyphAtlas,
+    GlyphImage, GlyphKey, Rasterizer, Shaper,
 };
 use tking_vt_sys::{
     CursorStyle, Error as VtError, GhosttySgrUnderline, Rgb, Style, StyleColor, StyledCell,
@@ -70,8 +70,15 @@ pub struct UiConfig {
     pub scale: f32,
     /// Space kept free around the grid, in logical pixels.
     pub padding: u32,
-    /// Preferred font family; falls back to the built-in list when missing.
-    pub font_family: Option<String>,
+    /// Preferred font families in fallback order; the built-in list applies
+    /// when empty.
+    pub font_families: Vec<String>,
+    /// Family for bold cells; `None` keeps [`UiConfig::font_families`].
+    pub font_family_bold: Option<String>,
+    /// Family for italic cells; `None` keeps [`UiConfig::font_families`].
+    pub font_family_italic: Option<String>,
+    /// Family for bold-italic cells; `None` keeps [`UiConfig::font_families`].
+    pub font_family_bold_italic: Option<String>,
     /// Background of selected cells; `None` swaps the cell colors instead.
     pub selection_background: Option<Rgb>,
     /// Foreground of selected default-colored cells.
@@ -93,7 +100,10 @@ impl Default for UiConfig {
             font_size: 16.0,
             scale: 1.0,
             padding: 0,
-            font_family: None,
+            font_families: Vec::new(),
+            font_family_bold: None,
+            font_family_italic: None,
+            font_family_bold_italic: None,
             selection_background: None,
             selection_foreground: None,
             atlas_size: 1024,
@@ -111,8 +121,8 @@ impl Default for UiConfig {
 /// Turns session snapshots into scenes and owns the font pipeline.
 pub struct Ui {
     db: FontDatabase,
-    face: tking_font::FaceId,
-    font: Font,
+    families: FamilySet,
+    fonts: FontStack,
     cell: CellMetrics,
     shaper: Shaper,
     rasterizer: Rasterizer,
@@ -136,23 +146,29 @@ impl Ui {
     /// `config.font_size * config.scale`.
     pub fn new(config: UiConfig) -> Result<Ui, UiError> {
         let db = FontDatabase::new();
-        let face = config
-            .font_family
-            .as_deref()
-            .and_then(|family| db.resolve(&[family]))
-            .or_else(|| db.resolve_default())
-            .ok_or(UiError::NoFont)?;
+        let families = FamilySet {
+            regular: config.font_families.clone(),
+            bold: config.font_family_bold.clone(),
+            italic: config.font_family_italic.clone(),
+            bold_italic: config.font_family_bold_italic.clone(),
+        };
         let scale = if config.scale.is_finite() && config.scale > 0.0 {
             config.scale
         } else {
             1.0
         };
-        let font = Font::from_database(&db, face, config.font_size * scale)?;
-        let cell = font.cell_metrics();
+        let fonts = FontStack::load(&db, &families, config.font_size * scale).map_err(|err| {
+            if err == FontError::NoFace {
+                UiError::NoFont
+            } else {
+                UiError::Font(err)
+            }
+        })?;
+        let cell = fonts.cell_metrics();
         Ok(Ui {
             db,
-            face,
-            font,
+            families,
+            fonts,
             cell,
             shaper: Shaper::new(),
             rasterizer: Rasterizer::new(),
@@ -222,9 +238,9 @@ impl Ui {
         if !scale.is_finite() || scale <= 0.0 || (scale - self.scale).abs() < f32::EPSILON {
             return Ok(());
         }
-        let font = Font::from_database(&self.db, self.face, self.font_size * scale)?;
-        self.font = font;
-        self.cell = self.font.cell_metrics();
+        let fonts = FontStack::load(&self.db, &self.families, self.font_size * scale)?;
+        self.cell = fonts.cell_metrics();
+        self.fonts = fonts;
         self.scale = scale;
         self.padding = physical_padding(self.padding_logical, scale);
         self.header_height = physical_padding(self.header_height_logical, scale);
@@ -238,9 +254,9 @@ impl Ui {
         if !font_size.is_finite() || font_size <= 0.0 {
             return Ok(());
         }
-        let font = Font::from_database(&self.db, self.face, font_size * self.scale)?;
-        self.font = font;
-        self.cell = self.font.cell_metrics();
+        let fonts = FontStack::load(&self.db, &self.families, font_size * self.scale)?;
+        self.cell = fonts.cell_metrics();
+        self.fonts = fonts;
         self.font_size = font_size;
         self.atlas.clear();
         self.atlas_generation += 1;
@@ -419,24 +435,35 @@ impl Ui {
                     });
                 }
 
-                let key = RunKey {
-                    style: cell.style,
-                    fg,
-                    bg,
-                };
                 match cell.ch {
-                    Some(ch) if run.as_ref().is_some_and(|run| run.key == key) => {
-                        if let Some(run) = run.as_mut() {
-                            run.text.push(ch);
-                        }
-                    }
                     Some(ch) => {
-                        self.flush_run(scene, run.take(), row_top, origin_x, &palette, overflow);
-                        run = Some(Run {
-                            start: x as u16,
-                            key,
-                            text: String::from(ch),
-                        });
+                        let key = RunKey {
+                            face: self.fonts.face_for(
+                                ch,
+                                FontStyle::of(cell.style.bold(), cell.style.italic()),
+                            ),
+                            style: cell.style,
+                            fg,
+                            bg,
+                        };
+                        match run.as_mut() {
+                            Some(current) if current.key == key => current.text.push(ch),
+                            _ => {
+                                self.flush_run(
+                                    scene,
+                                    run.take(),
+                                    row_top,
+                                    origin_x,
+                                    &palette,
+                                    overflow,
+                                );
+                                run = Some(Run {
+                                    start: x as u16,
+                                    key,
+                                    text: String::from(ch),
+                                });
+                            }
+                        }
                     }
                     None => {
                         self.flush_run(scene, run.take(), row_top, origin_x, &palette, overflow);
@@ -791,13 +818,14 @@ impl Ui {
     }
 
     fn push_text(&mut self, scene: &mut Scene, run: TextRun<'_>, overflow: &mut bool) {
-        let shaped = self.shaper.shape(&self.font, run.text);
+        let face = self.fonts.style_face(FontStyle::Regular);
+        let shaped = self.shaper.shape(self.fonts.font(face), run.text);
         let mut advance = 0.0f32;
         for glyph in &shaped.glyphs {
             if advance + glyph.advance.max(0.0) > run.max_width + 0.5 {
                 break;
             }
-            match self.glyph(glyph.glyph_id) {
+            match self.glyph(face, glyph.glyph_id) {
                 GlyphLookup::Quad(entry) => scene.glyphs.push(GlyphQuad {
                     x: (run.x + advance + glyph.x + entry.left as f32).round(),
                     y: (run.baseline - glyph.y - entry.top as f32).round(),
@@ -830,7 +858,7 @@ impl Ui {
         let cell_w = self.cell.cell_width as f32;
         let baseline = self.cell.baseline as f32;
         let start_x = origin_x + run.start as f32 * cell_w;
-        let shaped = self.shaper.shape(&self.font, &run.text);
+        let shaped = self.shaper.shape(self.fonts.font(run.key.face), &run.text);
         let span_cells: usize = shaped
             .glyphs
             .iter()
@@ -878,11 +906,11 @@ impl Ui {
         let color = if style.inverse() { bg } else { fg };
         let mut cells = 0usize;
         for glyph in &shaped.glyphs {
-            match self.glyph(glyph.glyph_id) {
+            match self.glyph(run.key.face, glyph.glyph_id) {
                 GlyphLookup::Quad(entry) => {
                     let x = (start_x + cells as f32 * cell_w + glyph.x + entry.left as f32).round();
                     let y = (row_top + baseline - glyph.y - entry.top as f32).round();
-                    let quad = GlyphQuad {
+                    scene.glyphs.push(GlyphQuad {
                         x,
                         y,
                         width: entry.width as f32,
@@ -890,11 +918,7 @@ impl Ui {
                         u: entry.x as f32,
                         v: entry.y as f32,
                         color,
-                    };
-                    scene.glyphs.push(quad);
-                    if style.bold() {
-                        scene.glyphs.push(GlyphQuad { x: x + 1.0, ..quad });
-                    }
+                    });
                 }
                 GlyphLookup::Blank => {}
                 GlyphLookup::Full => *overflow = true,
@@ -903,15 +927,23 @@ impl Ui {
         }
     }
 
-    fn glyph(&mut self, glyph_id: u16) -> GlyphLookup {
-        if let Some(entry) = self.atlas.lookup(glyph_id) {
+    fn glyph(&mut self, face: u8, glyph_id: u16) -> GlyphLookup {
+        let key = GlyphKey {
+            face,
+            glyph: glyph_id,
+        };
+        if let Some(entry) = self.atlas.lookup(key) {
             return if entry.width == 0 {
                 GlyphLookup::Blank
             } else {
                 GlyphLookup::Quad(entry)
             };
         }
-        let Some(image) = self.rasterizer.rasterize(&self.font, glyph_id) else {
+        let synth = self.fonts.synthesis(face);
+        let Some(image) = self
+            .rasterizer
+            .rasterize(self.fonts.font(face), glyph_id, synth)
+        else {
             let blank = GlyphImage {
                 width: 0,
                 height: 0,
@@ -919,10 +951,10 @@ impl Ui {
                 top: 0,
                 data: Vec::new(),
             };
-            let _ = self.atlas.insert(glyph_id, &blank);
+            let _ = self.atlas.insert(key, &blank);
             return GlyphLookup::Blank;
         };
-        let Some(entry) = self.atlas.insert(glyph_id, &image) else {
+        let Some(entry) = self.atlas.insert(key, &image) else {
             return GlyphLookup::Full;
         };
         self.atlas_generation += 1;
@@ -946,6 +978,7 @@ struct TextRun<'a> {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct RunKey {
+    face: u8,
     style: Style,
     fg: Rgb,
     bg: Rgb,

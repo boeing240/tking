@@ -100,7 +100,14 @@ pub struct Binding {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Config {
     pub font_size: f32,
-    pub font_family: Option<String>,
+    /// Families tried in order; the built-in list applies when empty.
+    pub font_families: Vec<String>,
+    /// Family for bold cells; `None` keeps `font_families`.
+    pub font_family_bold: Option<String>,
+    /// Family for italic cells; `None` keeps `font_families`.
+    pub font_family_italic: Option<String>,
+    /// Family for bold-italic cells; `None` keeps `font_families`.
+    pub font_family_bold_italic: Option<String>,
     /// The window title; the running program replaces it only when
     /// `title_from_shell` is set.
     pub title: String,
@@ -146,7 +153,10 @@ impl Default for Config {
     fn default() -> Config {
         Config {
             font_size: 16.0,
-            font_family: None,
+            font_families: Vec::new(),
+            font_family_bold: None,
+            font_family_italic: None,
+            font_family_bold_italic: None,
             title: DEFAULT_TITLE.to_owned(),
             title_from_shell: false,
             command: None,
@@ -198,12 +208,16 @@ impl Config {
             let result = match name {
                 "font-size" => parse_font_size(value).map(|size| config.font_size = size),
                 "font-family" => {
-                    if value.is_empty() {
-                        Err("`font-family` needs a family name".to_owned())
-                    } else {
-                        config.font_family = Some(value.to_owned());
-                        Ok(())
-                    }
+                    parse_font_families(value).map(|names| config.font_families.extend(names))
+                }
+                "font-family-bold" => {
+                    parse_family(value).map(|name| config.font_family_bold = Some(name))
+                }
+                "font-family-italic" => {
+                    parse_family(value).map(|name| config.font_family_italic = Some(name))
+                }
+                "font-family-bold-italic" => {
+                    parse_family(value).map(|name| config.font_family_bold_italic = Some(name))
                 }
                 "title" => parse_title(value).map(|title| config.title = title),
                 "title-from-shell" => {
@@ -319,6 +333,29 @@ fn parse_font_size(value: &str) -> Result<f32, String> {
         Ok(size)
     } else {
         Err(format!("`{value}` is not a positive font size"))
+    }
+}
+
+fn parse_font_families(value: &str) -> Result<Vec<String>, String> {
+    let names: Vec<String> = value
+        .split(',')
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .map(str::to_owned)
+        .collect();
+    if names.is_empty() {
+        Err("`font-family` needs a family name".to_owned())
+    } else {
+        Ok(names)
+    }
+}
+
+fn parse_family(value: &str) -> Result<String, String> {
+    let name = value.trim();
+    if name.is_empty() {
+        Err("a font family key needs a family name".to_owned())
+    } else {
+        Ok(name.to_owned())
     }
 }
 
@@ -902,6 +939,32 @@ keybind = shift+page_up=scroll_lines:-10
     }
 
     #[test]
+    fn font_families_form_a_list_and_repeated_lines_append() {
+        let text = "\
+font-family = Cascadia Mono, Consolas\nfont-family = Courier New\nfont-family-bold = Cascadia Code\nfont-family-italic = Consolas\nfont-family-bold-italic = Cascadia Code\n";
+        let (config, errors) = Config::parse(text);
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(
+            config.font_families,
+            ["Cascadia Mono", "Consolas", "Courier New"]
+        );
+        assert_eq!(config.font_family_bold.as_deref(), Some("Cascadia Code"));
+        assert_eq!(config.font_family_italic.as_deref(), Some("Consolas"));
+        assert_eq!(
+            config.font_family_bold_italic.as_deref(),
+            Some("Cascadia Code")
+        );
+    }
+
+    #[test]
+    fn an_empty_font_family_list_is_reported() {
+        let (config, errors) = Config::parse("font-family = ,\nfont-family-bold =  \n");
+        assert_eq!(errors.len(), 2, "{errors:?}");
+        assert!(config.font_families.is_empty());
+        assert!(config.font_family_bold.is_none());
+    }
+
+    #[test]
     fn theme_and_color_keys_resolve_after_the_file_is_read() {
         let text = "\
 theme = Nord
@@ -947,7 +1010,7 @@ window-padding-y = 3
         assert_eq!(config.theme.ansi[0], nord.ansi[0], "untouched slots stay");
         assert_eq!(config.cursor_style, CursorStyle::Bar);
         assert!(config.cursor_blink);
-        assert_eq!(config.font_family.as_deref(), Some("Consolas"));
+        assert_eq!(config.font_families, ["Consolas"]);
         assert_eq!(config.padding, 3);
     }
 

@@ -632,3 +632,25 @@ fails in this session (invalid handle), so the taskbar bar and a toast could
 not be captured, and the first key posted with `PostMessage` arrives without
 its character (one `text=None` press logged); a real keyboard, the taskbar
 and a toast stay manual checks.
+
+M12 step 1 closed the single-face pipeline: `crates/font/src/stack.rs` loads
+four styles per family in the configured chain (six families at most, the
+configured list first, then the built-in one), shares one `Arc<[u8]>` per
+face file, and caches `(char, style) -> face`. A family whose bold or italic
+query comes back with the regular face's metadata is synthesized in the
+rasterizer (`Render::embolden(size * 0.03)` for bold, `Transform::skew(12°)`
+plus `embolden(size * 0.0125)` for italic), and each synthesized face keeps
+its own atlas slot. The atlas is keyed by `GlyphKey { face, glyph }`.
+
+Evidence (2026-12-13): `cargo test --workspace` green (font 6 + 2 + 6,
+core 96, ui 25, app 11), `cargo clippy --workspace --all-targets -- -D
+warnings` and `cargo fmt --all -- --check` clean. The release window
+(`PrintWindow`, 816×508, `APPDATA` pointed at a temp dir with a
+`command = powershell ...` that prints four styled lines) shows bold, italic
+and bold-italic as distinct faces; a 4× nearest-neighbour zoom shows the
+italic leaning right with stems as heavy as the upright face. Two findings:
+the first skew attempt put `0.2126` in `Transform::xy` and produced a
+*vertical* shear (the mask grew two rows taller and not one pixel wider),
+because zeno reads `x' = x*xx + y*yx` — the horizontal shear belongs in
+`yx`; and `CascadiaMono.ttf` on this machine is the only Cascadia Mono file,
+so bold and italic here are the synthesized paths, not shipped faces.
