@@ -725,3 +725,53 @@ fn an_unknown_font_family_falls_back_to_the_default() {
     });
     assert!(ui.is_ok(), "a missing family must not break startup");
 }
+
+#[test]
+fn a_failed_command_paints_the_gutter_mark() {
+    let mut ui = Ui::new(UiConfig {
+        padding: 8,
+        ..Default::default()
+    })
+    .expect("ui");
+    let cell = ui.cell_metrics();
+    let mut session = Session::new(20, 4).expect("session");
+    session.feed(b"\x1b]133;A\x07PS> \x1b]133;B\x07ls\x1b]133;C\x07out\r\n\x1b]133;D;1\x07");
+    let red = session
+        .render_mut()
+        .expect("render")
+        .palette()
+        .expect("palette")[1];
+
+    let scene = ui.build(&mut session, 200, 100).expect("scene");
+    let mark = scene
+        .solids
+        .iter()
+        .find(|quad| quad.color == red && quad.height == cell.cell_height as f32)
+        .expect("a red gutter mark for the failed command");
+    assert!(
+        mark.x + mark.width <= ui.padding() as f32,
+        "the mark stays in the left padding: {mark:?}"
+    );
+    assert_eq!(mark.y, ui.padding() as f32, "on the prompt row");
+}
+
+#[test]
+fn a_prompt_without_a_command_gets_the_neutral_mark() {
+    let mut ui = Ui::new(UiConfig {
+        padding: 8,
+        ..Default::default()
+    })
+    .expect("ui");
+    let cell = ui.cell_metrics();
+    let mut session = Session::new(20, 4).expect("session");
+    session.feed(b"\x1b]133;A\x07PS> \x1b]133;B\x07");
+
+    let scene = ui.build(&mut session, 200, 100).expect("scene");
+    let bars: Vec<_> = scene
+        .solids
+        .iter()
+        .filter(|quad| quad.height == cell.cell_height as f32 && quad.x < ui.padding() as f32)
+        .collect();
+    assert_eq!(bars.len(), 1, "one prompt mark: {bars:?}");
+    assert_eq!(bars[0].y, ui.padding() as f32);
+}

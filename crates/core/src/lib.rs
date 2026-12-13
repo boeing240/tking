@@ -17,11 +17,11 @@ pub mod theme;
 pub mod update;
 
 pub use clipboard::{Access, Clipboard, ClipboardPolicy};
-pub use config::{Action, Binding, Config, ConfigError, SearchDirection};
+pub use config::{Action, Binding, Config, ConfigError, NotifyPolicy, SearchDirection};
 pub use input::KeyInput;
 pub use layout::{CloseEffect, PaneId, Rect, SplitAxis, SplitDirection, SplitTree, Tab, Workspace};
 pub use pty::{CommandSpec, Pty, PtySize, PtySystem};
-pub use session::{SearchProgress, Session};
+pub use session::{PromptMark, PromptMarkKind, SearchProgress, Session, SessionEvent};
 pub use theme::{DEFAULT_THEME, THEME_NAMES, Theme, builtin as builtin_theme, parse_color};
-pub use tking_vt_sys::{GhosttyKey, GhosttyMods, KeyAction};
+pub use tking_vt_sys::{GhosttyKey, GhosttyMods, KeyAction, ProgressState, PromptStep};
 pub use update::{Version, release_tag};

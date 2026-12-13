@@ -13,8 +13,81 @@ use crate::{
 /// A callback receiving the bytes the terminal wants written to the pty.
 pub type WritePtyFn = Box<dyn FnMut(&[u8])>;
 
-/// A callback with no payload (bell, title change).
+/// A callback with no payload (bell, title change, full reset).
 pub type NotifyFn = Box<dyn FnMut()>;
+
+/// One step of a command reported by the shell (OSC 133).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PromptStep {
+    /// The shell starts drawing a prompt.
+    PromptStart,
+    /// The prompt ended; the user is typing a command.
+    InputStart,
+    /// The command is about to run; output follows.
+    OutputStart,
+    /// The command ended.
+    CommandEnd,
+}
+
+/// Which prompt a [`PromptStep::PromptStart`] starts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PromptKind {
+    Primary,
+    Right,
+    Continuation,
+    Secondary,
+}
+
+/// One semantic prompt event (OSC 133).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct SemanticPromptEvent {
+    pub step: Option<PromptStep>,
+    pub prompt: Option<PromptKind>,
+    /// Set for [`PromptStep::CommandEnd`] when the shell reported it.
+    pub exit_code: Option<i32>,
+    /// The command line, when the shell sent it with [`PromptStep::OutputStart`].
+    pub command: String,
+    /// The shell's error text, when it sent one.
+    pub error: String,
+    /// Cursor position in the viewport at the moment of the event.
+    pub cursor: Option<(u16, u16)>,
+    /// Rows of scrollback above the viewport at the moment of the event.
+    pub scroll_offset: usize,
+}
+
+/// A desktop notification request (OSC 9 or OSC 777).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DesktopNotification {
+    pub title: String,
+    pub body: String,
+}
+
+/// State of a progress report (OSC 9;4).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProgressState {
+    Remove,
+    Set,
+    Error,
+    Indeterminate,
+    Pause,
+}
+
+/// A progress report from the running program.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ProgressReport {
+    pub state: ProgressState,
+    /// 0 through 100, or `None` when the program omitted it.
+    pub percent: Option<u8>,
+}
+
+/// A semantic prompt handler.
+pub type SemanticPromptFn = Box<dyn FnMut(&SemanticPromptEvent)>;
+
+/// A desktop notification handler.
+pub type NotificationFn = Box<dyn FnMut(&DesktopNotification)>;
+
+/// A progress report handler.
+pub type ProgressFn = Box<dyn FnMut(ProgressReport)>;
 
 /// One MIME representation of clipboard data.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -123,6 +196,14 @@ pub struct TerminalCallbacks {
     pub bell: Option<NotifyFn>,
     /// The title (OSC 0/2) or working directory (OSC 7) changed.
     pub title_changed: Option<NotifyFn>,
+    /// The shell reported a step of a command (OSC 133).
+    pub semantic_prompt: Option<SemanticPromptFn>,
+    /// The program asked for a desktop notification (OSC 9 or OSC 777).
+    pub desktop_notification: Option<NotificationFn>,
+    /// The program reported progress (OSC 9;4).
+    pub progress: Option<ProgressFn>,
+    /// The program performed a full reset (RIS).
+    pub reset: Option<NotifyFn>,
     /// The program wants to write the clipboard; the answer is sent back
     /// before this closure returns.
     pub clipboard_write: Option<ClipboardWriteFn>,
@@ -185,6 +266,138 @@ unsafe extern "C" fn on_title_changed(_terminal: GhosttyTerminal, userdata: *mut
     let callbacks = unsafe { &mut *(userdata as *mut TerminalCallbacks) };
     if let Some(f) = callbacks.title_changed.as_mut() {
         f();
+    }
+}
+
+unsafe extern "C" fn on_reset(_terminal: GhosttyTerminal, userdata: *mut c_void) {
+    // SAFETY: see `on_write_pty`.
+    let callbacks = unsafe { &mut *(userdata as *mut TerminalCallbacks) };
+    if let Some(f) = callbacks.reset.as_mut() {
+        f();
+    }
+}
+
+unsafe extern "C" fn on_semantic_prompt(
+    terminal: GhosttyTerminal,
+    userdata: *mut c_void,
+    event: *const GhosttyTerminalSemanticPrompt,
+) {
+    if event.is_null() {
+        return;
+    }
+    // SAFETY: `userdata` is the `TerminalCallbacks` owned by `Terminal`; the
+    // event and its strings are valid for this callback only.
+    let callbacks = unsafe { &mut *(userdata as *mut TerminalCallbacks) };
+    let raw = unsafe { &*event };
+    let step = match raw.kind {
+        GhosttySemanticPromptKind::PromptStart => Some(PromptStep::PromptStart),
+        GhosttySemanticPromptKind::InputStart => Some(PromptStep::InputStart),
+        GhosttySemanticPromptKind::OutputStart => Some(PromptStep::OutputStart),
+        GhosttySemanticPromptKind::CommandEnd => Some(PromptStep::CommandEnd),
+        GhosttySemanticPromptKind::Invalid => None,
+    };
+    let prompt = match raw.prompt_kind {
+        GhosttySemanticPromptPromptKind::Primary => Some(PromptKind::Primary),
+        GhosttySemanticPromptPromptKind::Right => Some(PromptKind::Right),
+        GhosttySemanticPromptPromptKind::Continuation => Some(PromptKind::Continuation),
+        GhosttySemanticPromptPromptKind::Secondary => Some(PromptKind::Secondary),
+    };
+    // The terminal has already applied the sequence, and the C API documents
+    // reading terminal state inside a callback; this is a plain getter on the
+    // handle the library just passed us.
+    let mut cursor_x: u16 = 0;
+    let mut cursor_y: u16 = 0;
+    let cursor = if unsafe {
+        ghostty_terminal_get(
+            terminal,
+            GhosttyTerminalData::CursorX,
+            (&mut cursor_x as *mut u16).cast(),
+        )
+    } == GHOSTTY_SUCCESS
+        && unsafe {
+            ghostty_terminal_get(
+                terminal,
+                GhosttyTerminalData::CursorY,
+                (&mut cursor_y as *mut u16).cast(),
+            )
+        } == GHOSTTY_SUCCESS
+    {
+        Some((cursor_x, cursor_y))
+    } else {
+        None
+    };
+    let mut scrollbar = GhosttyTerminalScrollbar::default();
+    let scroll_offset = if unsafe {
+        ghostty_terminal_get(
+            terminal,
+            GhosttyTerminalData::Scrollbar,
+            (&mut scrollbar as *mut GhosttyTerminalScrollbar).cast(),
+        )
+    } == GHOSTTY_SUCCESS
+    {
+        scrollbar.offset as usize
+    } else {
+        0
+    };
+    let event = SemanticPromptEvent {
+        step,
+        prompt,
+        exit_code: raw.has_exit_code.then_some(raw.exit_code),
+        // SAFETY: the strings are valid for the callback.
+        command: unsafe { copy_string(raw.command) }.unwrap_or_default(),
+        // SAFETY: the strings are valid for the callback.
+        error: unsafe { copy_string(raw.error) }.unwrap_or_default(),
+        cursor,
+        scroll_offset,
+    };
+    if let Some(f) = callbacks.semantic_prompt.as_mut() {
+        f(&event);
+    }
+}
+
+unsafe extern "C" fn on_desktop_notification(
+    _terminal: GhosttyTerminal,
+    userdata: *mut c_void,
+    notification: *const GhosttyTerminalDesktopNotification,
+) {
+    if notification.is_null() {
+        return;
+    }
+    // SAFETY: see `on_semantic_prompt`.
+    let callbacks = unsafe { &mut *(userdata as *mut TerminalCallbacks) };
+    let raw = unsafe { &*notification };
+    let notification = DesktopNotification {
+        // SAFETY: the strings are valid for the callback.
+        title: unsafe { copy_string(raw.title) }.unwrap_or_default(),
+        // SAFETY: the strings are valid for the callback.
+        body: unsafe { copy_string(raw.body) }.unwrap_or_default(),
+    };
+    if let Some(f) = callbacks.desktop_notification.as_mut() {
+        f(&notification);
+    }
+}
+
+unsafe extern "C" fn on_progress(
+    _terminal: GhosttyTerminal,
+    userdata: *mut c_void,
+    report: *const GhosttyTerminalProgressReport,
+) {
+    if report.is_null() {
+        return;
+    }
+    // SAFETY: see `on_semantic_prompt`.
+    let callbacks = unsafe { &mut *(userdata as *mut TerminalCallbacks) };
+    let raw = unsafe { &*report };
+    let state = match raw.state {
+        GhosttyTerminalProgressState::Remove => ProgressState::Remove,
+        GhosttyTerminalProgressState::Set => ProgressState::Set,
+        GhosttyTerminalProgressState::Error => ProgressState::Error,
+        GhosttyTerminalProgressState::Indeterminate => ProgressState::Indeterminate,
+        GhosttyTerminalProgressState::Pause => ProgressState::Pause,
+    };
+    let percent = (raw.progress >= 0).then_some(raw.progress.min(100) as u8);
+    if let Some(f) = callbacks.progress.as_mut() {
+        f(ProgressReport { state, percent });
     }
 }
 
@@ -431,6 +644,22 @@ impl Terminal {
         self.install_callback(
             GhosttyTerminalOption::TitleChanged,
             on_title_changed as *const () as *const c_void,
+        )?;
+        self.install_callback(
+            GhosttyTerminalOption::SemanticPrompt,
+            on_semantic_prompt as *const () as *const c_void,
+        )?;
+        self.install_callback(
+            GhosttyTerminalOption::DesktopNotification,
+            on_desktop_notification as *const () as *const c_void,
+        )?;
+        self.install_callback(
+            GhosttyTerminalOption::ProgressReport,
+            on_progress as *const () as *const c_void,
+        )?;
+        self.install_callback(
+            GhosttyTerminalOption::Reset,
+            on_reset as *const () as *const c_void,
         )?;
         self.install_callback(
             GhosttyTerminalOption::ClipboardWrite,
@@ -685,6 +914,28 @@ impl Terminal {
     /// Terminal title set via OSC 0/2.
     pub fn title(&self) -> Option<String> {
         self.get_string(GhosttyTerminalData::Title)
+    }
+
+    /// Whether the cursor is at a semantic shell prompt or input area.
+    ///
+    /// False when the shell sends no OSC 133 marks or the alternate screen is
+    /// active.
+    pub fn cursor_at_prompt(&self) -> Result<bool> {
+        self.get(GhosttyTerminalData::CursorAtPrompt, false)
+    }
+
+    /// Scroll to the previous (`delta < 0`) or next (`delta > 0`) prompt.
+    pub fn scroll_prompt(&mut self, delta: isize) -> Result<()> {
+        check(
+            // SAFETY: the terminal is valid and the behavior is a plain value.
+            unsafe {
+                ghostty_terminal_scroll_viewport(
+                    self.handle,
+                    GhosttyTerminalScrollViewport::delta_prompt(delta),
+                )
+            },
+            "ghostty_terminal_scroll_viewport(DeltaPrompt)",
+        )
     }
 
     /// Working directory set via OSC 7, if any.

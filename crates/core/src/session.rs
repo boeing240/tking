@@ -1,13 +1,17 @@
 //! A terminal session: the VT state plus the snapshot used for drawing.
 
+use std::cell::RefCell;
+use std::collections::HashMap;
 use std::io::{self, Write};
+use std::rc::Rc;
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use tking_vt_sys::{
     ClipboardContent, ClipboardReadOutcome, ClipboardReadReply, ClipboardReadRequest,
-    ClipboardWrite, ClipboardWriteOutcome, CursorStyle, GhosttyPoint, GhosttyPointTag,
-    GhosttySelection, KeyEncoder, KeyEvent, PasteOutcome, RenderState, Result, Search,
-    SearchStatus, Terminal, TerminalCallbacks, TrackedRef,
+    ClipboardWrite, ClipboardWriteOutcome, CursorStyle, GhosttyKey, GhosttyPoint, GhosttyPointTag,
+    GhosttySelection, KeyEncoder, KeyEvent, PasteOutcome, ProgressState, PromptStep, RenderState,
+    Result, Search, SearchStatus, SemanticPromptEvent, Terminal, TerminalCallbacks, TrackedRef,
 };
 
 use crate::clipboard::{Clipboard, ClipboardPolicy};
@@ -18,6 +22,85 @@ use crate::theme::Theme;
 
 /// Default scrollback kept by a session.
 pub const DEFAULT_SCROLLBACK_LINES: usize = 10_000;
+
+/// The most arrow keys a click may send to move the shell cursor.
+const MAX_CURSOR_MOVES: u16 = 512;
+
+/// The most exit marks kept for prompt rows.
+const MAX_EXIT_MARKS: usize = 1024;
+
+/// The most prompt rows kept for the gutter.
+const MAX_PROMPT_ROWS: usize = 4096;
+
+/// Something the terminal reported that the window may want to show.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SessionEvent {
+    /// BEL (0x07).
+    Bell,
+    /// A full reset (RIS); everything the shell reported is gone.
+    Reset,
+    /// The program asked for a desktop notification (OSC 9 or OSC 777).
+    Notification { title: String, body: String },
+    /// The program reported progress (OSC 9;4).
+    Progress {
+        state: ProgressState,
+        percent: Option<u8>,
+    },
+    /// A command reported by shell integration ended.
+    CommandFinished {
+        exit: i32,
+        duration: Duration,
+        command: String,
+    },
+}
+
+/// The status of a prompt row, from shell integration.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PromptMarkKind {
+    /// A prompt with no command yet.
+    Prompt,
+    /// The command that started here exited successfully.
+    Ok,
+    /// The command that started here exited non-zero.
+    Failed,
+}
+
+/// One prompt row in the viewport.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PromptMark {
+    /// Viewport row, 0 being the top visible row.
+    pub row: u32,
+    pub kind: PromptMarkKind,
+}
+
+/// What a callback pushed before `vt_write` returned.
+enum RawEvent {
+    Bell,
+    Reset,
+    Prompt {
+        step: PromptStep,
+        exit: Option<i32>,
+        command: String,
+        /// Absolute row of the cursor when the shell sent the mark.
+        row: Option<u32>,
+        /// Column of the cursor when the shell sent the mark.
+        col: Option<u16>,
+    },
+    Notification {
+        title: String,
+        body: String,
+    },
+    Progress {
+        state: ProgressState,
+        percent: Option<u8>,
+    },
+}
+
+/// A command that started and has not finished yet.
+struct RunningCommand {
+    line: String,
+    started: Instant,
+}
 
 /// One terminal: grid state fed by pty bytes, plus a render snapshot.
 pub struct Session {
@@ -34,6 +117,20 @@ pub struct Session {
     writer: Option<Arc<Mutex<Box<dyn Write + Send>>>>,
     clipboard: Option<Arc<dyn Clipboard>>,
     policy: ClipboardPolicy,
+    /// Events the callbacks push; drained after every `vt_write`.
+    events: Rc<RefCell<Vec<RawEvent>>>,
+    /// Events ready for the window.
+    pending: Vec<SessionEvent>,
+    /// Exit code per absolute row where a command's input started.
+    exit_marks: HashMap<u32, i32>,
+    /// Absolute rows where the shell reported a prompt.
+    prompt_rows: Vec<u32>,
+    /// Absolute row of the input area of the current prompt.
+    input_abs_row: Option<u32>,
+    /// Column where the current prompt's input starts.
+    input_start_col: Option<u16>,
+    /// The command between OSC 133 `C` and `D`.
+    command: Option<RunningCommand>,
 }
 
 /// What a find bar shows after a search step.
@@ -54,7 +151,7 @@ impl Session {
         terminal.set_scrollback_max_lines(DEFAULT_SCROLLBACK_LINES)?;
         let mut render = RenderState::new()?;
         render.update(&terminal)?;
-        Ok(Session {
+        let mut session = Session {
             search: None,
             search_selected: None,
             terminal,
@@ -64,7 +161,19 @@ impl Session {
             writer: None,
             clipboard: None,
             policy: ClipboardPolicy::default(),
-        })
+            events: Rc::new(RefCell::new(Vec::new())),
+            pending: Vec::new(),
+            exit_marks: HashMap::new(),
+            prompt_rows: Vec::new(),
+            input_abs_row: None,
+            input_start_col: None,
+            command: None,
+        };
+        // Install the callbacks even before a writer exists, so shell
+        // integration and notifications work in a bare session (tests,
+        // headless harnesses).
+        session.install_callbacks()?;
+        Ok(session)
     }
 
     /// Attach the pty's input side.
@@ -140,8 +249,57 @@ impl Session {
                 }
             }) as Box<dyn FnMut(&ClipboardReadRequest) -> ClipboardReadReply>
         });
+        let events = Rc::clone(&self.events);
+        let bell = {
+            let events = Rc::clone(&events);
+            Box::new(move || events.borrow_mut().push(RawEvent::Bell)) as Box<dyn FnMut()>
+        };
+        let reset = {
+            let events = Rc::clone(&events);
+            Box::new(move || events.borrow_mut().push(RawEvent::Reset)) as Box<dyn FnMut()>
+        };
+        let semantic_prompt = {
+            let events = Rc::clone(&events);
+            Box::new(move |event: &SemanticPromptEvent| {
+                let Some(step) = event.step else {
+                    return;
+                };
+                events.borrow_mut().push(RawEvent::Prompt {
+                    step,
+                    exit: event.exit_code,
+                    command: event.command.clone(),
+                    row: event
+                        .cursor
+                        .map(|(_, y)| event.scroll_offset as u32 + u32::from(y)),
+                    col: event.cursor.map(|(x, _)| x),
+                });
+            })
+        };
+        let desktop_notification = {
+            let events = Rc::clone(&events);
+            Box::new(move |notification: &tking_vt_sys::DesktopNotification| {
+                events.borrow_mut().push(RawEvent::Notification {
+                    title: notification.title.clone(),
+                    body: notification.body.clone(),
+                });
+            })
+        };
+        let progress = {
+            let events = Rc::clone(&events);
+            Box::new(move |report: tking_vt_sys::ProgressReport| {
+                events.borrow_mut().push(RawEvent::Progress {
+                    state: report.state,
+                    percent: report.percent,
+                });
+            })
+        };
         self.terminal.set_callbacks(TerminalCallbacks {
             write_pty,
+            bell: Some(bell),
+            reset: Some(reset),
+            semantic_prompt: Some(semantic_prompt),
+            desktop_notification: Some(desktop_notification),
+            progress: Some(progress),
             clipboard_write,
             clipboard_read,
             ..Default::default()
@@ -169,9 +327,200 @@ impl Session {
     /// output keeps arriving.
     pub fn feed(&mut self, bytes: &[u8]) {
         self.terminal.vt_write(bytes);
+        self.apply_events();
         self.search_after_output();
     }
 
+    /// Take the events collected since the last call.
+    pub fn take_events(&mut self) -> Vec<SessionEvent> {
+        std::mem::take(&mut self.pending)
+    }
+
+    /// Turn the raw callback events into session state and window events.
+    fn apply_events(&mut self) {
+        let raw = std::mem::take(&mut *self.events.borrow_mut());
+        for event in raw {
+            match event {
+                RawEvent::Bell => self.pending.push(SessionEvent::Bell),
+                RawEvent::Reset => {
+                    self.exit_marks.clear();
+                    self.prompt_rows.clear();
+                    self.input_abs_row = None;
+                    self.input_start_col = None;
+                    self.command = None;
+                    self.pending.push(SessionEvent::Reset);
+                }
+                RawEvent::Notification { title, body } => {
+                    self.pending
+                        .push(SessionEvent::Notification { title, body });
+                }
+                RawEvent::Progress { state, percent } => {
+                    self.pending.push(SessionEvent::Progress { state, percent });
+                }
+                RawEvent::Prompt {
+                    step,
+                    exit,
+                    command,
+                    row,
+                    col,
+                } => match step {
+                    PromptStep::PromptStart => {
+                        self.input_abs_row = None;
+                        self.input_start_col = None;
+                        self.record_prompt_row(row);
+                    }
+                    PromptStep::InputStart => {
+                        self.input_abs_row = row;
+                        self.input_start_col = col;
+                        self.record_prompt_row(row);
+                    }
+                    PromptStep::OutputStart => {
+                        self.command = Some(RunningCommand {
+                            line: command,
+                            started: Instant::now(),
+                        });
+                    }
+                    PromptStep::CommandEnd => {
+                        if let Some(row) = self.input_abs_row.take() {
+                            if self.exit_marks.len() >= MAX_EXIT_MARKS {
+                                self.exit_marks.clear();
+                            }
+                            self.exit_marks.insert(row, exit.unwrap_or(0));
+                        }
+                        self.input_start_col = None;
+                        if let Some(running) = self.command.take() {
+                            self.pending.push(SessionEvent::CommandFinished {
+                                exit: exit.unwrap_or(0),
+                                duration: running.started.elapsed(),
+                                command: running.line,
+                            });
+                        }
+                    }
+                },
+            }
+        }
+    }
+
+    /// Remember a row the shell reported as a prompt.
+    ///
+    /// The gutter reads these instead of the terminal's per-cell prompt
+    /// state, which a screen clear (`\x1b[2J`) erases: Windows PowerShell
+    /// clears the screen on its first prompt, right after the shell has sent
+    /// the marks for it.
+    fn record_prompt_row(&mut self, row: Option<u32>) {
+        let Some(row) = row else {
+            return;
+        };
+        if self.prompt_rows.last() == Some(&row) {
+            return;
+        }
+        if self.prompt_rows.len() >= MAX_PROMPT_ROWS {
+            self.prompt_rows.remove(0);
+        }
+        self.prompt_rows.push(row);
+    }
+
+    /// Whether the viewport row starts with text.
+    ///
+    /// A prompt always starts a line; a row the shell marked earlier and a
+    /// screen clear has blanked since does not.
+    fn row_starts_with_text(&self, row: u32) -> bool {
+        matches!(
+            self.terminal.cell_at(0, row),
+            Ok(Some(cell)) if cell.has_text().unwrap_or(false)
+        )
+    }
+
+    /// Whether the shell is at a prompt or typing a command (OSC 133).
+    pub fn cursor_at_prompt(&self) -> bool {
+        self.terminal.cursor_at_prompt().unwrap_or(false)
+    }
+
+    /// Prompt rows in the viewport with the status of the command that
+    /// started there.
+    pub fn prompt_marks(&self) -> Vec<PromptMark> {
+        let Ok((_cols, rows)) = self.terminal.size() else {
+            return Vec::new();
+        };
+        let Ok(scrollbar) = self.terminal.scrollbar() else {
+            return Vec::new();
+        };
+        let offset = scrollbar.offset as u32;
+        let mut marks: Vec<PromptMark> = self
+            .prompt_rows
+            .iter()
+            .filter_map(|&abs| {
+                let row = abs.checked_sub(offset)?;
+                if row >= u32::from(rows) || !self.row_starts_with_text(row) {
+                    return None;
+                }
+                Some(PromptMark {
+                    row,
+                    kind: match self.exit_marks.get(&abs) {
+                        Some(0) => PromptMarkKind::Ok,
+                        Some(_) => PromptMarkKind::Failed,
+                        None => PromptMarkKind::Prompt,
+                    },
+                })
+            })
+            .collect();
+        marks.sort_unstable_by_key(|mark| mark.row);
+        marks.dedup_by_key(|mark| mark.row);
+        marks
+    }
+
+    /// The working directory the shell reported (OSC 7 or OSC 9;9).
+    pub fn working_dir(&self) -> Option<String> {
+        self.terminal.pwd().map(|raw| decode_pwd(&raw))
+    }
+
+    /// Scroll to the previous (`delta < 0`) or next (`delta > 0`) prompt.
+    pub fn jump_to_prompt(&mut self, delta: isize) -> Result<()> {
+        self.terminal.scroll_prompt(delta)?;
+        self.render.update(&self.terminal)
+    }
+
+    /// Move the shell's cursor to viewport cell `(x, y)` at the prompt.
+    ///
+    /// Returns false when the shell is not at a prompt, the row is not the
+    /// cursor's row, or the row has no prompt to anchor the input area. A
+    /// click inside the prompt itself goes to the start of the input, like
+    /// `Home`; anything else is a run of arrow keys.
+    pub fn move_cursor_to(&mut self, x: u16, y: u32) -> io::Result<bool> {
+        if !self.cursor_at_prompt() {
+            return Ok(false);
+        }
+        let (cursor_x, cursor_y) = self.terminal.cursor().map_err(vt_error)?;
+        if y != u32::from(cursor_y) {
+            return Ok(false);
+        }
+        let Some(start) = self.input_start_col else {
+            return Ok(false);
+        };
+        let target = x.max(start);
+        if target <= start {
+            self.send_key(GhosttyKey::Home)?;
+        } else if target < cursor_x {
+            for _ in 0..(cursor_x - target).min(MAX_CURSOR_MOVES) {
+                self.send_key(GhosttyKey::ArrowLeft)?;
+            }
+        } else if target > cursor_x {
+            for _ in 0..(target - cursor_x).min(MAX_CURSOR_MOVES) {
+                self.send_key(GhosttyKey::ArrowRight)?;
+            }
+        }
+        Ok(true)
+    }
+
+    fn send_key(&mut self, key: GhosttyKey) -> io::Result<()> {
+        self.key(&KeyInput {
+            key,
+            mods: 0,
+            action: tking_vt_sys::KeyAction::Press,
+            text: String::new(),
+            unshifted: None,
+        })
+    }
     fn search_after_output(&mut self) {
         if self.search.is_none() {
             return;
@@ -572,6 +921,51 @@ impl Session {
     pub fn background(&self) -> Result<tking_vt_sys::Rgb> {
         self.render.background()
     }
+}
+
+/// Turn a library error into the I/O error shape the input paths use.
+fn vt_error(err: tking_vt_sys::Error) -> io::Error {
+    io::Error::other(err.to_string())
+}
+
+/// Turn an OSC 7 `file://` URL or an OSC 9;9 path into a local path.
+fn decode_pwd(raw: &str) -> String {
+    let path = match raw.strip_prefix("file://") {
+        Some(rest) => {
+            let path = rest.find('/').map_or(rest, |at| &rest[at..]);
+            percent_decode(path)
+        }
+        // OSC 9;9 quotes a path that may contain spaces, as ConEmu does.
+        None => raw.trim_matches('"').to_owned(),
+    };
+    // `file:///C:/x` leaves `/C:/x`; Windows paths have no leading slash.
+    let bytes = path.as_bytes();
+    if path.starts_with('/') && bytes.len() > 2 && bytes[2] == b':' {
+        path[1..].to_owned()
+    } else {
+        path
+    }
+}
+
+/// Decode `%XX` escapes; invalid ones stay as they are.
+fn percent_decode(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut index = 0;
+    while index < bytes.len() {
+        if bytes[index] == b'%' && index + 2 < bytes.len() {
+            let high = (bytes[index + 1] as char).to_digit(16);
+            let low = (bytes[index + 2] as char).to_digit(16);
+            if let (Some(high), Some(low)) = (high, low) {
+                out.push((high * 16 + low) as u8);
+                index += 3;
+                continue;
+            }
+        }
+        out.push(bytes[index]);
+        index += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
 }
 
 /// Mark every viewport cell in a linear range, clipped to the grid.
@@ -1077,5 +1471,144 @@ mod tests {
         session.feed(b"\x1b]52;c;?\x07");
         let allowed = String::from_utf8_lossy(&sink.0.lock().unwrap()).into_owned();
         assert!(allowed.contains("c2VjcmV0"), "allowed reply: {allowed:?}");
+    }
+
+    #[test]
+    fn shell_integration_marks_a_failed_command() {
+        let mut session = Session::new(20, 6).expect("create session");
+        session.feed(b"\x1b]133;A\x07PS> \x1b]133;B\x07");
+        session.feed(b"\x1b]133;C;cmdline_url=ls\x07out\r\n\x1b]133;D;2\x07");
+
+        assert_eq!(
+            session.prompt_marks(),
+            vec![PromptMark {
+                row: 0,
+                kind: PromptMarkKind::Failed
+            }]
+        );
+        let events = session.take_events();
+        assert_eq!(events.len(), 1, "{events:?}");
+        match &events[0] {
+            SessionEvent::CommandFinished {
+                exit,
+                command,
+                duration,
+            } => {
+                assert_eq!(*exit, 2);
+                assert_eq!(command, "ls");
+                assert!(*duration < Duration::from_secs(1));
+            }
+            other => panic!("expected a finished command, got {other:?}"),
+        }
+        assert!(session.take_events().is_empty(), "events are drained");
+    }
+
+    #[test]
+    fn a_successful_command_gets_the_neutral_mark() {
+        let mut session = Session::new(20, 6).expect("create session");
+        session.feed(b"\x1b]133;A\x07PS> \x1b]133;B\x07ls\x1b]133;C\x07ok\r\n\x1b]133;D;0\x07");
+
+        assert_eq!(
+            session.prompt_marks(),
+            vec![PromptMark {
+                row: 0,
+                kind: PromptMarkKind::Ok
+            }]
+        );
+    }
+
+    #[test]
+    fn a_fresh_prompt_has_no_status_yet() {
+        let mut session = Session::new(20, 6).expect("create session");
+        session.feed(b"\x1b]133;A\x07PS> \x1b]133;B\x07");
+
+        assert_eq!(
+            session.prompt_marks(),
+            vec![PromptMark {
+                row: 0,
+                kind: PromptMarkKind::Prompt
+            }]
+        );
+        assert!(session.take_events().is_empty());
+    }
+
+    #[test]
+    fn a_screen_clear_keeps_the_prompt_row() {
+        // Windows PowerShell clears the screen on its first prompt, right
+        // after the shell sent the marks for it.
+        let mut session = Session::new(20, 4).expect("create session");
+        session.feed(b"\x1b]133;A\x07\x1b]133;B\x07");
+        session.feed(b"\x1b[2J\x1b[m\x1b[HPS> ");
+
+        assert_eq!(
+            session.prompt_marks(),
+            vec![PromptMark {
+                row: 0,
+                kind: PromptMarkKind::Prompt
+            }]
+        );
+    }
+
+    #[test]
+    fn a_cleared_row_is_not_a_prompt() {
+        let mut session = Session::new(20, 4).expect("create session");
+        session.feed(b"\x1b]133;A\x07PS> \x1b]133;B\x07");
+        session.feed(b"\x1b[2J\x1b[H");
+
+        assert!(session.prompt_marks().is_empty());
+    }
+
+    #[test]
+    fn working_dir_decodes_osc_7_and_osc_9_9() {
+        let mut session = Session::new(20, 4).expect("create session");
+        session.feed(b"\x1b]9;9;C:\\Users\\me\\proj\x07");
+        assert_eq!(
+            session.working_dir().as_deref(),
+            Some("C:\\Users\\me\\proj")
+        );
+
+        session.feed(b"\x1b]9;9;\"C:\\Users\\me\\My Dir\"\x07");
+        assert_eq!(
+            session.working_dir().as_deref(),
+            Some("C:\\Users\\me\\My Dir")
+        );
+
+        session.feed(b"\x1b]7;file://host/C:/Users/me/My%20Dir\x07");
+        assert_eq!(session.working_dir().as_deref(), Some("C:/Users/me/My Dir"));
+    }
+
+    #[test]
+    fn a_click_moves_the_shell_cursor_at_the_prompt() {
+        let (mut session, sink) = session_with_sink();
+        session.feed(b"\x1b]133;A\x07PS> \x1b]133;B\x07");
+
+        assert!(session.move_cursor_to(6, 0).expect("move right"));
+        assert_eq!(sink.0.lock().unwrap().as_slice(), b"\x1b[C\x1b[C");
+
+        sink.0.lock().unwrap().clear();
+        assert!(session.move_cursor_to(0, 0).expect("move home"));
+        assert_eq!(sink.0.lock().unwrap().as_slice(), b"\x1b[H");
+    }
+
+    #[test]
+    fn a_click_does_not_move_the_cursor_away_from_the_prompt() {
+        let (mut session, sink) = session_with_sink();
+        session.feed(b"out\r\n");
+        assert!(!session.move_cursor_to(2, 0).expect("no move"));
+        assert!(sink.0.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn jumping_between_prompts_moves_the_viewport() {
+        let mut session = Session::new(20, 4).expect("create session");
+        for _ in 0..8 {
+            session.feed(b"\x1b]133;A\x07PS> \x1b]133;B\x07\r\n");
+        }
+
+        session.scroll(-100).expect("scroll to the top");
+        let top = session.scrollbar().expect("scrollbar").offset;
+        session.jump_to_prompt(1).expect("next prompt");
+        let next = session.scrollbar().expect("scrollbar").offset;
+        assert!(next > top, "top {top}, next {next}");
     }
 }

@@ -6,6 +6,9 @@ pub mod d3d11;
 pub mod dialog;
 pub mod icon;
 pub mod input;
+pub mod notify;
+pub mod shell;
+pub mod taskbar;
 pub mod titlebar;
 pub mod update;
 

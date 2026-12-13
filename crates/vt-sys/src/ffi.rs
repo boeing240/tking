@@ -909,6 +909,69 @@ pub struct GhosttyString {
     pub len: usize,
 }
 
+/// Semantic prompt event kind (`GhosttySemanticPromptKind`).
+#[repr(i32)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GhosttySemanticPromptKind {
+    Invalid = 0,
+    PromptStart = 1,
+    InputStart = 2,
+    OutputStart = 3,
+    CommandEnd = 4,
+}
+
+/// Which prompt a `PromptStart` event starts
+/// (`GhosttySemanticPromptPromptKind`).
+#[repr(i32)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GhosttySemanticPromptPromptKind {
+    Primary = 0,
+    Right = 1,
+    Continuation = 2,
+    Secondary = 3,
+}
+
+/// A step of a command reported by the shell (`GhosttyTerminalSemanticPrompt`).
+#[repr(C)]
+#[derive(Debug, Clone, Copy)]
+pub struct GhosttyTerminalSemanticPrompt {
+    pub kind: GhosttySemanticPromptKind,
+    pub prompt_kind: GhosttySemanticPromptPromptKind,
+    pub has_exit_code: bool,
+    pub exit_code: i32,
+    pub command: GhosttyString,
+    pub error: GhosttyString,
+}
+
+/// A desktop notification request (`GhosttyTerminalDesktopNotification`).
+#[repr(C)]
+#[derive(Debug, Clone, Copy)]
+pub struct GhosttyTerminalDesktopNotification {
+    pub title: GhosttyString,
+    pub body: GhosttyString,
+}
+
+/// State of a terminal progress report (`GhosttyTerminalProgressState`).
+#[repr(i32)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GhosttyTerminalProgressState {
+    Remove = 0,
+    Set = 1,
+    Error = 2,
+    Indeterminate = 3,
+    Pause = 4,
+}
+
+/// A progress report emitted by the running program
+/// (`GhosttyTerminalProgressReport`).
+#[repr(C)]
+#[derive(Debug, Clone, Copy)]
+pub struct GhosttyTerminalProgressReport {
+    pub state: GhosttyTerminalProgressState,
+    /// 0 through 100, or -1 when the program omitted it.
+    pub progress: i8,
+}
+
 /// Caller-provided codepoint buffer (`GhosttyCodepointBuffer`).
 #[repr(C)]
 #[derive(Debug, Clone, Copy)]
@@ -1075,6 +1138,15 @@ impl GhosttyTerminalScrollViewport {
             value: GhosttyTerminalScrollViewportValue { delta: 0 },
         }
     }
+
+    pub fn delta_prompt(delta: isize) -> GhosttyTerminalScrollViewport {
+        GhosttyTerminalScrollViewport {
+            tag: GhosttyTerminalScrollViewportTag::DeltaPrompt,
+            value: GhosttyTerminalScrollViewportValue {
+                delta_prompt: delta,
+            },
+        }
+    }
 }
 
 /// Callback type for `GHOSTTY_TERMINAL_OPT_WRITE_PTY`.
@@ -1098,6 +1170,64 @@ pub type GhosttyTerminalTitleChangedFn =
 /// Callback type for `GHOSTTY_TERMINAL_OPT_PWD_CHANGED`.
 pub type GhosttyTerminalPwdChangedFn =
     Option<unsafe extern "C" fn(terminal: GhosttyTerminal, userdata: *mut c_void)>;
+
+/// Callback type for `GHOSTTY_TERMINAL_OPT_SEMANTIC_PROMPT`.
+pub type GhosttyTerminalSemanticPromptFn = Option<
+    unsafe extern "C" fn(
+        terminal: GhosttyTerminal,
+        userdata: *mut c_void,
+        event: *const GhosttyTerminalSemanticPrompt,
+    ),
+>;
+
+/// Callback type for `GHOSTTY_TERMINAL_OPT_DESKTOP_NOTIFICATION`.
+pub type GhosttyTerminalDesktopNotificationFn = Option<
+    unsafe extern "C" fn(
+        terminal: GhosttyTerminal,
+        userdata: *mut c_void,
+        notification: *const GhosttyTerminalDesktopNotification,
+    ),
+>;
+
+/// Callback type for `GHOSTTY_TERMINAL_OPT_PROGRESS_REPORT`.
+pub type GhosttyTerminalProgressReportFn = Option<
+    unsafe extern "C" fn(
+        terminal: GhosttyTerminal,
+        userdata: *mut c_void,
+        report: *const GhosttyTerminalProgressReport,
+    ),
+>;
+
+/// Callback type for `GHOSTTY_TERMINAL_OPT_RESET`.
+pub type GhosttyTerminalResetFn =
+    Option<unsafe extern "C" fn(terminal: GhosttyTerminal, userdata: *mut c_void)>;
+
+/// An opaque grid row (`GhosttyRow`, a `uint64_t`).
+pub type GhosttyRow = u64;
+
+/// Row data kinds (`GhosttyRowData`).
+#[repr(i32)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GhosttyRowData {
+    Invalid = 0,
+    Wrap = 1,
+    WrapContinuation = 2,
+    Grapheme = 3,
+    Styled = 4,
+    Hyperlink = 5,
+    SemanticPrompt = 6,
+    KittyVirtualPlaceholder = 7,
+    Dirty = 8,
+}
+
+/// Semantic prompt state of a row (`GhosttyRowSemanticPrompt`).
+#[repr(i32)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GhosttyRowSemanticPrompt {
+    None = 0,
+    Prompt = 1,
+    PromptContinuation = 2,
+}
 
 /// Callback type for `GHOSTTY_TERMINAL_OPT_ENQUIRY`; the returned string must
 /// stay valid until the callback returns.
@@ -1276,6 +1406,17 @@ unsafe extern "C" {
         buf: *mut u8,
         buf_len: usize,
         out_written: *mut usize,
+    ) -> GhosttyResult;
+    pub fn ghostty_grid_ref_row(
+        reference: *const GhosttyGridRef,
+        out_row: *mut GhosttyRow,
+    ) -> GhosttyResult;
+
+    // screen.h
+    pub fn ghostty_row_get(
+        row: GhosttyRow,
+        data: GhosttyRowData,
+        out: *mut c_void,
     ) -> GhosttyResult;
 
     // search.h

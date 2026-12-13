@@ -40,8 +40,10 @@ pub use search::{Search, SearchStatus};
 pub use selection::TrackedRef;
 pub use terminal::{
     ClipboardContent, ClipboardReadOutcome, ClipboardReadReply, ClipboardReadRequest,
-    ClipboardWrite, ClipboardWriteOutcome, HYPERLINK_MAX_BYTES, NotifyFn, PasteOutcome,
-    PasteSource, Scrollbar, Terminal, TerminalCallbacks, WritePtyFn,
+    ClipboardWrite, ClipboardWriteOutcome, DesktopNotification, HYPERLINK_MAX_BYTES,
+    NotificationFn, NotifyFn, PasteOutcome, PasteSource, ProgressFn, ProgressReport, ProgressState,
+    PromptKind, PromptStep, Scrollbar, SemanticPromptEvent, SemanticPromptFn, Terminal,
+    TerminalCallbacks, WritePtyFn,
 };
 
 use ffi::*;

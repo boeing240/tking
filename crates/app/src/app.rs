@@ -8,8 +8,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use tking_core::{
-    Action, ClipboardPolicy, CommandSpec, Config, PaneId, Pty, PtySize, PtySystem, Rect,
-    SearchDirection, Session, SplitAxis, SplitDirection, Version, Workspace,
+    Action, ClipboardPolicy, CommandSpec, Config, PaneId, ProgressState, Pty, PtySize, PtySystem,
+    Rect, SearchDirection, Session, SessionEvent, SplitAxis, SplitDirection, Version, Workspace,
 };
 use tking_pty::WinPtySystem;
 use tking_ui::{
@@ -27,7 +27,7 @@ use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use winit::window::{CursorIcon, ResizeDirection, Window, WindowId};
 
 use crate::d3d11::SwapChain;
-use crate::{clipboard, dialog, icon, input, titlebar, update};
+use crate::{clipboard, dialog, icon, input, notify, shell, taskbar, titlebar, update};
 
 const INITIAL_COLS: u16 = 80;
 const INITIAL_ROWS: u16 = 24;
@@ -51,6 +51,13 @@ enum UserEvent {
 /// Run the terminal until the window closes.
 pub fn run() -> Result<(), Box<dyn Error>> {
     set_app_user_model_id();
+    // ITaskbarList3 is a COM object created on this thread. A mode mismatch
+    // means something already initialized COM here, which is fine.
+    // SAFETY: no COM object is in use yet and the thread outlives the call.
+    unsafe {
+        use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
+        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+    }
     let event_loop = EventLoop::<UserEvent>::with_user_event().build()?;
     event_loop.set_control_flow(ControlFlow::Wait);
     let proxy = event_loop.create_proxy();
@@ -144,6 +151,8 @@ struct Surface {
     session: Session,
     pty: Box<dyn Pty>,
     exited: bool,
+    /// The last OSC 9;4 report of this pane.
+    progress: Option<(ProgressState, Option<u8>)>,
 }
 
 /// The find bar's state; the drawing data is rebuilt each frame.
@@ -196,6 +205,10 @@ struct State {
     search_pending: bool,
     /// Ctrl is held over a link, so the pointer becomes a hand.
     link_hover: bool,
+    /// Balloon notifications through one tray icon.
+    notifier: notify::Notifier,
+    /// The taskbar button's progress bar.
+    taskbar: taskbar::Taskbar,
 }
 
 impl State {
@@ -239,6 +252,8 @@ impl State {
         titlebar::set_rounded(hwnd);
         titlebar::set_shadow(hwnd);
         let icons = icon::apply(hwnd);
+        let notifier = notify::Notifier::new(hwnd, icons.1);
+        let taskbar = taskbar::Taskbar::new(hwnd);
         let gpu = SwapChain::new(hwnd, width, height)?;
         let header_layout = ui.header_layout(width, 1);
 
@@ -275,6 +290,8 @@ impl State {
             find: None,
             search_pending: false,
             link_hover: false,
+            notifier,
+            taskbar,
         };
         state.apply_layout();
         if state.surfaces.is_empty() {
@@ -297,9 +314,12 @@ impl State {
     fn user_event(&mut self, event: UserEvent) {
         match event {
             UserEvent::Output(pane, bytes) => {
+                let mut events = Vec::new();
                 if let Some(surface) = self.surfaces.get_mut(&pane) {
                     surface.session.feed(&bytes);
+                    events = surface.session.take_events();
                 }
+                self.handle_events(pane, events);
                 if self.find.is_some() {
                     self.search_pending = true;
                 }
@@ -318,6 +338,75 @@ impl State {
         self.window.request_redraw();
     }
 
+    /// Apply what the terminal reported for `pane`.
+    fn handle_events(&mut self, pane: PaneId, events: Vec<SessionEvent>) {
+        for event in events {
+            match event {
+                SessionEvent::Bell => {
+                    if self.config.bell {
+                        beep();
+                    }
+                }
+                SessionEvent::Reset => {
+                    if let Some(surface) = self.surfaces.get_mut(&pane) {
+                        surface.progress = None;
+                    }
+                    if pane == self.workspace.focused_pane() && self.config.progress_style {
+                        self.taskbar.set(ProgressState::Remove, None);
+                    }
+                }
+                SessionEvent::Notification { title, body } => {
+                    if self.config.desktop_notifications {
+                        let title = if title.trim().is_empty() {
+                            "tking".to_owned()
+                        } else {
+                            title
+                        };
+                        self.notifier.show(&title, &body);
+                    }
+                }
+                SessionEvent::Progress { state, percent } => {
+                    let focused = pane == self.workspace.focused_pane();
+                    if let Some(surface) = self.surfaces.get_mut(&pane) {
+                        surface.progress = Some((state, percent));
+                    }
+                    if focused && self.config.progress_style {
+                        self.taskbar.set(state, percent);
+                    }
+                }
+                SessionEvent::CommandFinished {
+                    exit,
+                    duration,
+                    command,
+                } => {
+                    if duration < self.config.notify_on_command_finish_after
+                        || !self.config.notify_on_command_finish.wants(self.focused)
+                    {
+                        continue;
+                    }
+                    let (title, body) = finished_notification(exit, duration, &command);
+                    self.notifier.show(&title, &body);
+                }
+            }
+        }
+    }
+
+    /// Mirror the focused pane's progress onto the taskbar.
+    fn sync_taskbar(&mut self) {
+        if !self.config.progress_style {
+            return;
+        }
+        let pane = self.workspace.focused_pane();
+        match self
+            .surfaces
+            .get(&pane)
+            .and_then(|surface| surface.progress)
+        {
+            Some((state, percent)) => self.taskbar.set(state, percent),
+            None => self.taskbar.set(ProgressState::Remove, None),
+        }
+    }
+
     fn modifiers_changed(&mut self, modifiers: Modifiers) {
         self.mods = modifiers.state();
         self.update_link_hover();
@@ -330,6 +419,7 @@ impl State {
             self.mods = ModifiersState::empty();
         }
         self.show_cursor(true);
+        self.sync_taskbar();
         self.refresh();
     }
 
@@ -508,6 +598,7 @@ impl State {
             Action::Search => self.toggle_find(),
             Action::NavigateSearch(direction) => self.navigate_find(direction),
             Action::EndSearch => self.close_find(),
+            Action::JumpToPrompt(delta) => self.jump_prompt(delta),
             Action::Quit => self.quit = true,
         }
     }
@@ -676,6 +767,14 @@ impl State {
         self.link_hover = self.link_at_cursor().is_some();
     }
 
+    /// A click with no modifiers, which may move the shell cursor.
+    fn plain_click(&self) -> bool {
+        !self.mods.shift_key()
+            && !self.mods.control_key()
+            && !self.mods.alt_key()
+            && !self.mods.super_key()
+    }
+
     fn new_tab(&mut self) {
         self.workspace.new_tab();
         self.apply_layout();
@@ -698,12 +797,24 @@ impl State {
         if self.find.is_some() {
             self.restart_search();
         }
+        self.sync_taskbar();
+        self.refresh();
+    }
+
+    fn jump_prompt(&mut self, delta: isize) {
+        let pane = self.workspace.focused_pane();
+        if let Some(surface) = self.surfaces.get_mut(&pane)
+            && let Err(err) = surface.session.jump_to_prompt(delta)
+        {
+            eprintln!("tking: {err}");
+        }
         self.refresh();
     }
 
     fn goto_split(&mut self, direction: SplitDirection) {
         let (area, min_width, min_height) = self.split_area();
         if self.workspace.focus(direction, area, min_width, min_height) {
+            self.sync_taskbar();
             self.refresh();
         }
     }
@@ -809,7 +920,11 @@ impl State {
 
         let system = WinPtySystem;
         let size = PtySize { cols, rows };
-        let mut pty = match system.spawn(&shell_command(&self.config), size) {
+        let mut command = shell_command(&self.config);
+        if self.config.shell_integration {
+            shell::inject(&mut command);
+        }
+        let mut pty = match system.spawn(&command, size) {
             Ok(pty) => pty,
             Err(err) if self.config.command.is_none() => {
                 system.spawn(&fallback_shell(), size).map_err(|_| err)?
@@ -852,6 +967,7 @@ impl State {
                 session,
                 pty,
                 exited: false,
+                progress: None,
             },
         );
         Ok(())
@@ -1138,11 +1254,17 @@ impl State {
                 }
                 if self.workspace.focus_pane(pane) {
                     self.update_title();
+                    self.sync_taskbar();
                 }
                 let count = self.next_click_count();
+                let plain = self.plain_click();
                 let Some(surface) = self.surfaces.get_mut(&pane) else {
                     return;
                 };
+                if count == 1 && plain && surface.session.move_cursor_to(x, y).unwrap_or(false) {
+                    self.refresh();
+                    return;
+                }
                 let result = match count {
                     2 => surface.session.select_word_at(x, y),
                     3 => surface.session.select_line_at(x, y),
@@ -1421,7 +1543,17 @@ impl State {
         let surface = self.surfaces.get(&tab.focused);
         let mut title = surface
             .and_then(|surface| surface.session.title())
-            .filter(|title| !title.is_empty())
+            .filter(|title| !title.is_empty() && !names_the_shell(title))
+            .or_else(|| {
+                surface
+                    .and_then(|surface| surface.session.working_dir())
+                    .and_then(|dir| {
+                        dir.rsplit(['\\', '/'])
+                            .next()
+                            .filter(|name| !name.is_empty())
+                            .map(str::to_owned)
+                    })
+            })
             .unwrap_or_else(|| self.config.title.clone());
         if surface.is_some_and(|surface| surface.exited) {
             title.push_str(" (exited)");
@@ -1471,6 +1603,55 @@ impl tking_core::Clipboard for SystemClipboard {
 
     fn write_text(&self, text: &str) -> bool {
         clipboard::write_text(text)
+    }
+}
+
+/// Whether a terminal title is only the shell's own executable path.
+///
+/// A console host names its window after itself when it starts, which says
+/// nothing about the session; the tab shows the directory instead.
+fn names_the_shell(title: &str) -> bool {
+    let lower = title.to_ascii_lowercase();
+    lower.ends_with(".exe") && lower.contains(['\\', '/'])
+}
+
+/// Title and body for a finished-command notification.
+fn finished_notification(exit: i32, duration: Duration, command: &str) -> (String, String) {
+    let title = if exit == 0 {
+        "Command finished"
+    } else {
+        "Command failed"
+    };
+    let mut body = String::new();
+    let command = command.trim();
+    if !command.is_empty() {
+        body.push_str(&truncate_text(command, 120));
+        body.push_str(" — ");
+    }
+    let seconds = duration.as_secs().max(1);
+    if exit == 0 {
+        body.push_str(&format!("done in {seconds}s"));
+    } else {
+        body.push_str(&format!("exit {exit} after {seconds}s"));
+    }
+    (title.to_owned(), body)
+}
+
+fn truncate_text(text: &str, max: usize) -> String {
+    let mut out: String = text.chars().take(max).collect();
+    if text.chars().count() > max {
+        out.push('…');
+    }
+    out
+}
+
+/// The system notification sound for BEL.
+fn beep() {
+    use windows::Win32::System::Diagnostics::Debug::MessageBeep;
+    use windows::Win32::UI::WindowsAndMessaging::MB_OK;
+    // SAFETY: MB_OK is a valid sound alias; the call takes no pointers.
+    unsafe {
+        let _ = MessageBeep(MB_OK);
     }
 }
 
@@ -1655,6 +1836,38 @@ mod tests {
             Some(ResizeDirection::SouthEast)
         );
         assert_eq!(edge_at(400.0, 300.0, 800, 600, band), None);
+    }
+
+    #[test]
+    fn a_shell_executable_title_is_not_a_tab_name() {
+        assert!(names_the_shell(
+            "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe"
+        ));
+        assert!(names_the_shell("C:\\Windows\\system32\\cmd.exe"));
+        assert!(!names_the_shell("PS C:\\Users\\me"));
+        assert!(!names_the_shell("tking"));
+        assert!(!names_the_shell("build.exe"));
+    }
+
+    #[test]
+    fn a_finished_command_names_the_exit_status() {
+        let (title, body) = finished_notification(0, Duration::from_secs(7), "cargo build");
+        assert_eq!(title, "Command finished");
+        assert!(body.contains("cargo build"), "{body}");
+        assert!(body.contains("7s"), "{body}");
+
+        let (title, body) = finished_notification(2, Duration::from_secs(3), "");
+        assert_eq!(title, "Command failed");
+        assert!(body.contains("exit 2"), "{body}");
+        assert!(!body.starts_with(" — "), "no empty command: {body}");
+    }
+
+    #[test]
+    fn long_commands_are_truncated_for_the_balloon() {
+        let long = "x".repeat(500);
+        let (_, body) = finished_notification(0, Duration::from_secs(5), &long);
+        assert!(body.chars().count() < 200, "{body}");
+        assert!(body.contains('…'), "{body}");
     }
 
     #[test]

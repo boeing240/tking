@@ -17,7 +17,7 @@ pub use scene::{GlyphQuad, Scene, SolidQuad};
 
 use frame::{CLOSE_INSET, CLOSE_SIZE, TAB_RADIUS, TAB_TEXT_INSET, scaled};
 
-use tking_core::{PaneId, Rect, Session};
+use tking_core::{PaneId, PromptMarkKind, Rect, Session};
 use tking_font::{
     AtlasEntry, CellMetrics, Font, FontDatabase, FontError, GlyphAtlas, GlyphImage, Rasterizer,
     Shaper,
@@ -352,6 +352,12 @@ impl Ui {
         let (cols, rows) = pane.session.size()?;
         let selected = pane.session.selection_cells(cols, rows);
         let search = pane.session.search_cells(cols, rows);
+        let mut prompt_rows = vec![None; rows as usize];
+        for mark in pane.session.prompt_marks() {
+            if let Some(slot) = prompt_rows.get_mut(mark.row as usize) {
+                *slot = Some(mark.kind);
+            }
+        }
         let render = pane.session.render_mut()?;
         let default_bg = render.background()?;
         let default_fg = render.foreground()?;
@@ -367,6 +373,11 @@ impl Ui {
         for y in 0..rows {
             let cells = render.row_cells(y)?;
             let row_top = origin_y + y as f32 * cell_h;
+            if let Some(kind) = prompt_rows.get(y as usize).copied().flatten() {
+                self.push_prompt_mark(
+                    scene, kind, origin_x, row_top, cell_h, &palette, default_bg, default_fg,
+                );
+            }
             let mut run: Option<Run> = None;
 
             for (x, cell) in cells.iter().enumerate() {
@@ -464,6 +475,44 @@ impl Ui {
         }
 
         Ok(())
+    }
+
+    /// Draw the prompt gutter bar for one row, in the left padding.
+    ///
+    /// The bar sits outside the grid so it never covers text: neutral for a
+    /// prompt or a successful command, palette red for a failure. With no
+    /// padding to hold it (padding 0) it is skipped rather than drawn over
+    /// the first column.
+    #[allow(clippy::too_many_arguments)]
+    fn push_prompt_mark(
+        &self,
+        scene: &mut Scene,
+        kind: PromptMarkKind,
+        origin_x: f32,
+        row_top: f32,
+        cell_h: f32,
+        palette: &[Rgb; 256],
+        background: Rgb,
+        foreground: Rgb,
+    ) {
+        let width = (self.scale * 3.0).round().max(2.0);
+        let gap = (self.scale * 2.0).round().max(1.0);
+        let x = origin_x - width - gap;
+        if x < 0.0 {
+            return;
+        }
+        let color = match kind {
+            PromptMarkKind::Failed => palette[1],
+            PromptMarkKind::Ok => blend(background, foreground, 0.35),
+            PromptMarkKind::Prompt => blend(background, foreground, 0.22),
+        };
+        scene.solids.push(SolidQuad {
+            x,
+            y: row_top,
+            width,
+            height: cell_h,
+            color,
+        });
     }
 
     /// Draw the find bar over the grid, after every pane so it stays on top.

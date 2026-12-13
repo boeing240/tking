@@ -455,3 +455,142 @@ fn dirty_flag_tracks_changes_and_cleaning() {
     assert!(render.dirty().expect("dirty flag"));
     assert_eq!(render.cursor_color().expect("cursor color"), None);
 }
+
+#[test]
+fn semantic_prompt_reports_each_step_and_the_exit_code() {
+    let events = std::rc::Rc::new(std::cell::RefCell::new(Vec::<SemanticPromptEvent>::new()));
+    let recorder = std::rc::Rc::clone(&events);
+    let mut terminal = Terminal::new(20, 4).expect("terminal");
+    terminal
+        .set_callbacks(TerminalCallbacks {
+            semantic_prompt: Some(Box::new(move |event: &SemanticPromptEvent| {
+                recorder.borrow_mut().push(event.clone());
+            })),
+            ..Default::default()
+        })
+        .expect("callbacks");
+
+    terminal.vt_write(b"\x1b]133;A\x07PS> \x1b]133;B\x07");
+    terminal.vt_write(b"\x1b]133;C;cmdline_url=ls%20-la\x07out\r\n\x1b]133;D;3\x07");
+
+    let events = events.borrow();
+    assert_eq!(events.len(), 4, "{events:?}");
+    assert_eq!(events[0].step, Some(PromptStep::PromptStart));
+    assert_eq!(events[0].prompt, Some(PromptKind::Primary));
+    assert_eq!(events[1].step, Some(PromptStep::InputStart));
+    assert_eq!(events[2].step, Some(PromptStep::OutputStart));
+    assert_eq!(events[2].command, "ls -la");
+    assert_eq!(events[3].step, Some(PromptStep::CommandEnd));
+    assert_eq!(events[3].exit_code, Some(3));
+}
+
+#[test]
+fn semantic_prompt_reports_the_right_prompt_kind() {
+    let seen = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let recorder = std::rc::Rc::clone(&seen);
+    let mut terminal = Terminal::new(20, 4).expect("terminal");
+    terminal
+        .set_callbacks(TerminalCallbacks {
+            semantic_prompt: Some(Box::new(move |event: &SemanticPromptEvent| {
+                recorder.borrow_mut().push(event.clone());
+            })),
+            ..Default::default()
+        })
+        .expect("callbacks");
+
+    terminal.vt_write(b"\x1b]133;P;k=r\x07");
+    assert_eq!(seen.borrow()[0].prompt, Some(PromptKind::Right), "{seen:?}");
+}
+
+#[test]
+fn desktop_notification_reaches_the_callback() {
+    let seen = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let recorder = std::rc::Rc::clone(&seen);
+    let mut terminal = Terminal::new(20, 4).expect("terminal");
+    terminal
+        .set_callbacks(TerminalCallbacks {
+            desktop_notification: Some(Box::new(move |notification: &DesktopNotification| {
+                recorder.borrow_mut().push(notification.clone());
+            })),
+            ..Default::default()
+        })
+        .expect("callbacks");
+
+    terminal.vt_write(b"\x1b]9;Build done\x07");
+    terminal.vt_write(b"\x1b]777;notify;tking;Deploy finished\x07");
+
+    let seen = seen.borrow();
+    assert_eq!(seen.len(), 2, "{seen:?}");
+    assert_eq!(seen[0].title, "");
+    assert_eq!(seen[0].body, "Build done");
+    assert_eq!(seen[1].title, "tking");
+    assert_eq!(seen[1].body, "Deploy finished");
+}
+
+#[test]
+fn progress_reports_reach_the_callback() {
+    let seen = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let recorder = std::rc::Rc::clone(&seen);
+    let mut terminal = Terminal::new(20, 4).expect("terminal");
+    terminal
+        .set_callbacks(TerminalCallbacks {
+            progress: Some(Box::new(move |report: ProgressReport| {
+                recorder.borrow_mut().push(report);
+            })),
+            ..Default::default()
+        })
+        .expect("callbacks");
+
+    terminal.vt_write(b"\x1b]9;4;1;42\x07");
+    terminal.vt_write(b"\x1b]9;4;3\x07");
+    terminal.vt_write(b"\x1b]9;4;0\x07");
+
+    let seen = seen.borrow();
+    assert_eq!(seen.len(), 3, "{seen:?}");
+    assert_eq!(
+        seen[0],
+        ProgressReport {
+            state: ProgressState::Set,
+            percent: Some(42)
+        }
+    );
+    assert_eq!(seen[1].state, ProgressState::Indeterminate);
+    assert_eq!(seen[1].percent, None);
+    assert_eq!(seen[2].state, ProgressState::Remove);
+}
+
+#[test]
+fn cursor_state_follows_osc_133() {
+    let mut terminal = Terminal::new(20, 4).expect("terminal");
+    terminal.vt_write(b"\x1b]133;A\x07PS> \x1b]133;B\x07");
+    assert!(terminal.cursor_at_prompt().expect("cursor at prompt"));
+
+    terminal.vt_write(b"\x1b]133;C\x07ls\r\n");
+    assert!(!terminal.cursor_at_prompt().expect("cursor at prompt"));
+}
+
+#[test]
+fn pwd_from_osc_9_9_is_stored() {
+    let mut terminal = Terminal::new(20, 4).expect("terminal");
+    terminal.vt_write(b"\x1b]9;9;C:\\Users\\me\x07");
+    assert_eq!(terminal.pwd().as_deref(), Some("C:\\Users\\me"));
+}
+
+#[test]
+fn semantic_prompt_reports_the_cursor_at_event_time() {
+    let seen = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let recorder = std::rc::Rc::clone(&seen);
+    let mut terminal = Terminal::new(20, 4).expect("terminal");
+    terminal
+        .set_callbacks(TerminalCallbacks {
+            semantic_prompt: Some(Box::new(move |event: &SemanticPromptEvent| {
+                recorder.borrow_mut().push(event.clone());
+            })),
+            ..Default::default()
+        })
+        .expect("callbacks");
+
+    terminal.vt_write(b"\x1b]133;A\x07PS> \x1b]133;B\x07");
+    let seen = seen.borrow();
+    assert_eq!(seen[1].cursor, Some((4, 0)), "{seen:?}");
+}

@@ -1,6 +1,8 @@
 //! Ghostty-compatible configuration: font, padding, scrollback and key
 //! bindings.
 
+use std::time::Duration;
+
 use std::fmt;
 
 use tking_vt_sys::{
@@ -53,6 +55,7 @@ pub enum Action {
     Search,
     NavigateSearch(SearchDirection),
     EndSearch,
+    JumpToPrompt(isize),
     Quit,
 }
 
@@ -63,6 +66,26 @@ pub enum SearchDirection {
     Next,
     /// Toward newer content.
     Previous,
+}
+
+/// When a finished command raises a notification.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NotifyPolicy {
+    Never,
+    /// Only while the window is not focused.
+    Unfocused,
+    Always,
+}
+
+impl NotifyPolicy {
+    /// Whether a finished command should notify with the window focused or not.
+    pub fn wants(self, focused: bool) -> bool {
+        match self {
+            NotifyPolicy::Never => false,
+            NotifyPolicy::Unfocused => !focused,
+            NotifyPolicy::Always => true,
+        }
+    }
 }
 
 /// One key binding.
@@ -98,6 +121,18 @@ pub struct Config {
     pub clipboard_read: Access,
     /// Whether programs may write the clipboard with OSC 52.
     pub clipboard_write: Access,
+    /// Load the PowerShell shell integration on start.
+    pub shell_integration: bool,
+    /// Show OSC 9/777 desktop notifications.
+    pub desktop_notifications: bool,
+    /// Mirror OSC 9;4 progress reports to the taskbar.
+    pub progress_style: bool,
+    /// Play the system sound on BEL.
+    pub bell: bool,
+    /// When a finished command notifies.
+    pub notify_on_command_finish: NotifyPolicy,
+    /// The shortest command worth a notification.
+    pub notify_on_command_finish_after: Duration,
     pub bindings: Vec<Binding>,
 }
 
@@ -125,6 +160,12 @@ impl Default for Config {
             confirm_close_surface: true,
             clipboard_read: ClipboardPolicy::default().read,
             clipboard_write: ClipboardPolicy::default().write,
+            shell_integration: true,
+            desktop_notifications: true,
+            progress_style: true,
+            bell: true,
+            notify_on_command_finish: NotifyPolicy::Unfocused,
+            notify_on_command_finish_after: Duration::from_secs(5),
             bindings: default_bindings(),
         }
     }
@@ -210,6 +251,21 @@ impl Config {
                 }
                 "clipboard-write" => {
                     parse_access(value).map(|access| config.clipboard_write = access)
+                }
+                "shell-integration" => {
+                    parse_bool(value).map(|enabled| config.shell_integration = enabled)
+                }
+                "desktop-notifications" => {
+                    parse_bool(value).map(|enabled| config.desktop_notifications = enabled)
+                }
+                "progress-style" => {
+                    parse_bool(value).map(|enabled| config.progress_style = enabled)
+                }
+                "bell" => parse_bell(value).map(|audible| config.bell = audible),
+                "notify-on-command-finish" => parse_notify_policy(value)
+                    .map(|policy| config.notify_on_command_finish = policy),
+                "notify-on-command-finish-after" => {
+                    parse_duration(value).map(|after| config.notify_on_command_finish_after = after)
                 }
                 "keybind" => apply_keybind(&mut config, value),
                 _ => Err(format!("unknown setting `{name}`")),
@@ -453,6 +509,10 @@ fn parse_action(action: &str) -> Result<Action, String> {
             parse_search_direction(direction).map(Action::NavigateSearch)
         }
         ("end_search", None) => Ok(Action::EndSearch),
+        ("jump_to_prompt", Some(delta)) => delta
+            .parse()
+            .map(Action::JumpToPrompt)
+            .map_err(|_| format!("`{delta}` is not a prompt count")),
         ("quit", None) => Ok(Action::Quit),
         (other, _) => Err(format!("unknown action `{other}`")),
     }
@@ -494,6 +554,48 @@ fn parse_access(value: &str) -> Result<Access, String> {
         "deny" => Ok(Access::Deny),
         other => Err(format!("`{other}` is not allow or deny")),
     }
+}
+
+fn parse_bell(value: &str) -> Result<bool, String> {
+    match value {
+        "audible" => Ok(true),
+        "none" => Ok(false),
+        other => Err(format!("`{other}` is not audible or none")),
+    }
+}
+
+fn parse_notify_policy(value: &str) -> Result<NotifyPolicy, String> {
+    match value {
+        "never" => Ok(NotifyPolicy::Never),
+        "unfocused" => Ok(NotifyPolicy::Unfocused),
+        "always" => Ok(NotifyPolicy::Always),
+        other => Err(format!("`{other}` is not never, unfocused or always")),
+    }
+}
+
+/// Parse `500ms`, `5s`, `2m` or a bare number of seconds.
+fn parse_duration(value: &str) -> Result<Duration, String> {
+    let value = value.trim();
+    if value.is_empty() {
+        return Err("`notify-on-command-finish-after` needs a duration".to_owned());
+    }
+    let (number, unit) = if let Some(number) = value.strip_suffix("ms") {
+        (number, 0.001)
+    } else if let Some(number) = value.strip_suffix('s') {
+        (number, 1.0)
+    } else if let Some(number) = value.strip_suffix('m') {
+        (number, 60.0)
+    } else {
+        (value, 1.0)
+    };
+    let number: f64 = number
+        .trim()
+        .parse()
+        .map_err(|_| format!("`{value}` is not a duration"))?;
+    if !number.is_finite() || number < 0.0 {
+        return Err(format!("`{value}` is not a duration"));
+    }
+    Ok(Duration::from_secs_f64(number * unit))
 }
 
 fn parse_resize(value: &str) -> Result<Action, String> {
@@ -686,6 +788,8 @@ pub fn default_bindings() -> Vec<Binding> {
             P,
             Action::NavigateSearch(SearchDirection::Previous),
         ),
+        bind(ctrl | shift, ArrowUp, Action::JumpToPrompt(-1)),
+        bind(ctrl | shift, ArrowDown, Action::JumpToPrompt(1)),
     ]
 }
 
@@ -1057,5 +1161,93 @@ keybind = ctrl+shift+w=close_surface:all
         assert_eq!(config.font_size, 16.0);
         assert_eq!(errors.len(), 3, "{errors:?}");
         assert_eq!(errors[0].line, 1);
+    }
+
+    #[test]
+    fn shell_integration_settings_have_defaults_and_overrides() {
+        let config = Config::default();
+        assert!(config.shell_integration);
+        assert!(config.desktop_notifications);
+        assert!(config.progress_style);
+        assert!(config.bell);
+        assert_eq!(config.notify_on_command_finish, NotifyPolicy::Unfocused);
+        assert_eq!(
+            config.notify_on_command_finish_after,
+            Duration::from_secs(5)
+        );
+
+        let (config, errors) = Config::parse(
+            "\
+shell-integration = false
+desktop-notifications = false
+progress-style = false
+bell = none
+notify-on-command-finish = always
+notify-on-command-finish-after = 250ms
+",
+        );
+        assert!(errors.is_empty(), "{errors:?}");
+        assert!(!config.shell_integration);
+        assert!(!config.desktop_notifications);
+        assert!(!config.progress_style);
+        assert!(!config.bell);
+        assert_eq!(config.notify_on_command_finish, NotifyPolicy::Always);
+        assert_eq!(
+            config.notify_on_command_finish_after,
+            Duration::from_millis(250)
+        );
+    }
+
+    #[test]
+    fn bad_shell_integration_settings_are_reported() {
+        let (_, errors) = Config::parse(
+            "\
+bell = loud
+notify-on-command-finish = sometimes
+notify-on-command-finish-after = soon
+",
+        );
+        assert_eq!(errors.len(), 3, "{errors:?}");
+    }
+
+    #[test]
+    fn notify_policy_follows_the_focus() {
+        assert!(!NotifyPolicy::Never.wants(false));
+        assert!(NotifyPolicy::Unfocused.wants(false));
+        assert!(!NotifyPolicy::Unfocused.wants(true));
+        assert!(NotifyPolicy::Always.wants(true));
+    }
+
+    #[test]
+    fn durations_accept_units_and_bare_seconds() {
+        assert_eq!(parse_duration("5").unwrap(), Duration::from_secs(5));
+        assert_eq!(parse_duration("5s").unwrap(), Duration::from_secs(5));
+        assert_eq!(parse_duration("1m").unwrap(), Duration::from_secs(60));
+        assert_eq!(parse_duration("500ms").unwrap(), Duration::from_millis(500));
+        assert!(parse_duration("").is_err());
+        assert!(parse_duration("-1").is_err());
+    }
+
+    #[test]
+    fn jump_to_prompt_is_bound_and_parsable() {
+        let config = Config::default();
+        assert_eq!(
+            config.action_for(GhosttyKey::ArrowUp, GHOSTTY_MODS_CTRL | GHOSTTY_MODS_SHIFT),
+            Some(Action::JumpToPrompt(-1))
+        );
+        assert_eq!(
+            config.action_for(
+                GhosttyKey::ArrowDown,
+                GHOSTTY_MODS_CTRL | GHOSTTY_MODS_SHIFT
+            ),
+            Some(Action::JumpToPrompt(1))
+        );
+
+        let (config, errors) = Config::parse("keybind = ctrl+shift+up=jump_to_prompt:2\n");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(
+            config.action_for(GhosttyKey::ArrowUp, GHOSTTY_MODS_CTRL | GHOSTTY_MODS_SHIFT),
+            Some(Action::JumpToPrompt(2))
+        );
     }
 }
