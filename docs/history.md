@@ -606,6 +606,20 @@ failed command and the second the neutral one, and the tab reads `jouyj`
 (the directory) instead of
 `C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe`.
 
+M11 shipped as `0.7.1`: the `0.7.0` tag's release run failed on the new
+end-to-end test, and the first two fixes were themselves test bugs — it read
+the shell's directory the moment the prompt text appeared (the mark can
+arrive in a later chunk) and compared it with the runner's 8.3 temp path.
+With those fixed the test found a real defect: on a cold shell PSReadLine
+loads late, so the prompt marks went out *after* the prompt text, and
+`133;A`'s fresh line put the first prompt's mark on the second prompt's row
+(`marks [PromptMark { row: 1, kind: Failed }]`, reproduced locally by
+feeding the runner's byte stream). The script now writes `9;9` and `133;A`
+before the text and `133;D`/`133;B` after it, `133;A` no longer clears the
+input row, and the test waits for the marks instead of the prompt text. The
+tag stayed, no assets were published, and the fix went out under a new
+version and tag.
+
 M11 found three shell facts worth keeping (all measured on the raw pty
 stream): Windows PowerShell 5.1 clears the screen on the first prompt of a
 session *after* writing that prompt's escape sequences, so marks in the

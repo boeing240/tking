@@ -15,15 +15,20 @@ Gap list: `docs/plans/ghostty-parity.md`.
 
 ## Now
 
-- M11 is implemented, tested and published as `0.7.0`: ADR 0018, the plan in
+- M11 is implemented, tested and published as `0.7.1`: ADR 0018, the plan in
   `docs/plans/m11.md` with the measured pty stream, gutter bars, tray
   notifications, `ITaskbarList3` progress, click-to-move and the
-  `-EncodedCommand` integration.
+  `-EncodedCommand` integration. `0.7.0`'s release run failed on the new
+  end-to-end test twice — it compared the shell's directory before the mark
+  arrived and against the runner's 8.3 temp path, then caught the prompt mark
+  landing a row below the prompt — so the tag stayed unpublished and the fix
+  shipped as `0.7.1`.
 - Next step: pick M12 (typography and graphics) from `docs/ROADMAP.md`; a real
   keyboard, `ctrl+shift+up`/`down` and a toast still need an interactive
   desktop.
-- Last release: `v0.7.0` (2026-12-13) with `tking-0.7.0-x86_64-pc-windows-gnu.zip`,
-  `tking-setup-0.7.0.exe` and `SHA256SUMS`.
+- Last release: `v0.7.1` (2026-12-13) with
+  `tking-0.7.1-x86_64-pc-windows-gnu.zip`, `tking-setup-0.7.1.exe` and
+  `SHA256SUMS`.
 
 ## Milestones
 
@@ -41,7 +46,7 @@ One line each: the ADR holds the decision, `docs/history.md` the evidence.
 - M9 tabs and splits `0.4.0` — ADR 0014
 - Window header `0.5.0`–`0.5.2` (frameless, tabs in the caption) — ADR 0015
 - M10 search, links, clipboard `0.6.0`–`0.6.1` (overlay layer for the bar) — ADR 0017
-- M11 shell integration and notifications `0.7.0` — ADR 0018
+- M11 shell integration and notifications `0.7.1` — ADR 0018
 ## Pitfalls that still bite
 
 Rules about the code as it is now. The full list, including everything that
@@ -150,10 +155,13 @@ is history, is in `docs/history.md`.
   a session *after* it wrote the marks for it, and libghostty-vt drops the
   row's semantic prompt with the cells. Prompt rows therefore live in
   `Session::prompt_rows` (from the OSC 133 events), not in cell state; the
-  measured stream is in `docs/plans/m11.md`. A prompt's escape sequences are
-  written before that clear and its text after, so marks in the prompt string
-  are erased and `B` lands at column 0 — the script writes them from a
-  `PSConsoleHostReadLine` wrapper instead.
+  measured stream is in `docs/plans/m11.md`.
+- `OSC 133;A` starts a fresh line when the cursor is not in the left margin,
+  so a prompt-start mark written *after* the prompt text lands one row below
+  it — on a cold shell, where PSReadLine loads late, that row is the next
+  prompt's. The script writes `9;9` and `133;A` from the prompt function
+  (before the text) and `133;D`/`133;B` from the read-line wrapper (after
+  it); `133;A` no longer clears the input row its `133;D` closes.
 - Default Windows PowerShell 5.1 has execution policy `Restricted`: a `.ps1`
   in `%APPDATA%` is refused, `-EncodedCommand` is not. The integration
   travels as base64 UTF-16LE on the command line.
@@ -168,13 +176,11 @@ is history, is in `docs/history.md`.
 
 - `cargo fmt --check && … ; echo DONE` reports success whatever the chain
   did; run each check on its own or end with `&& echo OK`.
-- Synthetic input does not reach the window in this session (`foreground=0`,
-  input desktop disconnected); drive posted `WM_*` messages or use
-  `PrintWindow(hwnd, hdc, 2)` for captures. Real chords need a manual check.
-- Posted `WM_KEYDOWN` loses winit's character for the first key (one
-  `text=None` press; the harness types a leading space), and `CopyFromScreen`
-  fails with an invalid handle, so real keyboards, the taskbar and a toast
-  stay manual checks; `PrintWindow` works.
+- Synthetic input does not reach the window here (the input desktop is
+  disconnected) and `CopyFromScreen` fails: drive posted `WM_*` messages and
+  capture with `PrintWindow(hwnd, hdc, 2)`. Posted keys lose winit's
+  character for the first press, so real chords, the taskbar and a toast stay
+  manual checks.
 - CI (GNU host + MinGW on `windows-latest`) cannot be exercised locally; the
   first real run is a push.
 - Release assets are immutable per tag: a changed build means a new version
@@ -183,11 +189,3 @@ is history, is in `docs/history.md`.
 - The repository is private: `releases/latest` answers 404 without a token,
   and the update check treats 404 as "no release".
 - Windows PowerShell 5.1 writes UTF-8 with a BOM; `Config::parse` strips it.
-
-## Reading map
-
-- `docs/architecture.md` — layering, data flow, input, selection, config,
-  release, renderer, threading. Read the one `##` section a task touches.
-- `docs/decisions/` — one ADR per area (0001–0018); open the one a task cites.
-- `docs/history.md` — per-milestone evidence and the full pitfall archive.
-- `docs/plans/` — per-milestone plans; `ghostty-parity.md` is the gap list.
