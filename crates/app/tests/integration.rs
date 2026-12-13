@@ -9,11 +9,19 @@ use tking_core::pty::{CommandSpec, PtySize, PtySystem};
 use tking_core::{PromptMarkKind, Session};
 use tking_pty::WinPtySystem;
 
+/// A path the shell can be started in, compared the way PowerShell prints
+/// it: without a trailing separator and case-insensitively.
+fn comparable(path: &str) -> String {
+    path.trim_end_matches(['\\', '/']).to_ascii_lowercase()
+}
+
 #[test]
 fn powershell_integration_marks_prompt_rows_and_exit_codes() {
+    let dir = std::env::temp_dir();
     let mut command = CommandSpec {
         program: "powershell.exe".to_string(),
         args: vec!["-NoProfile".to_string()],
+        cwd: Some(dir.clone()),
         ..Default::default()
     };
     assert!(shell::inject(&mut command));
@@ -39,8 +47,9 @@ fn powershell_integration_marks_prompt_rows_and_exit_codes() {
 
     let deadline = Instant::now() + Duration::from_secs(20);
     let mut prompt_seen = false;
+    let mut dir_seen = false;
     let mut raw = Vec::new();
-    while Instant::now() < deadline && !prompt_seen {
+    while Instant::now() < deadline && !(prompt_seen && dir_seen) {
         let left = deadline.saturating_duration_since(Instant::now());
         match rx.recv_timeout(left) {
             Ok(chunk) => {
@@ -54,6 +63,7 @@ fn powershell_integration_marks_prompt_rows_and_exit_codes() {
             .expect("grid text")
             .iter()
             .any(|line| line.trim_start().starts_with("PS "));
+        dir_seen = session.working_dir().is_some();
     }
     assert!(
         prompt_seen,
@@ -61,11 +71,8 @@ fn powershell_integration_marks_prompt_rows_and_exit_codes() {
         session.text().expect("grid")
     );
     assert_eq!(
-        session.working_dir().as_deref(),
-        std::env::current_dir()
-            .ok()
-            .as_deref()
-            .and_then(|path| path.to_str()),
+        session.working_dir().as_deref().map(comparable),
+        Some(comparable(&dir.to_string_lossy())),
         "OSC 9;9 reports the shell's directory"
     );
 
