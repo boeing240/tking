@@ -564,7 +564,15 @@ impl Ui {
             } else {
                 foreground
             };
-            push_caption(scene, rect, button, header.maximized, stroke, cross_stroke, color);
+            push_caption(
+                scene,
+                rect,
+                button,
+                header.maximized,
+                stroke,
+                cross_stroke,
+                color,
+            );
         }
     }
 
