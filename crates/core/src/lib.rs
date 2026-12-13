@@ -6,19 +6,22 @@
 //! It owns a [`vt::Terminal`](tking_vt_sys::Terminal) and drives it from
 //! pty output, and will later own selection and scrollback.
 
+pub mod clipboard;
 pub mod config;
 pub mod input;
 pub mod layout;
+pub mod links;
 pub mod pty;
 pub mod session;
 pub mod theme;
 pub mod update;
 
-pub use config::{Action, Binding, Config, ConfigError};
+pub use clipboard::{Access, Clipboard, ClipboardPolicy};
+pub use config::{Action, Binding, Config, ConfigError, SearchDirection};
 pub use input::KeyInput;
 pub use layout::{CloseEffect, PaneId, Rect, SplitAxis, SplitDirection, SplitTree, Tab, Workspace};
 pub use pty::{CommandSpec, Pty, PtySize, PtySystem};
-pub use session::Session;
+pub use session::{SearchProgress, Session};
 pub use theme::{DEFAULT_THEME, THEME_NAMES, Theme, builtin as builtin_theme, parse_color};
 pub use tking_vt_sys::{GhosttyKey, GhosttyMods, KeyAction};
 pub use update::{Version, release_tag};

@@ -693,6 +693,157 @@ pub enum GhosttyClipboardLocation {
     Primary = 2,
 }
 
+/// One MIME representation in a clipboard request
+/// (`GhosttyClipboardContent`).
+#[repr(C)]
+#[derive(Debug, Clone, Copy)]
+pub struct GhosttyClipboardContent {
+    pub mime: GhosttyString,
+    pub data: GhosttyString,
+}
+
+/// Clipboard write outcome (`GhosttyClipboardWriteResult`).
+#[repr(i32)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GhosttyClipboardWriteResult {
+    Success = 0,
+    Denied = 1,
+    Unsupported = 2,
+    Busy = 3,
+    InvalidData = 4,
+    IoError = 5,
+}
+
+/// The reply to a clipboard write request (`GhosttyClipboardWriteReply`, a
+/// sized struct).
+#[repr(C)]
+#[derive(Debug, Clone, Copy)]
+pub struct GhosttyClipboardWriteReply {
+    pub size: usize,
+    pub result: GhosttyClipboardWriteResult,
+    pub remember: bool,
+}
+
+impl GhosttyClipboardWriteReply {
+    /// A zeroed reply with `size` set (`GHOSTTY_INIT_SIZED`).
+    pub fn new(result: GhosttyClipboardWriteResult) -> GhosttyClipboardWriteReply {
+        GhosttyClipboardWriteReply {
+            size: core::mem::size_of::<GhosttyClipboardWriteReply>(),
+            result,
+            remember: false,
+        }
+    }
+}
+
+/// A synchronous clipboard write request (`GhosttyClipboardWrite`).
+pub type GhosttyClipboardWrite = GhosttyClipboardWriteImpl;
+
+/// Reply function borrowed from a write request.
+pub type GhosttyClipboardWriteReplyFn = Option<
+    unsafe extern "C" fn(
+        write: *const GhosttyClipboardWriteImpl,
+        reply: *const GhosttyClipboardWriteReply,
+    ),
+>;
+
+/// Layout of `GhosttyClipboardWrite`; 64 bytes on 64-bit targets.
+#[repr(C)]
+#[derive(Debug, Clone, Copy)]
+pub struct GhosttyClipboardWriteImpl {
+    pub location: GhosttyClipboardLocation,
+    pub contents: *const GhosttyClipboardContent,
+    pub contents_len: usize,
+    pub name: GhosttyString,
+    pub granted: bool,
+    pub can_remember: bool,
+    pub ctx: *const c_void,
+    pub reply: GhosttyClipboardWriteReplyFn,
+}
+
+/// Clipboard read outcome (`GhosttyClipboardReadResult`).
+#[repr(i32)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GhosttyClipboardReadResult {
+    Success = 0,
+    Denied = 1,
+    Unsupported = 2,
+    Busy = 3,
+    IoError = 4,
+}
+
+/// The reply to a clipboard read request (`GhosttyClipboardReadReply`, a
+/// sized struct).
+#[repr(C)]
+#[derive(Debug, Clone, Copy)]
+pub struct GhosttyClipboardReadReply {
+    pub size: usize,
+    pub result: GhosttyClipboardReadResult,
+    pub contents: *const GhosttyClipboardContent,
+    pub contents_len: usize,
+    pub available: *const GhosttyString,
+    pub available_len: usize,
+    pub remember: bool,
+}
+
+impl GhosttyClipboardReadReply {
+    /// A zeroed reply with `size` set (`GHOSTTY_INIT_SIZED`).
+    pub fn new(result: GhosttyClipboardReadResult) -> GhosttyClipboardReadReply {
+        GhosttyClipboardReadReply {
+            size: core::mem::size_of::<GhosttyClipboardReadReply>(),
+            result,
+            contents: std::ptr::null(),
+            contents_len: 0,
+            available: std::ptr::null(),
+            available_len: 0,
+            remember: false,
+        }
+    }
+}
+
+/// A synchronous clipboard read request (`GhosttyClipboardRead`).
+pub type GhosttyClipboardRead = GhosttyClipboardReadImpl;
+
+/// Reply function borrowed from a read request.
+pub type GhosttyClipboardReadReplyFn = Option<
+    unsafe extern "C" fn(
+        read: *const GhosttyClipboardReadImpl,
+        reply: *const GhosttyClipboardReadReply,
+    ),
+>;
+
+/// Layout of `GhosttyClipboardRead`; 72 bytes on 64-bit targets.
+#[repr(C)]
+#[derive(Debug, Clone, Copy)]
+pub struct GhosttyClipboardReadImpl {
+    pub location: GhosttyClipboardLocation,
+    pub mimes: *const GhosttyString,
+    pub mimes_len: usize,
+    pub list: bool,
+    pub name: GhosttyString,
+    pub granted: bool,
+    pub can_remember: bool,
+    pub ctx: *const c_void,
+    pub reply: GhosttyClipboardReadReplyFn,
+}
+
+/// Callback type for `GHOSTTY_TERMINAL_OPT_CLIPBOARD_WRITE`.
+pub type GhosttyTerminalClipboardWriteFn = Option<
+    unsafe extern "C" fn(
+        terminal: GhosttyTerminal,
+        userdata: *mut c_void,
+        write: *const GhosttyClipboardWriteImpl,
+    ),
+>;
+
+/// Callback type for `GHOSTTY_TERMINAL_OPT_CLIPBOARD_READ`.
+pub type GhosttyTerminalClipboardReadFn = Option<
+    unsafe extern "C" fn(
+        terminal: GhosttyTerminal,
+        userdata: *mut c_void,
+        read: *const GhosttyClipboardReadImpl,
+    ),
+>;
+
 /// Write callback (`GhosttyWriterFn`).
 pub type GhosttyWriterFn =
     Option<unsafe extern "C" fn(userdata: *mut c_void, data: *const u8, len: usize) -> bool>;
@@ -953,6 +1104,73 @@ pub type GhosttyTerminalPwdChangedFn =
 pub type GhosttyTerminalEnquiryFn =
     Option<unsafe extern "C" fn(terminal: GhosttyTerminal, userdata: *mut c_void) -> GhosttyString>;
 
+/// A search handle (`struct GhosttySearchImpl*`).
+pub type GhosttySearch = *mut c_void;
+
+/// Progress state of a search (`GhosttySearchStatus`).
+#[repr(i32)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GhosttySearchStatus {
+    /// `ghostty_search_tick` can make progress without terminal access.
+    Running = 0,
+    /// Blocked until `ghostty_search_feed`; also the state right after a
+    /// needle is set.
+    FeedRequired = 1,
+    /// Caught up with the terminal as of the last feed.
+    Complete = 2,
+}
+
+/// Scroll policy for `ghostty_search_select_next/prev` (`GhosttySearchScroll`).
+#[repr(i32)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GhosttySearchScroll {
+    IfNeeded = 0,
+    None = 1,
+}
+
+/// Search data readable with `ghostty_search_get` (`GhosttySearchData`).
+#[repr(i32)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GhosttySearchData {
+    Invalid = 0,
+    Status = 1,
+    Needle = 2,
+    TotalMatches = 3,
+    SelectedIndex = 4,
+    SelectedMatch = 5,
+    Matches = 6,
+    ViewportMatches = 7,
+    SelectScroll = 8,
+}
+
+/// Search options writable with `ghostty_search_set` (`GhosttySearchOption`).
+#[repr(i32)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GhosttySearchOption {
+    Invalid = 0,
+    Needle = 1,
+    SelectScroll = 4,
+}
+
+/// A caller-provided buffer of selections (`GhosttySelectionBuffer`).
+#[repr(C)]
+#[derive(Debug, Clone, Copy)]
+pub struct GhosttySelectionBuffer {
+    pub ptr: *mut GhosttySelection,
+    pub cap: usize,
+    pub len: usize,
+}
+
+/// Point coordinate system (`GhosttyPointTag`).
+#[repr(i32)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GhosttyPointTag {
+    Active = 0,
+    Viewport = 1,
+    Screen = 2,
+    History = 3,
+}
+
 unsafe extern "C" {
     // build_info.h / version.h
     pub fn ghostty_version() -> *const c_char;
@@ -1014,6 +1232,12 @@ unsafe extern "C" {
         options: *const GhosttyTerminalSelectLineOptions,
         out_selection: *mut GhosttySelection,
     ) -> GhosttyResult;
+    pub fn ghostty_terminal_point_from_grid_ref(
+        terminal: GhosttyTerminal,
+        reference: *const GhosttyGridRef,
+        tag: GhosttyPointTag,
+        out: *mut GhosttyPointCoordinate,
+    ) -> GhosttyResult;
     pub fn ghostty_terminal_selection_contains(
         terminal: GhosttyTerminal,
         selection: *const GhosttySelection,
@@ -1046,6 +1270,38 @@ unsafe extern "C" {
     pub fn ghostty_grid_ref_style(
         reference: *const GhosttyGridRef,
         out_style: *mut GhosttyStyle,
+    ) -> GhosttyResult;
+    pub fn ghostty_grid_ref_hyperlink_uri(
+        reference: *const GhosttyGridRef,
+        buf: *mut u8,
+        buf_len: usize,
+        out_written: *mut usize,
+    ) -> GhosttyResult;
+
+    // search.h
+    pub fn ghostty_search_new(
+        allocator: *const c_void,
+        out_search: *mut GhosttySearch,
+        terminal: GhosttyTerminal,
+    ) -> GhosttyResult;
+    pub fn ghostty_search_free(search: GhosttySearch);
+    pub fn ghostty_search_tick(
+        search: GhosttySearch,
+        out_status: *mut GhosttySearchStatus,
+    ) -> GhosttyResult;
+    pub fn ghostty_search_feed(search: GhosttySearch) -> GhosttyResult;
+    pub fn ghostty_search_run(search: GhosttySearch) -> GhosttyResult;
+    pub fn ghostty_search_select_next(search: GhosttySearch) -> GhosttyResult;
+    pub fn ghostty_search_select_prev(search: GhosttySearch) -> GhosttyResult;
+    pub fn ghostty_search_set(
+        search: GhosttySearch,
+        option: GhosttySearchOption,
+        value: *const c_void,
+    ) -> GhosttyResult;
+    pub fn ghostty_search_get(
+        search: GhosttySearch,
+        data: GhosttySearchData,
+        value: *mut c_void,
     ) -> GhosttyResult;
 
     // screen.h

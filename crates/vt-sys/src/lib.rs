@@ -14,6 +14,7 @@
 //!
 //! - [`terminal`] — the terminal, its callbacks and `paste`.
 //! - [`render`] — render-state snapshots, cells and styles.
+//! - [`search`] — incremental search over the screen and scrollback.
 //! - [`key`] — key events and the key encoder.
 //! - [`mouse`] — mouse events and the mouse encoder.
 
@@ -21,21 +22,26 @@ pub mod ffi;
 pub mod key;
 pub mod mouse;
 pub mod render;
+pub mod search;
 pub mod selection;
 pub mod terminal;
 
 use std::fmt;
 
 pub use ffi::{
-    GHOSTTY_MODS_ALT, GHOSTTY_MODS_CTRL, GHOSTTY_MODS_SHIFT, GHOSTTY_MODS_SUPER, GhosttyKey,
-    GhosttyMods, GhosttyPoint, GhosttySelection, GhosttySgrUnderline,
+    GHOSTTY_MODS_ALT, GHOSTTY_MODS_CTRL, GHOSTTY_MODS_SHIFT, GHOSTTY_MODS_SUPER,
+    GhosttyClipboardLocation, GhosttyGridRef, GhosttyKey, GhosttyMods, GhosttyPoint,
+    GhosttyPointCoordinate, GhosttyPointTag, GhosttySelection, GhosttySgrUnderline,
 };
 pub use key::{KeyAction, KeyEncoder, KeyEvent};
 pub use mouse::{MouseAction, MouseButton, MouseEncoder, MouseEvent, MousePosition, MouseTracking};
 pub use render::{Cursor, CursorStyle, RenderState, Style, StyleColor, StyledCell};
+pub use search::{Search, SearchStatus};
 pub use selection::TrackedRef;
 pub use terminal::{
-    NotifyFn, PasteOutcome, PasteSource, Scrollbar, Terminal, TerminalCallbacks, WritePtyFn,
+    ClipboardContent, ClipboardReadOutcome, ClipboardReadReply, ClipboardReadRequest,
+    ClipboardWrite, ClipboardWriteOutcome, HYPERLINK_MAX_BYTES, NotifyFn, PasteOutcome,
+    PasteSource, Scrollbar, Terminal, TerminalCallbacks, WritePtyFn,
 };
 
 use ffi::*;

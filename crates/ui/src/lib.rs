@@ -9,7 +9,10 @@ pub mod scene;
 
 use std::fmt;
 
-pub use frame::{CaptionButton, Frame, Header, HeaderHit, HeaderLayout, PaneView, header_layout};
+pub use frame::{
+    CaptionButton, FindBar, FindBarHit, FindBarLayout, Frame, Header, HeaderHit, HeaderLayout,
+    PaneView, find_bar_layout, header_layout,
+};
 pub use scene::{GlyphQuad, Scene, SolidQuad};
 
 use frame::{CLOSE_INSET, CLOSE_SIZE, TAB_RADIUS, TAB_TEXT_INSET, scaled};
@@ -189,6 +192,11 @@ impl Ui {
         frame::header_layout(width, self.header_height, count, self.scale)
     }
 
+    /// Where the find bar draws its parts inside `pane`.
+    pub fn find_bar_layout(&self, pane: Rect) -> FindBarLayout {
+        frame::find_bar_layout(pane, self.scale)
+    }
+
     /// Current physical pixels per logical pixel.
     pub fn scale(&self) -> f32 {
         self.scale
@@ -291,6 +299,7 @@ impl Ui {
                 focused: true,
             }],
             header: None,
+            find: None,
         };
         self.build_frame(&mut frame)
     }
@@ -317,6 +326,9 @@ impl Ui {
             for pane in &mut frame.panes {
                 self.fill_pane(&mut scene, pane, &mut overflow)?;
             }
+            if let Some(find) = &frame.find {
+                self.fill_find(&mut scene, find, &mut overflow);
+            }
             if !overflow || attempt == 1 {
                 return Ok(scene);
             }
@@ -335,6 +347,7 @@ impl Ui {
     ) -> Result<(), UiError> {
         let (cols, rows) = pane.session.size()?;
         let selected = pane.session.selection_cells(cols, rows);
+        let search = pane.session.search_cells(cols, rows);
         let render = pane.session.render_mut()?;
         let default_bg = render.background()?;
         let default_fg = render.foreground()?;
@@ -360,6 +373,19 @@ impl Ui {
                     .copied()
                     .unwrap_or(false)
                 {
+                    (fg, bg) = selected_colors(
+                        fg,
+                        bg,
+                        default_fg,
+                        self.selection_background,
+                        self.selection_foreground,
+                    );
+                }
+                let mark = search
+                    .get(y as usize * cols as usize + x)
+                    .copied()
+                    .unwrap_or(0);
+                if mark != 0 {
                     (fg, bg) = selected_colors(
                         fg,
                         bg,
@@ -403,6 +429,17 @@ impl Ui {
                 }
             }
             self.flush_run(scene, run.take(), row_top, origin_x, &palette, overflow);
+            self.outline_selected_match(
+                scene,
+                &search,
+                y,
+                cols,
+                origin_x,
+                row_top,
+                cell_w,
+                cell_h,
+                cursor_color,
+            );
         }
 
         if let Some(cursor) = cursor
@@ -423,6 +460,130 @@ impl Ui {
         }
 
         Ok(())
+    }
+
+    /// Draw the find bar over the grid, after every pane so it stays on top.
+    fn fill_find(&mut self, scene: &mut Scene, find: &FindBar<'_>, overflow: &mut bool) {
+        let layout = frame::find_bar_layout(find.pane, self.scale);
+        let background = self.background;
+        let foreground = self.foreground;
+        let fill = blend(background, foreground, 0.12);
+        let border = self
+            .selection_background
+            .unwrap_or_else(|| blend(background, foreground, 0.45));
+        let dim = blend(background, foreground, 0.62);
+        let radius = scaled(frame::FIND_BAR_RADIUS, self.scale);
+        push_rounded(scene, layout.rect, radius, fill);
+        push_outline(
+            scene,
+            layout.rect.x as f32,
+            layout.rect.y as f32,
+            layout.rect.width as f32,
+            layout.rect.height as f32,
+            1.0,
+            border,
+        );
+
+        let cell_w = self.cell.cell_width as f32;
+        let baseline = layout.rect.y as f32
+            + layout.rect.height.saturating_sub(self.cell.cell_height) as f32 / 2.0
+            + self.cell.baseline as f32;
+        let pad = scaled(10.0, self.scale) as f32;
+
+        let max_chars = (layout.text.width as f32 / cell_w).floor().max(0.0) as usize;
+        let shown = truncate_head(find.needle, max_chars.saturating_sub(1));
+        let text_x = layout.text.x as f32 + pad;
+        let color = if find.focused { foreground } else { dim };
+        self.push_text(
+            scene,
+            TextRun {
+                text: &shown,
+                x: text_x,
+                baseline,
+                color,
+                max_width: layout.text.width as f32,
+            },
+            overflow,
+        );
+        if find.focused {
+            let caret_x = (text_x + shown.chars().count() as f32 * cell_w).round();
+            scene.solids.push(SolidQuad {
+                x: caret_x,
+                y: baseline - self.cell.baseline as f32,
+                width: 2.0,
+                height: self.cell.cell_height as f32,
+                color: foreground,
+            });
+        }
+
+        let counter = if find.running {
+            "…".to_owned()
+        } else {
+            format!(
+                "{}/{}",
+                find.selected.map_or(0, |index| index + 1),
+                find.total
+            )
+        };
+        let counter_cells = (layout.counter.width as f32 / cell_w).floor().max(0.0) as usize;
+        let counter = truncate(&counter, counter_cells);
+        let counter_width = counter.chars().count() as f32 * cell_w;
+        self.push_text(
+            scene,
+            TextRun {
+                text: &counter,
+                x: layout.counter.x as f32
+                    + (layout.counter.width as f32 - counter_width).max(0.0) / 2.0,
+                baseline,
+                color: dim,
+                max_width: layout.counter.width as f32,
+            },
+            overflow,
+        );
+
+        let stroke = self.scale.round().max(1.0);
+        push_chevron(scene, layout.next, true, stroke, dim);
+        push_chevron(scene, layout.prev, false, stroke, dim);
+        push_cross(scene, layout.close, stroke, dim);
+    }
+
+    /// Box the selected match on one row; a match that wraps gets one box per
+    /// row.
+    #[allow(clippy::too_many_arguments)]
+    fn outline_selected_match(
+        &self,
+        scene: &mut Scene,
+        search: &[u8],
+        row: u16,
+        cols: u16,
+        origin_x: f32,
+        row_top: f32,
+        cell_w: f32,
+        cell_h: f32,
+        color: Rgb,
+    ) {
+        let stroke = (self.scale * 2.0).round().max(1.0);
+        let base = row as usize * cols as usize;
+        let mut x = 0usize;
+        while x < cols as usize {
+            if search.get(base + x) != Some(&2) {
+                x += 1;
+                continue;
+            }
+            let start = x;
+            while x < cols as usize && search.get(base + x) == Some(&2) {
+                x += 1;
+            }
+            push_outline(
+                scene,
+                origin_x + start as f32 * cell_w,
+                row_top,
+                (x - start) as f32 * cell_w,
+                cell_h,
+                stroke,
+                color,
+            );
+        }
     }
 
     fn fill_header(&mut self, scene: &mut Scene, header: &Header<'_>, overflow: &mut bool) {
@@ -759,6 +920,31 @@ fn blend(from: Rgb, to: Rgb, amount: f32) -> Rgb {
         g: mix(from.g, to.g),
         b: mix(from.b, to.b),
     }
+}
+
+/// Keep the end of `text`, with a leading ellipsis when it does not fit.
+fn truncate_head(text: &str, max_chars: usize) -> String {
+    if max_chars == 0 {
+        return String::new();
+    }
+    let count = text.chars().count();
+    if count <= max_chars {
+        return text.to_owned();
+    }
+    let mut out = String::from("…");
+    out.extend(text.chars().skip(count - (max_chars - 1)));
+    out
+}
+
+fn push_chevron(scene: &mut Scene, rect: Rect, up: bool, stroke: f32, color: Rgb) {
+    let size = (rect.width as f32 * 0.34).round().max(5.0);
+    let cx = (rect.x as f32 + rect.width as f32 / 2.0).round();
+    let cy = (rect.y as f32 + rect.height as f32 / 2.0).round();
+    let half = (size / 2.0).round();
+    let tip = if up { cy - half / 2.0 } else { cy + half / 2.0 };
+    let base = if up { cy + half / 2.0 } else { cy - half / 2.0 };
+    push_line(scene, cx - half, base, cx, tip, stroke, color);
+    push_line(scene, cx, tip, cx + half, base, stroke, color);
 }
 
 fn truncate(title: &str, max_chars: usize) -> String {

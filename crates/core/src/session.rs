@@ -4,11 +4,16 @@ use std::io::{self, Write};
 use std::sync::{Arc, Mutex};
 
 use tking_vt_sys::{
-    CursorStyle, GhosttyPoint, GhosttySelection, KeyEncoder, KeyEvent, PasteOutcome, RenderState,
-    Result, Terminal, TerminalCallbacks, TrackedRef,
+    ClipboardContent, ClipboardReadOutcome, ClipboardReadReply, ClipboardReadRequest,
+    ClipboardWrite, ClipboardWriteOutcome, CursorStyle, GhosttyPoint, GhosttyPointTag,
+    GhosttySelection, KeyEncoder, KeyEvent, PasteOutcome, RenderState, Result, Search,
+    SearchStatus, Terminal, TerminalCallbacks, TrackedRef,
 };
 
+use crate::clipboard::{Clipboard, ClipboardPolicy};
+use crate::config::SearchDirection;
 use crate::input::KeyInput;
+use crate::links;
 use crate::theme::Theme;
 
 /// Default scrollback kept by a session.
@@ -16,12 +21,30 @@ pub const DEFAULT_SCROLLBACK_LINES: usize = 10_000;
 
 /// One terminal: grid state fed by pty bytes, plus a render snapshot.
 pub struct Session {
+    /// Declared before the terminal so it is freed first.
+    search: Option<Search>,
+    /// The selected match in viewport coordinates, captured right after a
+    /// selection so it survives later terminal writes.
+    search_selected: Option<(u16, u32, u16, u32)>,
     terminal: Terminal,
     render: RenderState,
     encoder: KeyEncoder,
     selection_anchor: Option<TrackedRef>,
     /// Shared with the `write_pty` callback so terminal replies reach the pty.
     writer: Option<Arc<Mutex<Box<dyn Write + Send>>>>,
+    clipboard: Option<Arc<dyn Clipboard>>,
+    policy: ClipboardPolicy,
+}
+
+/// What a find bar shows after a search step.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct SearchProgress {
+    /// Matches found so far.
+    pub total: usize,
+    /// Selected match, 0 being the newest.
+    pub selected: Option<usize>,
+    /// The scan is still running; the counter is not final yet.
+    pub running: bool,
 }
 
 impl Session {
@@ -32,11 +55,15 @@ impl Session {
         let mut render = RenderState::new()?;
         render.update(&terminal)?;
         Ok(Session {
+            search: None,
+            search_selected: None,
             terminal,
             render,
             encoder: KeyEncoder::new()?,
             selection_anchor: None,
             writer: None,
+            clipboard: None,
+            policy: ClipboardPolicy::default(),
         })
     }
 
@@ -45,18 +72,80 @@ impl Session {
     /// Bytes the terminal produces on its own (query replies, pastes) are
     /// written to it, and [`Session::write`] sends user input the same way.
     pub fn attach_writer(&mut self, writer: Box<dyn Write + Send>) -> Result<()> {
-        let shared = Arc::new(Mutex::new(writer));
-        let sink = Arc::clone(&shared);
-        self.terminal.set_callbacks(TerminalCallbacks {
-            write_pty: Some(Box::new(move |bytes: &[u8]| {
+        self.writer = Some(Arc::new(Mutex::new(writer)));
+        self.install_callbacks()
+    }
+
+    /// Install the clipboard and the policy programs see.
+    ///
+    /// A write is answered `DENIED` when `policy.write` denies it and a read
+    /// `DENIED` when `policy.read` does; the program learns the answer.
+    pub fn set_clipboard(
+        &mut self,
+        clipboard: Arc<dyn Clipboard>,
+        policy: ClipboardPolicy,
+    ) -> Result<()> {
+        self.clipboard = Some(clipboard);
+        self.policy = policy;
+        self.install_callbacks()
+    }
+
+    fn install_callbacks(&mut self) -> Result<()> {
+        let write_pty = self.writer.as_ref().map(|sink| {
+            let sink = Arc::clone(sink);
+            Box::new(move |bytes: &[u8]| {
                 if let Ok(mut writer) = sink.lock() {
                     let _ = writer.write_all(bytes);
                 }
-            })),
+            }) as Box<dyn FnMut(&[u8])>
+        });
+        let clipboard_write = self.clipboard.as_ref().map(|clipboard| {
+            let clipboard = Arc::clone(clipboard);
+            let policy = self.policy;
+            Box::new(move |request: &ClipboardWrite| {
+                if !policy.write.is_allowed() {
+                    return ClipboardWriteOutcome::Denied;
+                }
+                let Some(content) = request
+                    .contents
+                    .iter()
+                    .find(|content| content.mime.starts_with("text/plain"))
+                else {
+                    return ClipboardWriteOutcome::Unsupported;
+                };
+                let text = String::from_utf8_lossy(&content.data);
+                if clipboard.write_text(&text) {
+                    ClipboardWriteOutcome::Success
+                } else {
+                    ClipboardWriteOutcome::Busy
+                }
+            }) as Box<dyn FnMut(&ClipboardWrite) -> ClipboardWriteOutcome>
+        });
+        let clipboard_read = self.clipboard.as_ref().map(|clipboard| {
+            let clipboard = Arc::clone(clipboard);
+            let policy = self.policy;
+            Box::new(move |_request: &ClipboardReadRequest| {
+                if !policy.read.is_allowed() {
+                    return ClipboardReadReply::new(ClipboardReadOutcome::Denied);
+                }
+                match clipboard.read_text() {
+                    Some(text) => ClipboardReadReply {
+                        outcome: ClipboardReadOutcome::Success,
+                        contents: vec![ClipboardContent {
+                            mime: "text/plain".to_owned(),
+                            data: text.into_bytes(),
+                        }],
+                    },
+                    None => ClipboardReadReply::new(ClipboardReadOutcome::Success),
+                }
+            }) as Box<dyn FnMut(&ClipboardReadRequest) -> ClipboardReadReply>
+        });
+        self.terminal.set_callbacks(TerminalCallbacks {
+            write_pty,
+            clipboard_write,
+            clipboard_read,
             ..Default::default()
-        })?;
-        self.writer = Some(shared);
-        Ok(())
+        })
     }
 
     /// Write encoded input (keys, mouse, paste) to the pty.
@@ -74,8 +163,189 @@ impl Session {
     }
 
     /// Feed bytes coming from the pty (shell output, escape sequences).
+    ///
+    /// An open search is kept up to date: each write feeds it and makes a
+    /// little progress, so highlights and counts do not go stale while
+    /// output keeps arriving.
     pub fn feed(&mut self, bytes: &[u8]) {
         self.terminal.vt_write(bytes);
+        self.search_after_output();
+    }
+
+    fn search_after_output(&mut self) {
+        if self.search.is_none() {
+            return;
+        }
+        let Some(search) = self.search.as_mut() else {
+            return;
+        };
+        if search.feed().is_err() {
+            return;
+        }
+        for _ in 0..8 {
+            match search.tick() {
+                Ok(SearchStatus::Running) => continue,
+                _ => break,
+            }
+        }
+        self.capture_search_selection();
+    }
+
+    /// Start (or restart) a search for `needle`; an empty needle clears it.
+    pub fn search_set(&mut self, needle: &str) -> Result<()> {
+        if needle.is_empty() {
+            return self.search_clear();
+        }
+        if self.search.is_none() {
+            self.search = Some(Search::new(&self.terminal)?);
+        }
+        let Some(search) = self.search.as_mut() else {
+            return Ok(());
+        };
+        search.set_needle(needle)?;
+        search.feed()?;
+        self.search_selected = None;
+        Ok(())
+    }
+
+    /// Make up to `max_ticks` steps of search progress.
+    ///
+    /// A step that needs the terminal feeds it first; the caller spreads the
+    /// ticks over frames and keeps the UI responsive.
+    pub fn search_step(&mut self, max_ticks: usize) -> Result<SearchStatus> {
+        let Some(search) = self.search.as_mut() else {
+            return Ok(SearchStatus::Complete);
+        };
+        let mut status = SearchStatus::FeedRequired;
+        for _ in 0..max_ticks.max(1) {
+            status = search.tick()?;
+            match status {
+                SearchStatus::Running => continue,
+                SearchStatus::FeedRequired => search.feed()?,
+                SearchStatus::Complete => break,
+            }
+        }
+        if status == SearchStatus::Complete {
+            self.capture_search_selection();
+        }
+        Ok(status)
+    }
+
+    /// Counts and the selected index for the find bar.
+    pub fn search_progress(&self) -> Result<SearchProgress> {
+        let Some(search) = self.search.as_ref() else {
+            return Ok(SearchProgress::default());
+        };
+        Ok(SearchProgress {
+            total: search.total()?,
+            selected: search.selected_index()?,
+            running: search.status()? != SearchStatus::Complete,
+        })
+    }
+
+    /// Select the next or previous match and scroll it into view.
+    pub fn search_navigate(&mut self, direction: SearchDirection) -> Result<SearchProgress> {
+        if self.search.is_none() {
+            return Ok(SearchProgress::default());
+        }
+        let Some(search) = self.search.as_mut() else {
+            return Ok(SearchProgress::default());
+        };
+        match direction {
+            SearchDirection::Next => {
+                search.select_next()?;
+            }
+            SearchDirection::Previous => {
+                search.select_prev()?;
+            }
+        }
+        self.capture_search_selection();
+        self.refresh()?;
+        self.search_progress()
+    }
+
+    /// Drop the search and its highlights.
+    pub fn search_clear(&mut self) -> Result<()> {
+        self.search = None;
+        self.search_selected = None;
+        self.refresh()
+    }
+
+    /// Whether a search is open.
+    pub fn has_search(&self) -> bool {
+        self.search.is_some()
+    }
+
+    /// Row-major match flags of the viewport: 0 none, 1 match, 2 selected.
+    pub fn search_cells(&self, cols: u16, rows: u16) -> Vec<u8> {
+        let mut cells = vec![0u8; cols as usize * rows as usize];
+        let Some(search) = self.search.as_ref() else {
+            return cells;
+        };
+        let Ok(matches) = search.viewport_matches() else {
+            return cells;
+        };
+        for selection in &matches {
+            if let Some(range) = self.viewport_range(selection) {
+                mark_range(&mut cells, cols, rows, range, 1);
+            }
+        }
+        if let Some(range) = self.search_selected {
+            mark_range(&mut cells, cols, rows, range, 2);
+        }
+        cells
+    }
+
+    fn capture_search_selection(&mut self) {
+        self.search_selected = None;
+        let Some(search) = self.search.as_ref() else {
+            return;
+        };
+        let Ok(Some(selection)) = search.selected_match() else {
+            return;
+        };
+        self.search_selected = self.viewport_range(&selection);
+    }
+
+    fn viewport_range(&self, selection: &GhosttySelection) -> Option<(u16, u32, u16, u32)> {
+        let start = self
+            .terminal
+            .point_from_grid_ref(&selection.start, GhosttyPointTag::Viewport)
+            .ok()??;
+        let end = self
+            .terminal
+            .point_from_grid_ref(&selection.end, GhosttyPointTag::Viewport)
+            .ok()??;
+        Some((start.x, start.y, end.x, end.y))
+    }
+
+    /// The link under a viewport cell: an OSC 8 hyperlink first, a plain URL
+    /// in the row second. Only `http`, `https` and `mailto` come back.
+    pub fn hyperlink_at(&mut self, x: u16, y: u32) -> Result<Option<String>> {
+        let reference = self.terminal.grid_ref_at(GhosttyPoint::viewport(x, y))?;
+        if let Some(uri) = self.terminal.hyperlink_uri(&reference)?
+            && links::openable(&uri)
+        {
+            return Ok(Some(uri));
+        }
+        let line = self.line_cells(y)?;
+        Ok(links::url_at(&line, x as usize).filter(|url| links::openable(url)))
+    }
+
+    /// One viewport row as one character per column, blanks as spaces.
+    pub fn line_cells(&mut self, row: u32) -> Result<Vec<char>> {
+        let (cols, rows) = self.size()?;
+        if row >= rows as u32 {
+            return Ok(Vec::new());
+        }
+        self.refresh()?;
+        let cells = self.render.row_cells(row as u16)?;
+        let mut line: Vec<char> = cells
+            .into_iter()
+            .map(|cell| cell.ch.unwrap_or(' '))
+            .collect();
+        line.truncate(cols as usize);
+        Ok(line)
     }
 
     /// Encode one key event and send it to the pty.
@@ -301,6 +571,32 @@ impl Session {
     /// Default background color from the snapshot.
     pub fn background(&self) -> Result<tking_vt_sys::Rgb> {
         self.render.background()
+    }
+}
+
+/// Mark every viewport cell in a linear range, clipped to the grid.
+fn mark_range(
+    cells: &mut [u8],
+    cols: u16,
+    rows: u16,
+    (start_x, start_y, end_x, end_y): (u16, u32, u16, u32),
+    value: u8,
+) {
+    if cols == 0 || rows == 0 {
+        return;
+    }
+    let last_row = rows as u32 - 1;
+    let last_col = cols as u32 - 1;
+    for y in start_y..=end_y.min(last_row) {
+        let first = if y == start_y { start_x as u32 } else { 0 };
+        let last = if y == end_y { end_x as u32 } else { last_col };
+        if first > last {
+            continue;
+        }
+        let row = y as usize * cols as usize;
+        for x in first..=last.min(last_col) {
+            cells[row + x as usize] = value;
+        }
     }
 }
 
@@ -600,5 +896,186 @@ mod tests {
             session.selection_text().expect("selection text"),
             "second line"
         );
+    }
+
+    fn settle_search(session: &mut Session) {
+        for _ in 0..200 {
+            if session.search_step(64).expect("step") == SearchStatus::Complete {
+                return;
+            }
+        }
+        panic!("search did not finish");
+    }
+
+    #[test]
+    fn search_marks_viewport_cells_and_selects_the_newest() {
+        let mut session = Session::new(20, 6).expect("create session");
+        session.feed(b"one needle\r\ntwo\r\nthree needle");
+
+        session.search_set("needle").expect("set needle");
+        settle_search(&mut session);
+
+        let progress = session.search_progress().expect("progress");
+        assert_eq!(progress.total, 2);
+        assert!(!progress.running);
+
+        let cells = session.search_cells(20, 6);
+        assert_eq!(cells[4], 1, "the first match's column");
+        assert_eq!(cells[0], 0);
+
+        let progress = session
+            .search_navigate(SearchDirection::Next)
+            .expect("next");
+        assert_eq!(progress.selected, Some(0));
+        let cells = session.search_cells(20, 6);
+        assert_eq!(cells[2 * 20 + 6], 2, "the selected match is distinct");
+    }
+
+    #[test]
+    fn output_after_the_needle_refreshes_the_highlights() {
+        let mut session = Session::new(20, 4).expect("create session");
+        session.search_set("needle").expect("set needle");
+        session.feed(b"needle here\r\n");
+        settle_search(&mut session);
+
+        let cells = session.search_cells(20, 4);
+        assert!(
+            cells.contains(&1),
+            "the match arrived after the needle: {cells:?}"
+        );
+    }
+
+    #[test]
+    fn clearing_the_search_drops_every_highlight() {
+        let mut session = Session::new(20, 4).expect("create session");
+        session.feed(b"needle here");
+        session.search_set("needle").expect("set needle");
+        settle_search(&mut session);
+        assert!(session.search_cells(20, 4).contains(&1));
+
+        session.search_clear().expect("clear");
+        assert!(!session.has_search());
+        assert!(!session.search_cells(20, 4).contains(&1));
+    }
+
+    #[test]
+    fn output_while_the_bar_is_open_keeps_the_search_fresh() {
+        let mut session = Session::new(20, 4).expect("create session");
+        session.feed(b"needle one\r\n");
+        session.search_set("needle").expect("set needle");
+        settle_search(&mut session);
+        assert_eq!(session.search_progress().expect("progress").total, 1);
+
+        session.feed(b"needle two\r\n");
+        settle_search(&mut session);
+        assert_eq!(session.search_progress().expect("progress").total, 2);
+    }
+
+    #[test]
+    fn hyperlink_at_prefers_osc8_and_falls_back_to_plain_urls() {
+        let mut session = Session::new(60, 4).expect("create session");
+        session
+            .feed(b"\x1b]8;;https://ghostty.org\x1b\\ghostty\x1b]8;;\x1b\\ https://example.com/x");
+
+        assert_eq!(
+            session.hyperlink_at(1, 0).expect("hyperlink"),
+            Some("https://ghostty.org".to_owned())
+        );
+        assert_eq!(
+            session.hyperlink_at(10, 0).expect("plain url"),
+            Some("https://example.com/x".to_owned())
+        );
+        assert_eq!(session.hyperlink_at(7, 0).expect("space"), None);
+    }
+
+    #[test]
+    fn a_hyperlink_with_another_scheme_is_ignored() {
+        let mut session = Session::new(40, 2).expect("create session");
+        session.feed(b"\x1b]8;;file:///c:/windows\x1b\\evil\x1b]8;;\x1b\\");
+        assert_eq!(session.hyperlink_at(0, 0).expect("hyperlink"), None);
+    }
+
+    #[test]
+    fn line_cells_is_one_character_per_column() {
+        let mut session = Session::new(10, 2).expect("create session");
+        session.feed("a\u{4f60}b".as_bytes());
+        let line = session.line_cells(0).expect("line");
+        assert_eq!(line.len(), 10);
+        assert_eq!(&line[..4], &['a', '\u{4f60}', ' ', 'b']);
+        assert!(line[4..].iter().all(|c| *c == ' '));
+    }
+
+    #[derive(Default)]
+    struct FakeClipboard {
+        text: Mutex<Option<String>>,
+        written: Mutex<Vec<String>>,
+    }
+
+    impl crate::clipboard::Clipboard for FakeClipboard {
+        fn read_text(&self) -> Option<String> {
+            self.text.lock().unwrap().clone()
+        }
+
+        fn write_text(&self, text: &str) -> bool {
+            self.written.lock().unwrap().push(text.to_owned());
+            true
+        }
+    }
+
+    fn session_with_clipboard(policy: ClipboardPolicy) -> (Session, Arc<FakeClipboard>, Sink) {
+        let clipboard = Arc::new(FakeClipboard::default());
+        let sink = Sink::default();
+        let mut session = Session::new(20, 4).expect("create session");
+        session
+            .attach_writer(Box::new(sink.clone()))
+            .expect("attach writer");
+        session
+            .set_clipboard(clipboard.clone(), policy)
+            .expect("set clipboard");
+        (session, clipboard, sink)
+    }
+
+    #[test]
+    fn osc52_write_reaches_the_clipboard_when_allowed() {
+        use crate::clipboard::Access;
+
+        let (mut session, clipboard, _sink) = session_with_clipboard(ClipboardPolicy {
+            write: Access::Allow,
+            read: Access::Deny,
+        });
+        session.feed(b"\x1b]52;c;aGk=\x07");
+        assert_eq!(*clipboard.written.lock().unwrap(), vec!["hi".to_owned()]);
+    }
+
+    #[test]
+    fn osc52_write_is_denied_by_policy() {
+        use crate::clipboard::Access;
+
+        let (mut session, clipboard, _sink) = session_with_clipboard(ClipboardPolicy {
+            write: Access::Deny,
+            read: Access::Deny,
+        });
+        session.feed(b"\x1b]52;c;aGk=\x07");
+        assert!(clipboard.written.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn osc52_read_is_denied_by_default_and_allowed_on_request() {
+        use crate::clipboard::Access;
+
+        let (mut session, clipboard, sink) = session_with_clipboard(ClipboardPolicy::default());
+        *clipboard.text.lock().unwrap() = Some("secret".to_owned());
+        session.feed(b"\x1b]52;c;?\x07");
+        let denied = String::from_utf8_lossy(&sink.0.lock().unwrap()).into_owned();
+        assert!(!denied.contains("c2VjcmV0"), "denied reply: {denied:?}");
+
+        let (mut session, clipboard, sink) = session_with_clipboard(ClipboardPolicy {
+            write: Access::Allow,
+            read: Access::Allow,
+        });
+        *clipboard.text.lock().unwrap() = Some("secret".to_owned());
+        session.feed(b"\x1b]52;c;?\x07");
+        let allowed = String::from_utf8_lossy(&sink.0.lock().unwrap()).into_owned();
+        assert!(allowed.contains("c2VjcmV0"), "allowed reply: {allowed:?}");
     }
 }

@@ -43,19 +43,20 @@ unsafe fn read_unicode_text() -> Option<String> {
     Some(text)
 }
 
-/// Replace the clipboard with `text`.
-pub fn write_text(text: &str) {
+/// Replace the clipboard with `text`; `false` when the clipboard was busy.
+pub fn write_text(text: &str) -> bool {
     // SAFETY: the clipboard is opened and closed within this call; the global
     // memory is filled before it is handed to the clipboard.
     unsafe {
         if OpenClipboard(None).is_err() {
-            return;
+            return false;
         }
         let _ = EmptyClipboard();
 
         let mut units: Vec<u16> = text.encode_utf16().collect();
         units.push(0);
         let bytes = units.len() * size_of::<u16>();
+        let mut stored = false;
         if let Ok(global) = GlobalAlloc(GMEM_MOVEABLE, bytes) {
             let ptr = GlobalLock(global) as *mut u16;
             if !ptr.is_null() {
@@ -63,11 +64,14 @@ pub fn write_text(text: &str) {
                 let _ = GlobalUnlock(global);
                 if SetClipboardData(CF_UNICODETEXT.0 as u32, HANDLE(global.0)).is_err() {
                     let _ = GlobalFree(global);
+                } else {
+                    stored = true;
                 }
             } else {
                 let _ = GlobalFree(global);
             }
         }
         let _ = CloseClipboard();
+        stored
     }
 }

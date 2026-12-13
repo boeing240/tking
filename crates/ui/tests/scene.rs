@@ -246,6 +246,7 @@ fn panes_draw_inside_their_own_rectangles() {
             },
         ],
         header: None,
+        find: None,
     };
     let scene = ui.build_frame(&mut frame).expect("scene");
 
@@ -311,6 +312,7 @@ fn the_header_draws_each_title_inside_its_tab() {
             maximized: false,
             focused: true,
         }),
+        find: None,
     };
     let scene = ui.build_frame(&mut frame).expect("scene");
 
@@ -417,6 +419,222 @@ fn many_tabs_shrink_to_fit_before_the_controls() {
         layout.closes[19].width, 0,
         "narrow tabs keep no close button"
     );
+}
+
+#[test]
+fn the_find_bar_stays_inside_its_pane() {
+    let pane = Rect {
+        x: 100,
+        y: 40,
+        width: 300,
+        height: 200,
+    };
+    let layout = tking_ui::find_bar_layout(pane, 1.0);
+    assert!(layout.rect.x >= pane.x);
+    assert!(layout.rect.x + layout.rect.width <= pane.x + pane.width);
+    assert!(layout.rect.y >= pane.y);
+    assert!(layout.rect.y + layout.rect.height <= pane.y + pane.height);
+    assert_eq!(layout.rect.width, 284, "the pane minus its margin");
+    assert_eq!(
+        layout.hit(layout.rect.x as f64 + 2.0, layout.rect.y as f64 + 2.0),
+        Some(tking_ui::FindBarHit::Text)
+    );
+    assert_eq!(
+        layout.hit(layout.close.x as f64 + 1.0, layout.close.y as f64 + 1.0),
+        Some(tking_ui::FindBarHit::Close)
+    );
+    assert_eq!(
+        layout.hit(layout.next.x as f64 + 1.0, layout.next.y as f64 + 1.0),
+        Some(tking_ui::FindBarHit::Next)
+    );
+    assert_eq!(layout.hit(0.0, 0.0), None, "outside the bar");
+
+    let narrow = tking_ui::find_bar_layout(
+        Rect {
+            x: 0,
+            y: 0,
+            width: 200,
+            height: 100,
+        },
+        1.0,
+    );
+    assert!(narrow.rect.x + narrow.rect.width <= 200);
+}
+
+fn settled_search(session: &mut Session, needle: &str) {
+    session.search_set(needle).expect("search");
+    for _ in 0..200 {
+        if session.search_step(64).expect("step") == tking_vt_sys::SearchStatus::Complete {
+            return;
+        }
+    }
+    panic!("the search did not finish");
+}
+
+#[test]
+fn the_find_bar_draws_only_inside_its_rect() {
+    let mut ui = Ui::new(UiConfig {
+        background: Rgb {
+            r: 40,
+            g: 42,
+            b: 54,
+        },
+        foreground: Rgb {
+            r: 248,
+            g: 248,
+            b: 242,
+        },
+        ..Default::default()
+    })
+    .expect("ui");
+    let mut session = Session::new(20, 4).expect("session");
+    session.feed(b"needle here");
+    settled_search(&mut session, "needle");
+
+    let pane = Rect {
+        x: 0,
+        y: 0,
+        width: 600,
+        height: 200,
+    };
+    let layout = ui.find_bar_layout(pane);
+    let mut bare = Frame {
+        width: 600,
+        height: 200,
+        panes: vec![PaneView {
+            id: PaneId(1),
+            rect: pane,
+            session: &mut session,
+            focused: true,
+        }],
+        header: None,
+        find: None,
+    };
+    let without = ui.build_frame(&mut bare).expect("scene");
+
+    let mut with_bar = Frame {
+        width: 600,
+        height: 200,
+        panes: vec![PaneView {
+            id: PaneId(1),
+            rect: pane,
+            session: &mut session,
+            focused: true,
+        }],
+        header: None,
+        find: Some(tking_ui::FindBar {
+            needle: "needle",
+            focused: true,
+            total: 1,
+            selected: None,
+            running: false,
+            pane,
+        }),
+    };
+    let scene = ui.build_frame(&mut with_bar).expect("scene");
+
+    let extra: Vec<_> = scene
+        .solids
+        .iter()
+        .filter(|quad| !without.solids.contains(quad))
+        .collect();
+    assert!(!extra.is_empty(), "the bar draws something");
+    for quad in extra {
+        assert!(
+            quad.x >= layout.rect.x as f32
+                && quad.y >= layout.rect.y as f32
+                && quad.x + quad.width <= (layout.rect.x + layout.rect.width) as f32
+                && quad.y + quad.height <= (layout.rect.y + layout.rect.height) as f32,
+            "bar quad {quad:?} escapes {:?}",
+            layout.rect
+        );
+    }
+}
+
+#[test]
+fn search_matches_take_the_selection_colors() {
+    let selection_bg = Rgb { r: 1, g: 2, b: 3 };
+    let selection_fg = Rgb { r: 9, g: 8, b: 7 };
+    let mut ui = Ui::new(UiConfig {
+        selection_background: Some(selection_bg),
+        selection_foreground: Some(selection_fg),
+        ..Default::default()
+    })
+    .expect("ui");
+    let mut session = Session::new(20, 4).expect("session");
+    session.feed(b"abab");
+    settled_search(&mut session, "ab");
+
+    let mut frame = Frame {
+        width: 400,
+        height: 200,
+        panes: vec![PaneView {
+            id: PaneId(1),
+            rect: Rect {
+                x: 0,
+                y: 0,
+                width: 400,
+                height: 200,
+            },
+            session: &mut session,
+            focused: true,
+        }],
+        header: None,
+        find: None,
+    };
+    let scene = ui.build_frame(&mut frame).expect("scene");
+    let matched = scene
+        .solids
+        .iter()
+        .filter(|quad| quad.color == selection_bg)
+        .count();
+    assert_eq!(matched, 4, "every match cell gets the selection fill");
+}
+
+#[test]
+fn the_selected_match_gets_an_outline() {
+    let mut ui = ui();
+    let cell = ui.cell_metrics();
+    let mut session = Session::new(20, 4).expect("session");
+    session.feed(b"find me");
+    settled_search(&mut session, "find");
+    session
+        .search_navigate(tking_core::SearchDirection::Next)
+        .expect("select the match");
+
+    let mut frame = Frame {
+        width: 400,
+        height: 200,
+        panes: vec![PaneView {
+            id: PaneId(1),
+            rect: Rect {
+                x: 0,
+                y: 0,
+                width: 400,
+                height: 200,
+            },
+            session: &mut session,
+            focused: true,
+        }],
+        header: None,
+        find: None,
+    };
+    let scene = ui.build_frame(&mut frame).expect("scene");
+    let width = 4.0 * cell.cell_width as f32;
+    let tops: Vec<_> = scene
+        .solids
+        .iter()
+        .filter(|quad| quad.width == width && quad.height == 2.0 && quad.x == 0.0)
+        .collect();
+    assert_eq!(tops.len(), 2, "the box has a top and a bottom edge");
+    assert_eq!(tops[0].y, 0.0);
+    assert_eq!(tops[1].y, cell.cell_height as f32 - 2.0);
+    let sides: Vec<_> = scene
+        .solids
+        .iter()
+        .filter(|quad| quad.width == 2.0 && quad.height == cell.cell_height as f32)
+        .collect();
+    assert_eq!(sides.len(), 2, "the box has two sides");
 }
 
 #[test]

@@ -8,6 +8,7 @@ use tking_vt_sys::{
     GhosttyKey, GhosttyMods, Rgb,
 };
 
+use crate::clipboard::{Access, ClipboardPolicy};
 use crate::layout::{SplitAxis, SplitDirection};
 use crate::pty::CommandSpec;
 use crate::session::DEFAULT_SCROLLBACK_LINES;
@@ -49,7 +50,19 @@ pub enum Action {
     LastTab,
     NextTab,
     PreviousTab,
+    Search,
+    NavigateSearch(SearchDirection),
+    EndSearch,
     Quit,
+}
+
+/// Which way a search moves.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SearchDirection {
+    /// Toward older content.
+    Next,
+    /// Toward newer content.
+    Previous,
 }
 
 /// One key binding.
@@ -81,6 +94,10 @@ pub struct Config {
     pub cursor_blink: bool,
     /// Ask before closing a surface whose child is still running.
     pub confirm_close_surface: bool,
+    /// Whether programs may read the clipboard with OSC 52.
+    pub clipboard_read: Access,
+    /// Whether programs may write the clipboard with OSC 52.
+    pub clipboard_write: Access,
     pub bindings: Vec<Binding>,
 }
 
@@ -106,6 +123,8 @@ impl Default for Config {
             cursor_style: CursorStyle::Bar,
             cursor_blink: false,
             confirm_close_surface: true,
+            clipboard_read: ClipboardPolicy::default().read,
+            clipboard_write: ClipboardPolicy::default().write,
             bindings: default_bindings(),
         }
     }
@@ -185,6 +204,12 @@ impl Config {
                 "cursor-blink" => parse_bool(value).map(|blink| config.cursor_blink = blink),
                 "confirm-close-surface" => {
                     parse_bool(value).map(|confirm| config.confirm_close_surface = confirm)
+                }
+                "clipboard-read" => {
+                    parse_access(value).map(|access| config.clipboard_read = access)
+                }
+                "clipboard-write" => {
+                    parse_access(value).map(|access| config.clipboard_write = access)
                 }
                 "keybind" => apply_keybind(&mut config, value),
                 _ => Err(format!("unknown setting `{name}`")),
@@ -423,6 +448,11 @@ fn parse_action(action: &str) -> Result<Action, String> {
         ("last_tab", None) => Ok(Action::LastTab),
         ("next_tab", None) => Ok(Action::NextTab),
         ("previous_tab", None) => Ok(Action::PreviousTab),
+        ("search", None) => Ok(Action::Search),
+        ("navigate_search", Some(direction)) => {
+            parse_search_direction(direction).map(Action::NavigateSearch)
+        }
+        ("end_search", None) => Ok(Action::EndSearch),
         ("quit", None) => Ok(Action::Quit),
         (other, _) => Err(format!("unknown action `{other}`")),
     }
@@ -447,6 +477,22 @@ fn parse_split_direction(value: &str) -> Result<SplitDirection, String> {
         other => Err(format!(
             "`{other}` is not left, right, up, down, previous or next"
         )),
+    }
+}
+
+fn parse_search_direction(value: &str) -> Result<SearchDirection, String> {
+    match value {
+        "next" => Ok(SearchDirection::Next),
+        "previous" => Ok(SearchDirection::Previous),
+        other => Err(format!("`{other}` is not next or previous")),
+    }
+}
+
+fn parse_access(value: &str) -> Result<Access, String> {
+    match value {
+        "allow" => Ok(Access::Allow),
+        "deny" => Ok(Access::Deny),
+        other => Err(format!("`{other}` is not allow or deny")),
     }
 }
 
@@ -629,6 +675,17 @@ pub fn default_bindings() -> Vec<Binding> {
         bind(alt, Digit8, Action::GotoTab(8)),
         bind(alt, Digit9, Action::LastTab),
         bind(ctrl | shift, Q, Action::Quit),
+        bind(ctrl | shift, F, Action::Search),
+        bind(
+            ctrl | shift,
+            G,
+            Action::NavigateSearch(SearchDirection::Next),
+        ),
+        bind(
+            ctrl | shift,
+            P,
+            Action::NavigateSearch(SearchDirection::Previous),
+        ),
     ]
 }
 
@@ -672,6 +729,50 @@ mod tests {
             config.action_for(GhosttyKey::Insert, GHOSTTY_MODS_CTRL),
             Some(Action::Copy)
         );
+    }
+
+    #[test]
+    fn search_actions_parse_and_have_defaults() {
+        let config = Config::default();
+        assert_eq!(
+            config.action_for(GhosttyKey::F, GHOSTTY_MODS_CTRL | GHOSTTY_MODS_SHIFT),
+            Some(Action::Search)
+        );
+
+        let (config, errors) = Config::parse(
+            "keybind = ctrl+shift+g=navigate_search:next\nkeybind = ctrl+shift+p=navigate_search:previous\nkeybind = escape=end_search\n",
+        );
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(
+            config.action_for(GhosttyKey::G, GHOSTTY_MODS_CTRL | GHOSTTY_MODS_SHIFT),
+            Some(Action::NavigateSearch(SearchDirection::Next))
+        );
+        assert_eq!(
+            config.action_for(GhosttyKey::P, GHOSTTY_MODS_CTRL | GHOSTTY_MODS_SHIFT),
+            Some(Action::NavigateSearch(SearchDirection::Previous))
+        );
+        assert_eq!(
+            config.action_for(GhosttyKey::Escape, 0),
+            Some(Action::EndSearch)
+        );
+
+        let (_, errors) = Config::parse("keybind = ctrl+f=navigate_search:sideways\n");
+        assert_eq!(errors.len(), 1, "{errors:?}");
+    }
+
+    #[test]
+    fn clipboard_policy_defaults_and_parses() {
+        let config = Config::default();
+        assert!(config.clipboard_write.is_allowed());
+        assert!(!config.clipboard_read.is_allowed());
+
+        let (config, errors) = Config::parse("clipboard-read = allow\nclipboard-write = deny\n");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert!(config.clipboard_read.is_allowed());
+        assert!(!config.clipboard_write.is_allowed());
+
+        let (_, errors) = Config::parse("clipboard-read = ask\n");
+        assert_eq!(errors.len(), 1, "{errors:?}");
     }
 
     #[test]

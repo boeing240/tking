@@ -33,6 +33,19 @@ pub struct Frame<'a> {
     pub panes: Vec<PaneView<'a>>,
     /// `None` leaves the top of the window to the panes.
     pub header: Option<Header<'a>>,
+    /// The find bar drawn over the focused pane.
+    pub find: Option<FindBar<'a>>,
+}
+
+/// The find bar: a small overlay in the top-right of the focused pane.
+pub struct FindBar<'a> {
+    pub needle: &'a str,
+    pub focused: bool,
+    pub total: usize,
+    pub selected: Option<usize>,
+    pub running: bool,
+    /// The pane the bar sits in.
+    pub pane: Rect,
 }
 
 /// What a pointer position in the header lands on.
@@ -83,6 +96,12 @@ pub(crate) const CLOSE_SIZE: f32 = 18.0;
 pub(crate) const CLOSE_INSET: f32 = 5.0;
 pub(crate) const NEW_TAB_SIZE: f32 = 30.0;
 pub(crate) const CAPTION_WIDTH: f32 = 46.0;
+pub(crate) const FIND_BAR_WIDTH: f32 = 360.0;
+pub(crate) const FIND_BAR_HEIGHT: f32 = 30.0;
+pub(crate) const FIND_BAR_INSET: f32 = 8.0;
+pub(crate) const FIND_BAR_RADIUS: f32 = 6.0;
+pub(crate) const FIND_BUTTON: f32 = 22.0;
+pub(crate) const FIND_COUNTER_WIDTH: f32 = 56.0;
 
 /// A logical pixel count at `scale`, rounded to whole physical pixels.
 pub(crate) fn scaled(value: f32, scale: f32) -> u32 {
@@ -169,6 +188,112 @@ pub fn header_layout(width: u32, height: u32, count: usize, scale: f32) -> Heade
         minimize: caption_rect(0),
         maximize: caption_rect(1),
         close: caption_rect(2),
+    }
+}
+
+/// Where the find bar draws its parts, in physical pixels.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FindBarLayout {
+    pub rect: Rect,
+    /// The needle field.
+    pub text: Rect,
+    /// The `k/n` counter.
+    pub counter: Rect,
+    /// The chevron toward older matches.
+    pub next: Rect,
+    /// The chevron toward newer matches.
+    pub prev: Rect,
+    pub close: Rect,
+}
+
+/// What a pointer position in the find bar lands on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FindBarHit {
+    Text,
+    Next,
+    Previous,
+    Close,
+}
+
+/// Lay the find bar out in the top-right corner of `pane`.
+///
+/// It never widens the grid: the bar floats over the pane, so opening it does
+/// not reflow the shell.
+pub fn find_bar_layout(pane: Rect, scale: f32) -> FindBarLayout {
+    let inset = scaled(FIND_BAR_INSET, scale);
+    let margin = scaled(16.0, scale);
+    let height = scaled(FIND_BAR_HEIGHT, scale);
+    let width = scaled(FIND_BAR_WIDTH, scale)
+        .min(pane.width.saturating_sub(margin))
+        .max(1);
+    let rect = Rect {
+        x: pane.x + pane.width.saturating_sub(inset + width),
+        y: pane.y + inset,
+        width,
+        height,
+    };
+    let button = scaled(FIND_BUTTON, scale)
+        .min(height.saturating_sub(scaled(8.0, scale)))
+        .max(1);
+    let pad = scaled(6.0, scale);
+    let button_y = rect.y + height.saturating_sub(button) / 2;
+    let close = Rect {
+        x: rect.x + rect.width.saturating_sub(pad + button),
+        y: button_y,
+        width: button,
+        height: button,
+    };
+    let prev = Rect {
+        x: close.x.saturating_sub(button),
+        y: button_y,
+        width: button,
+        height: button,
+    };
+    let next = Rect {
+        x: prev.x.saturating_sub(button),
+        y: button_y,
+        width: button,
+        height: button,
+    };
+    let counter = Rect {
+        x: next.x.saturating_sub(scaled(FIND_COUNTER_WIDTH, scale)),
+        y: rect.y,
+        width: scaled(FIND_COUNTER_WIDTH, scale),
+        height,
+    };
+    let text_x = rect.x + pad;
+    let text = Rect {
+        x: text_x,
+        y: rect.y,
+        width: counter.x.saturating_sub(text_x + pad),
+        height,
+    };
+    FindBarLayout {
+        rect,
+        text,
+        counter,
+        next,
+        prev,
+        close,
+    }
+}
+
+impl FindBarLayout {
+    /// What `(x, y)` lands on; `None` outside the bar.
+    pub fn hit(&self, x: f64, y: f64) -> Option<FindBarHit> {
+        if !self.rect.contains(x, y) {
+            return None;
+        }
+        if self.close.contains(x, y) {
+            return Some(FindBarHit::Close);
+        }
+        if self.next.contains(x, y) {
+            return Some(FindBarHit::Next);
+        }
+        if self.prev.contains(x, y) {
+            return Some(FindBarHit::Previous);
+        }
+        Some(FindBarHit::Text)
     }
 }
 

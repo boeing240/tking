@@ -294,6 +294,155 @@ fn mouse_click_in_sgr_mode() {
 }
 
 #[test]
+fn search_finds_a_needle_across_scrollback() {
+    let mut terminal = Terminal::new(20, 4).expect("terminal");
+    for line in 0..50 {
+        terminal.vt_write(format!("line{line}\r\n").as_bytes());
+    }
+    terminal.vt_write(b"a needle in history\r\n");
+
+    let mut search = Search::new(&terminal).expect("search");
+    search.set_needle("needle").expect("needle");
+    assert_eq!(search.status().expect("status"), SearchStatus::FeedRequired);
+    search.run().expect("run");
+
+    assert_eq!(search.status().expect("status"), SearchStatus::Complete);
+    assert_eq!(search.total().expect("total"), 1);
+    assert_eq!(search.selected_index().expect("index"), None);
+}
+
+#[test]
+fn search_next_and_prev_walk_and_wrap() {
+    let mut terminal = Terminal::new(20, 10).expect("terminal");
+    terminal.vt_write(b"x\r\nx\r\nx\r\n");
+
+    let mut search = Search::new(&terminal).expect("search");
+    search.set_needle("x").expect("needle");
+    search.run().expect("run");
+    assert_eq!(search.total().expect("total"), 3);
+
+    assert!(search.select_next().expect("next"));
+    let first = search.selected_index().expect("index");
+    assert!(search.selected_match().expect("match").is_some());
+    assert!(search.select_next().expect("next"));
+    assert_ne!(search.selected_index().expect("index"), first);
+    assert!(search.select_next().expect("next"));
+    assert!(search.select_next().expect("next"));
+    assert_eq!(search.selected_index().expect("index"), first, "wrap");
+
+    assert!(search.select_prev().expect("prev"));
+    assert_ne!(search.selected_index().expect("index"), first);
+}
+
+#[test]
+fn search_viewport_matches_clip_to_the_screen() {
+    let mut terminal = Terminal::new(20, 4).expect("terminal");
+    terminal.vt_write(b"match one\r\nmatch two\r\nmatch three\r\n");
+
+    let mut search = Search::new(&terminal).expect("search");
+    search.set_needle("match").expect("needle");
+    search.run().expect("run");
+    assert_eq!(search.total().expect("total"), 3);
+
+    let matches = search.viewport_matches().expect("viewport matches");
+    assert_eq!(matches.len(), 3);
+    for selection in &matches {
+        let start = terminal
+            .point_from_grid_ref(&selection.start, GhosttyPointTag::Viewport)
+            .expect("point")
+            .expect("in viewport");
+        assert_eq!(start.x, 0);
+        assert!(start.y < 4);
+    }
+}
+
+#[test]
+fn osc8_hyperlink_uri_is_read_per_cell() {
+    let mut terminal = Terminal::new(40, 2).expect("terminal");
+    terminal.vt_write(b"\x1b]8;;https://example.com/x\x1b\\link\x1b]8;;\x1b\\ plain");
+
+    let linked = terminal.cell_at(0, 0).expect("cell").expect("linked cell");
+    assert!(linked.has_hyperlink().expect("hyperlink flag"));
+    let reference = terminal
+        .grid_ref_at(GhosttyPoint::viewport(0, 0))
+        .expect("reference");
+    assert_eq!(
+        terminal.hyperlink_uri(&reference).expect("uri"),
+        Some("https://example.com/x".to_owned())
+    );
+
+    let plain = terminal.cell_at(6, 0).expect("cell").expect("plain cell");
+    assert!(!plain.has_hyperlink().expect("hyperlink flag"));
+    let reference = terminal
+        .grid_ref_at(GhosttyPoint::viewport(6, 0))
+        .expect("reference");
+    assert_eq!(terminal.hyperlink_uri(&reference).expect("uri"), None);
+}
+
+#[test]
+fn clipboard_write_reaches_the_callback() {
+    let seen = std::rc::Rc::new(std::cell::RefCell::new(Vec::<Vec<u8>>::new()));
+    let recorder = std::rc::Rc::clone(&seen);
+    let mut terminal = Terminal::new(20, 2).expect("terminal");
+    terminal
+        .set_callbacks(TerminalCallbacks {
+            clipboard_write: Some(Box::new(move |write: &ClipboardWrite| {
+                recorder
+                    .borrow_mut()
+                    .extend(write.contents.iter().map(|content| content.data.clone()));
+                ClipboardWriteOutcome::Success
+            })),
+            ..Default::default()
+        })
+        .expect("callbacks");
+
+    // OSC 52 write of base64("hi").
+    terminal.vt_write(b"\x1b]52;c;aGk=\x07");
+    assert_eq!(*seen.borrow(), vec![b"hi".to_vec()]);
+}
+
+#[test]
+fn clipboard_read_policy_controls_the_answer() {
+    let replies = std::rc::Rc::new(std::cell::RefCell::new(Vec::<u8>::new()));
+    let sink = std::rc::Rc::clone(&replies);
+    let allow = std::rc::Rc::new(std::cell::Cell::new(true));
+    let policy = std::rc::Rc::clone(&allow);
+    let mut terminal = Terminal::new(20, 2).expect("terminal");
+    terminal
+        .set_callbacks(TerminalCallbacks {
+            write_pty: Some(Box::new(move |bytes: &[u8]| {
+                sink.borrow_mut().extend_from_slice(bytes)
+            })),
+            clipboard_read: Some(Box::new(move |read: &ClipboardReadRequest| {
+                assert_eq!(read.mimes, ["text/plain"]);
+                if policy.get() {
+                    ClipboardReadReply {
+                        outcome: ClipboardReadOutcome::Success,
+                        contents: vec![ClipboardContent {
+                            mime: "text/plain".to_owned(),
+                            data: b"hi".to_vec(),
+                        }],
+                    }
+                } else {
+                    ClipboardReadReply::new(ClipboardReadOutcome::Denied)
+                }
+            })),
+            ..Default::default()
+        })
+        .expect("callbacks");
+
+    terminal.vt_write(b"\x1b]52;c;?\x07");
+    let allowed = String::from_utf8_lossy(&replies.borrow()).into_owned();
+    assert!(allowed.contains("aGk="), "allowed reply: {allowed:?}");
+
+    replies.borrow_mut().clear();
+    allow.set(false);
+    terminal.vt_write(b"\x1b]52;c;?\x07");
+    let denied = String::from_utf8_lossy(&replies.borrow()).into_owned();
+    assert!(!denied.contains("aGk="), "denied reply: {denied:?}");
+}
+
+#[test]
 fn dirty_flag_tracks_changes_and_cleaning() {
     let mut terminal = Terminal::new(10, 2).expect("terminal");
     let mut render = RenderState::new().expect("render");

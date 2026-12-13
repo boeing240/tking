@@ -8,12 +8,15 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use tking_core::{
-    Action, CommandSpec, Config, PaneId, Pty, PtySize, PtySystem, Rect, Session, SplitAxis,
-    SplitDirection, Version, Workspace,
+    Action, ClipboardPolicy, CommandSpec, Config, PaneId, Pty, PtySize, PtySystem, Rect,
+    SearchDirection, Session, SplitAxis, SplitDirection, Version, Workspace,
 };
 use tking_pty::WinPtySystem;
-use tking_ui::{CaptionButton, Frame, Header, HeaderHit, HeaderLayout, PaneView, Ui, UiConfig};
-use tking_vt_sys::PasteOutcome;
+use tking_ui::{
+    CaptionButton, FindBar, FindBarHit, Frame, Header, HeaderHit, HeaderLayout, PaneView, Ui,
+    UiConfig,
+};
+use tking_vt_sys::{PasteOutcome, SearchStatus};
 use windows::Win32::UI::WindowsAndMessaging::HICON;
 use winit::application::ApplicationHandler;
 use winit::dpi::{PhysicalPosition, PhysicalSize};
@@ -143,6 +146,15 @@ struct Surface {
     exited: bool,
 }
 
+/// The find bar's state; the drawing data is rebuilt each frame.
+struct Find {
+    needle: String,
+    focused: bool,
+    running: bool,
+    total: usize,
+    selected: Option<usize>,
+}
+
 struct State {
     proxy: EventLoopProxy<UserEvent>,
     window: Arc<Window>,
@@ -178,6 +190,12 @@ struct State {
     blink_visible: bool,
     blink_at: Instant,
     trace: bool,
+    /// The find bar over the focused pane, when open.
+    find: Option<Find>,
+    /// A search step is owed to the current frame.
+    search_pending: bool,
+    /// Ctrl is held over a link, so the pointer becomes a hand.
+    link_hover: bool,
 }
 
 impl State {
@@ -254,6 +272,9 @@ impl State {
             blink_visible: true,
             blink_at: Instant::now() + BLINK_INTERVAL,
             trace: std::env::var_os("TKING_TRACE").is_some(),
+            find: None,
+            search_pending: false,
+            link_hover: false,
         };
         state.apply_layout();
         if state.surfaces.is_empty() {
@@ -279,6 +300,9 @@ impl State {
                 if let Some(surface) = self.surfaces.get_mut(&pane) {
                     surface.session.feed(&bytes);
                 }
+                if self.find.is_some() {
+                    self.search_pending = true;
+                }
             }
             UserEvent::Exited(pane) => {
                 if let Some(surface) = self.surfaces.get_mut(&pane) {
@@ -296,6 +320,8 @@ impl State {
 
     fn modifiers_changed(&mut self, modifiers: Modifiers) {
         self.mods = modifiers.state();
+        self.update_link_hover();
+        self.update_cursor();
     }
 
     fn focused(&mut self, focused: bool) {
@@ -333,6 +359,13 @@ impl State {
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        if self.search_pending {
+            self.window.request_redraw();
+            event_loop.set_control_flow(ControlFlow::WaitUntil(
+                Instant::now() + Duration::from_millis(1),
+            ));
+            return;
+        }
         if !self.focused || !self.cursor_blinks() {
             self.show_cursor(true);
             event_loop.set_control_flow(ControlFlow::Wait);
@@ -347,18 +380,81 @@ impl State {
     }
 
     fn key(&mut self, event: winit::event::KeyEvent) {
-        if event.state == ElementState::Pressed
-            && !event.repeat
-            && let Some(action) = self.binding_for(&event)
-        {
-            self.perform(action);
-            return;
+        if event.state == ElementState::Pressed {
+            if self.find_bar_key(&event) {
+                return;
+            }
+            if !event.repeat
+                && let Some(action) = self.binding_for(&event)
+            {
+                self.perform(action);
+                return;
+            }
         }
         let pane = self.workspace.focused_pane();
         if let Some(surface) = self.surfaces.get_mut(&pane)
             && let Err(err) = surface.session.key(&input::key_input(&event, self.mods))
         {
             eprintln!("tking: {err}");
+        }
+    }
+
+    /// Let the find bar own typed text and its three keys.
+    ///
+    /// Chords with ctrl, alt or super still reach the binding table, so the
+    /// rest of the window keeps working while the bar is focused.
+    fn find_bar_key(&mut self, event: &winit::event::KeyEvent) -> bool {
+        let Some(find) = self.find.as_ref() else {
+            return false;
+        };
+        if !find.focused {
+            return false;
+        }
+        let mods = input::modifiers(self.mods);
+        if mods
+            & (tking_vt_sys::GHOSTTY_MODS_CTRL
+                | tking_vt_sys::GHOSTTY_MODS_ALT
+                | tking_vt_sys::GHOSTTY_MODS_SUPER)
+            != 0
+        {
+            return false;
+        }
+        let shift = mods & tking_vt_sys::GHOSTTY_MODS_SHIFT != 0;
+        let key = input::pressed_code(event).map(input::ghostty_key);
+        match key {
+            Some(tking_core::GhosttyKey::Escape) => {
+                self.close_find();
+                true
+            }
+            Some(tking_core::GhosttyKey::Enter) => {
+                let direction = if shift {
+                    SearchDirection::Previous
+                } else {
+                    SearchDirection::Next
+                };
+                self.navigate_find(direction);
+                true
+            }
+            Some(tking_core::GhosttyKey::Backspace) => {
+                if let Some(find) = self.find.as_mut() {
+                    find.needle.pop();
+                }
+                self.restart_search();
+                true
+            }
+            _ => {
+                let Some(text) = event.text.as_deref().filter(|text| !text.is_empty()) else {
+                    return false;
+                };
+                if text.chars().any(char::is_control) {
+                    return false;
+                }
+                if let Some(find) = self.find.as_mut() {
+                    find.needle.push_str(text);
+                }
+                self.restart_search();
+                true
+            }
         }
     }
 
@@ -409,8 +505,175 @@ impl State {
                     self.after_tab_change();
                 }
             }
+            Action::Search => self.toggle_find(),
+            Action::NavigateSearch(direction) => self.navigate_find(direction),
+            Action::EndSearch => self.close_find(),
             Action::Quit => self.quit = true,
         }
+    }
+
+    fn toggle_find(&mut self) {
+        if self.find.as_ref().is_some_and(|find| find.focused) {
+            self.close_find();
+            return;
+        }
+        match self.find.as_mut() {
+            Some(find) => find.focused = true,
+            None => {
+                self.find = Some(Find {
+                    needle: String::new(),
+                    focused: true,
+                    running: false,
+                    total: 0,
+                    selected: None,
+                });
+            }
+        }
+        self.refresh();
+    }
+
+    fn close_find(&mut self) {
+        if self.find.take().is_none() {
+            return;
+        }
+        self.search_pending = false;
+        let pane = self.workspace.focused_pane();
+        if let Some(surface) = self.surfaces.get_mut(&pane)
+            && let Err(err) = surface.session.search_clear()
+        {
+            eprintln!("tking: {err}");
+        }
+        self.refresh();
+    }
+
+    fn restart_search(&mut self) {
+        let Some(needle) = self.find.as_ref().map(|find| find.needle.clone()) else {
+            return;
+        };
+        let pane = self.workspace.focused_pane();
+        let Some(surface) = self.surfaces.get_mut(&pane) else {
+            return;
+        };
+        if let Err(err) = surface.session.search_set(&needle) {
+            eprintln!("tking: {err}");
+            return;
+        }
+        self.sync_find_progress();
+        self.search_pending = true;
+        self.refresh();
+    }
+
+    fn sync_find_progress(&mut self) {
+        if self.find.is_none() {
+            return;
+        }
+        let pane = self.workspace.focused_pane();
+        let Some(surface) = self.surfaces.get(&pane) else {
+            return;
+        };
+        let Ok(progress) = surface.session.search_progress() else {
+            return;
+        };
+        if let Some(find) = self.find.as_mut() {
+            find.total = progress.total;
+            find.selected = progress.selected;
+            find.running = progress.running;
+        }
+    }
+
+    fn navigate_find(&mut self, direction: SearchDirection) {
+        let pane = self.workspace.focused_pane();
+        let Some(surface) = self.surfaces.get_mut(&pane) else {
+            return;
+        };
+        match surface.session.search_navigate(direction) {
+            Ok(progress) => {
+                if let Some(find) = self.find.as_mut() {
+                    find.total = progress.total;
+                    find.selected = progress.selected;
+                    find.running = progress.running;
+                }
+            }
+            Err(err) => eprintln!("tking: {err}"),
+        }
+        self.refresh();
+    }
+
+    /// Spend at most 2 ms on the search so a large scrollback never stalls a
+    /// frame; the event loop comes back for the rest.
+    fn search_tick(&mut self) {
+        if !self.search_pending {
+            return;
+        }
+        let pane = self.workspace.focused_pane();
+        let Some(surface) = self.surfaces.get_mut(&pane) else {
+            self.search_pending = false;
+            return;
+        };
+        let deadline = Instant::now() + Duration::from_millis(2);
+        let mut status = SearchStatus::Complete;
+        while Instant::now() < deadline {
+            match surface.session.search_step(64) {
+                Ok(next) => {
+                    status = next;
+                    if next == SearchStatus::Complete {
+                        break;
+                    }
+                }
+                Err(err) => {
+                    eprintln!("tking: {err}");
+                    break;
+                }
+            }
+        }
+        if let Ok(progress) = surface.session.search_progress()
+            && let Some(find) = self.find.as_mut()
+        {
+            find.total = progress.total;
+            find.selected = progress.selected;
+            find.running = progress.running;
+        }
+        self.search_pending = status != SearchStatus::Complete;
+        self.dirty = true;
+    }
+
+    fn find_hit(&self, position: PhysicalPosition<f64>) -> Option<FindBarHit> {
+        self.find.as_ref()?;
+        let pane = self.workspace.focused_pane();
+        let rect = self
+            .pane_rects
+            .iter()
+            .find(|(id, _)| *id == pane)
+            .map(|(_, rect)| *rect)?;
+        self.ui.find_bar_layout(rect).hit(position.x, position.y)
+    }
+
+    fn find_bar_click(&mut self, hit: FindBarHit) {
+        match hit {
+            FindBarHit::Close => self.close_find(),
+            FindBarHit::Next => self.navigate_find(SearchDirection::Next),
+            FindBarHit::Previous => self.navigate_find(SearchDirection::Previous),
+            FindBarHit::Text => {
+                if let Some(find) = self.find.as_mut() {
+                    find.focused = true;
+                }
+                self.refresh();
+            }
+        }
+    }
+
+    /// The link under the pointer when ctrl is held.
+    fn link_at_cursor(&mut self) -> Option<String> {
+        if !self.mods.control_key() {
+            return None;
+        }
+        let (pane, x, y) = self.pane_at(self.cursor)?;
+        let surface = self.surfaces.get_mut(&pane)?;
+        surface.session.hyperlink_at(x, y).ok().flatten()
+    }
+
+    fn update_link_hover(&mut self) {
+        self.link_hover = self.link_at_cursor().is_some();
     }
 
     fn new_tab(&mut self) {
@@ -432,6 +695,9 @@ impl State {
 
     fn after_tab_change(&mut self) {
         self.apply_layout();
+        if self.find.is_some() {
+            self.restart_search();
+        }
         self.refresh();
     }
 
@@ -489,6 +755,9 @@ impl State {
             return;
         }
         self.apply_layout();
+        if self.find.is_some() {
+            self.restart_search();
+        }
         self.refresh();
     }
 
@@ -549,6 +818,13 @@ impl State {
         };
         let writer = pty.take_writer()?;
         session.attach_writer(writer)?;
+        session.set_clipboard(
+            Arc::new(SystemClipboard),
+            ClipboardPolicy {
+                write: self.config.clipboard_write,
+                read: self.config.clipboard_read,
+            },
+        )?;
 
         let mut reader = pty.try_clone_reader()?;
         let proxy = self.proxy.clone();
@@ -667,7 +943,9 @@ impl State {
             return;
         };
         match surface.session.selection_text() {
-            Ok(text) if !text.is_empty() => clipboard::write_text(&text),
+            Ok(text) if !text.is_empty() => {
+                clipboard::write_text(&text);
+            }
             Ok(_) => {}
             Err(err) => eprintln!("tking: {err}"),
         }
@@ -707,6 +985,7 @@ impl State {
     fn update_cursor(&mut self) {
         let icon = match self.resize_direction(self.cursor) {
             Some(direction) => resize_cursor(direction),
+            None if self.link_hover => CursorIcon::Pointer,
             None => cursor_icon(self.header_hover),
         };
         if icon != self.cursor_icon {
@@ -772,6 +1051,7 @@ impl State {
         };
         let hover_changed = hover != self.header_hover;
         self.header_hover = hover;
+        self.update_link_hover();
         self.update_cursor();
         if hover_changed {
             self.refresh();
@@ -837,6 +1117,25 @@ impl State {
                 let Some((pane, x, y)) = self.pane_at(self.cursor) else {
                     return;
                 };
+                if let Some(hit) = self.find_hit(self.cursor) {
+                    self.find_bar_click(hit);
+                    return;
+                }
+                if self.mods.control_key()
+                    && let Some(url) = self
+                        .surfaces
+                        .get_mut(&pane)
+                        .and_then(|surface| surface.session.hyperlink_at(x, y).ok().flatten())
+                {
+                    if self.workspace.focus_pane(pane) {
+                        self.update_title();
+                    }
+                    open_url(&url);
+                    return;
+                }
+                if let Some(find) = self.find.as_mut() {
+                    find.focused = false;
+                }
                 if self.workspace.focus_pane(pane) {
                     self.update_title();
                 }
@@ -1008,6 +1307,7 @@ impl State {
     }
 
     fn redraw(&mut self) {
+        self.search_tick();
         let visible: Vec<PaneId> = self.pane_rects.iter().map(|(pane, _)| *pane).collect();
         let mut render_dirty = false;
         for pane in &visible {
@@ -1038,6 +1338,14 @@ impl State {
             focused: self.focused,
         };
 
+        let find = self.find.as_ref().map(|find| FindView {
+            needle: find.needle.clone(),
+            focused: find.focused,
+            total: find.total,
+            selected: find.selected,
+            running: find.running,
+        });
+
         let scene = {
             let focused = self.workspace.focused_pane();
             let rects: HashMap<PaneId, Rect> = self.pane_rects.iter().copied().collect();
@@ -1052,11 +1360,23 @@ impl State {
                     });
                 }
             }
+            let bar = find.as_ref().and_then(|bar| {
+                let pane = rects.get(&focused)?;
+                Some(FindBar {
+                    needle: &bar.needle,
+                    focused: bar.focused,
+                    total: bar.total,
+                    selected: bar.selected,
+                    running: bar.running,
+                    pane: *pane,
+                })
+            });
             let mut frame = Frame {
                 width: size.width,
                 height: size.height,
                 panes,
                 header: Some(header),
+                find: bar,
             };
             match self.ui.build_frame(&mut frame) {
                 Ok(scene) => scene,
@@ -1129,6 +1449,56 @@ impl State {
         }
         self.window.set_title(&title);
         self.title = Some(title);
+    }
+}
+
+/// The find bar's data for one frame, owned so the frame can borrow it.
+struct FindView {
+    needle: String,
+    focused: bool,
+    total: usize,
+    selected: Option<usize>,
+    running: bool,
+}
+
+/// The system clipboard behind the core trait.
+struct SystemClipboard;
+
+impl tking_core::Clipboard for SystemClipboard {
+    fn read_text(&self) -> Option<String> {
+        clipboard::read_text()
+    }
+
+    fn write_text(&self, text: &str) -> bool {
+        clipboard::write_text(text)
+    }
+}
+
+/// Open a link in the default browser.
+///
+/// The scheme is checked again here: a `file:` or custom URI in terminal
+/// output must never reach the shell.
+fn open_url(url: &str) {
+    use windows::Win32::UI::Shell::ShellExecuteW;
+    use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+    use windows::core::{HSTRING, PCWSTR};
+
+    if !tking_core::links::openable(url) {
+        return;
+    }
+    let operation = HSTRING::from("open");
+    let target = HSTRING::from(url);
+    // SAFETY: both strings are NUL-terminated and live for the call; the
+    // remaining parameters are null, which ShellExecuteW accepts.
+    unsafe {
+        ShellExecuteW(
+            None,
+            PCWSTR(operation.as_ptr()),
+            PCWSTR(target.as_ptr()),
+            PCWSTR::null(),
+            PCWSTR::null(),
+            SW_SHOWNORMAL,
+        );
     }
 }
 

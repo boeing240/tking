@@ -16,6 +16,98 @@ pub type WritePtyFn = Box<dyn FnMut(&[u8])>;
 /// A callback with no payload (bell, title change).
 pub type NotifyFn = Box<dyn FnMut()>;
 
+/// One MIME representation of clipboard data.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ClipboardContent {
+    pub mime: String,
+    pub data: Vec<u8>,
+}
+
+/// Outcome of a clipboard write request.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ClipboardWriteOutcome {
+    Success,
+    Denied,
+    Unsupported,
+    Busy,
+    InvalidData,
+    IoError,
+}
+
+impl From<ClipboardWriteOutcome> for GhosttyClipboardWriteResult {
+    fn from(outcome: ClipboardWriteOutcome) -> GhosttyClipboardWriteResult {
+        match outcome {
+            ClipboardWriteOutcome::Success => GhosttyClipboardWriteResult::Success,
+            ClipboardWriteOutcome::Denied => GhosttyClipboardWriteResult::Denied,
+            ClipboardWriteOutcome::Unsupported => GhosttyClipboardWriteResult::Unsupported,
+            ClipboardWriteOutcome::Busy => GhosttyClipboardWriteResult::Busy,
+            ClipboardWriteOutcome::InvalidData => GhosttyClipboardWriteResult::InvalidData,
+            ClipboardWriteOutcome::IoError => GhosttyClipboardWriteResult::IoError,
+        }
+    }
+}
+
+/// Outcome of a clipboard read request.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ClipboardReadOutcome {
+    Success,
+    Denied,
+    Unsupported,
+    Busy,
+    IoError,
+}
+
+impl From<ClipboardReadOutcome> for GhosttyClipboardReadResult {
+    fn from(outcome: ClipboardReadOutcome) -> GhosttyClipboardReadResult {
+        match outcome {
+            ClipboardReadOutcome::Success => GhosttyClipboardReadResult::Success,
+            ClipboardReadOutcome::Denied => GhosttyClipboardReadResult::Denied,
+            ClipboardReadOutcome::Unsupported => GhosttyClipboardReadResult::Unsupported,
+            ClipboardReadOutcome::Busy => GhosttyClipboardReadResult::Busy,
+            ClipboardReadOutcome::IoError => GhosttyClipboardReadResult::IoError,
+        }
+    }
+}
+
+/// A clipboard write request (OSC 52 or OSC 1337 `Copy`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ClipboardWrite {
+    pub location: GhosttyClipboardLocation,
+    /// Empty when the program asked to clear the clipboard.
+    pub contents: Vec<ClipboardContent>,
+}
+
+/// A clipboard read request (OSC 52 with `?`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ClipboardReadRequest {
+    pub location: GhosttyClipboardLocation,
+    /// MIME types the program prefers, in order.
+    pub mimes: Vec<String>,
+    pub list: bool,
+}
+
+/// What a read callback answers with.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ClipboardReadReply {
+    pub outcome: ClipboardReadOutcome,
+    pub contents: Vec<ClipboardContent>,
+}
+
+/// A handler for a clipboard write request.
+pub type ClipboardWriteFn = Box<dyn FnMut(&ClipboardWrite) -> ClipboardWriteOutcome>;
+
+/// A handler for a clipboard read request.
+pub type ClipboardReadFn = Box<dyn FnMut(&ClipboardReadRequest) -> ClipboardReadReply>;
+
+impl ClipboardReadReply {
+    pub fn new(outcome: ClipboardReadOutcome) -> ClipboardReadReply {
+        ClipboardReadReply {
+            outcome,
+            contents: Vec::new(),
+        }
+    }
+}
+
 /// The callbacks a terminal invokes while it processes VT output.
 ///
 /// Closures may capture state (a pty writer, counters). They run
@@ -31,6 +123,12 @@ pub struct TerminalCallbacks {
     pub bell: Option<NotifyFn>,
     /// The title (OSC 0/2) or working directory (OSC 7) changed.
     pub title_changed: Option<NotifyFn>,
+    /// The program wants to write the clipboard; the answer is sent back
+    /// before this closure returns.
+    pub clipboard_write: Option<ClipboardWriteFn>,
+    /// The program wants to read the clipboard; the answer is sent back
+    /// before this closure returns.
+    pub clipboard_read: Option<ClipboardReadFn>,
 }
 
 /// Why a paste happened.
@@ -90,6 +188,117 @@ unsafe extern "C" fn on_title_changed(_terminal: GhosttyTerminal, userdata: *mut
     }
 }
 
+unsafe fn clipboard_contents(
+    contents: *const GhosttyClipboardContent,
+    len: usize,
+) -> Vec<ClipboardContent> {
+    if contents.is_null() || len == 0 {
+        return Vec::new();
+    }
+    // SAFETY: the library guarantees `contents` is an array of `len` entries
+    // valid for the duration of the callback.
+    let raw = unsafe { std::slice::from_raw_parts(contents, len) };
+    raw.iter()
+        .map(|entry| ClipboardContent {
+            // SAFETY: the strings are valid for the callback.
+            mime: unsafe { copy_string(entry.mime) }.unwrap_or_default(),
+            // SAFETY: the strings are valid for the callback.
+            data: unsafe { copy_bytes(entry.data) },
+        })
+        .collect()
+}
+
+unsafe fn clipboard_write_request(write: &GhosttyClipboardWriteImpl) -> ClipboardWrite {
+    ClipboardWrite {
+        location: write.location,
+        contents: unsafe { clipboard_contents(write.contents, write.contents_len) },
+    }
+}
+
+unsafe fn clipboard_read_request(read: &GhosttyClipboardReadImpl) -> ClipboardReadRequest {
+    let mimes = if read.mimes.is_null() || read.mimes_len == 0 {
+        Vec::new()
+    } else {
+        // SAFETY: the library guarantees `mimes` is an array of `len` strings
+        // valid for the callback.
+        unsafe { std::slice::from_raw_parts(read.mimes, read.mimes_len) }
+            .iter()
+            // SAFETY: the strings are valid for the callback.
+            .map(|mime| unsafe { copy_string(*mime) }.unwrap_or_default())
+            .collect()
+    };
+    ClipboardReadRequest {
+        location: read.location,
+        mimes,
+        list: read.list,
+    }
+}
+
+unsafe extern "C" fn on_clipboard_write(
+    _terminal: GhosttyTerminal,
+    userdata: *mut c_void,
+    write: *const GhosttyClipboardWriteImpl,
+) {
+    if write.is_null() {
+        return;
+    }
+    // SAFETY: `userdata` is the `TerminalCallbacks` owned by `Terminal`.
+    let callbacks = unsafe { &mut *(userdata as *mut TerminalCallbacks) };
+    // SAFETY: the library passes a request valid for this callback.
+    let request = unsafe { clipboard_write_request(&*write) };
+    let outcome = match callbacks.clipboard_write.as_mut() {
+        Some(f) => f(&request),
+        None => ClipboardWriteOutcome::Denied,
+    };
+    let reply = GhosttyClipboardWriteReply::new(outcome.into());
+    // SAFETY: the reply function belongs to the request and is valid until
+    // this callback returns; replying exactly once is required.
+    if let Some(reply_fn) = unsafe { (*write).reply } {
+        unsafe { reply_fn(write, &reply) };
+    }
+}
+
+unsafe extern "C" fn on_clipboard_read(
+    _terminal: GhosttyTerminal,
+    userdata: *mut c_void,
+    read: *const GhosttyClipboardReadImpl,
+) {
+    if read.is_null() {
+        return;
+    }
+    // SAFETY: `userdata` is the `TerminalCallbacks` owned by `Terminal`.
+    let callbacks = unsafe { &mut *(userdata as *mut TerminalCallbacks) };
+    // SAFETY: the library passes a request valid for this callback.
+    let request = unsafe { clipboard_read_request(&*read) };
+    let answer = match callbacks.clipboard_read.as_mut() {
+        Some(f) => f(&request),
+        None => ClipboardReadReply::new(ClipboardReadOutcome::Denied),
+    };
+    // The reply borrows the contents, so they must outlive the call.
+    let contents: Vec<GhosttyClipboardContent> = answer
+        .contents
+        .iter()
+        .map(|content| GhosttyClipboardContent {
+            mime: GhosttyString {
+                ptr: content.mime.as_ptr(),
+                len: content.mime.len(),
+            },
+            data: GhosttyString {
+                ptr: content.data.as_ptr(),
+                len: content.data.len(),
+            },
+        })
+        .collect();
+    let mut reply = GhosttyClipboardReadReply::new(answer.outcome.into());
+    reply.contents = contents.as_ptr();
+    reply.contents_len = contents.len();
+    // SAFETY: the reply function belongs to the request and is valid until
+    // this callback returns; `contents` outlives the call.
+    if let Some(reply_fn) = unsafe { (*read).reply } {
+        unsafe { reply_fn(read, &reply) };
+    }
+}
+
 /// Scrollbar geometry for the terminal viewport.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Scrollbar {
@@ -107,6 +316,17 @@ fn empty_grid_ref() -> GhosttyGridRef {
         x: 0,
         y: 0,
     }
+}
+
+/// Longest OSC 8 URI `tking` will read; longer ones are ignored.
+pub const HYPERLINK_MAX_BYTES: usize = 2048;
+
+unsafe fn copy_bytes(string: GhosttyString) -> Vec<u8> {
+    if string.ptr.is_null() || string.len == 0 {
+        return Vec::new();
+    }
+    // SAFETY: guaranteed by the caller.
+    unsafe { std::slice::from_raw_parts(string.ptr, string.len) }.to_vec()
 }
 
 fn empty_selection() -> GhosttySelection {
@@ -211,6 +431,14 @@ impl Terminal {
         self.install_callback(
             GhosttyTerminalOption::TitleChanged,
             on_title_changed as *const () as *const c_void,
+        )?;
+        self.install_callback(
+            GhosttyTerminalOption::ClipboardWrite,
+            on_clipboard_write as *const () as *const c_void,
+        )?;
+        self.install_callback(
+            GhosttyTerminalOption::ClipboardRead,
+            on_clipboard_read as *const () as *const c_void,
         )?;
         Ok(())
     }
@@ -516,6 +744,68 @@ impl Terminal {
         Ok(out)
     }
 
+    /// Convert a grid reference into a coordinate system.
+    ///
+    /// `None` means the cell has no position in that system, for example a
+    /// scrollback cell asked for in active coordinates.
+    pub fn point_from_grid_ref(
+        &self,
+        reference: &GhosttyGridRef,
+        tag: GhosttyPointTag,
+    ) -> Result<Option<GhosttyPointCoordinate>> {
+        let mut out = GhosttyPointCoordinate::default();
+        let code = unsafe {
+            // SAFETY: the terminal and reference are valid; `out` is an out
+            // pointer.
+            ghostty_terminal_point_from_grid_ref(self.handle, reference, tag, &mut out)
+        };
+        match code {
+            GHOSTTY_SUCCESS => Ok(Some(out)),
+            GHOSTTY_NO_VALUE => Ok(None),
+            other => Err(Error {
+                code: other,
+                context: "ghostty_terminal_point_from_grid_ref",
+            }),
+        }
+    }
+
+    /// The OSC 8 hyperlink URI of the cell at a grid reference.
+    ///
+    /// `None` means the cell carries no hyperlink, or carries one longer than
+    /// [`HYPERLINK_MAX_BYTES`] (output is untrusted, so an oversized URI is
+    /// dropped rather than followed).
+    pub fn hyperlink_uri(&self, reference: &GhosttyGridRef) -> Result<Option<String>> {
+        let mut needed = 0usize;
+        let code = unsafe {
+            // SAFETY: the reference is valid; a null buffer with length 0
+            // queries the size.
+            ghostty_grid_ref_hyperlink_uri(reference, std::ptr::null_mut(), 0, &mut needed)
+        };
+        if code == GHOSTTY_SUCCESS {
+            return Ok(None);
+        }
+        if code != GHOSTTY_OUT_OF_SPACE {
+            return Err(Error {
+                code,
+                context: "ghostty_grid_ref_hyperlink_uri",
+            });
+        }
+        if needed == 0 || needed > HYPERLINK_MAX_BYTES {
+            return Ok(None);
+        }
+        let mut buf = vec![0u8; needed];
+        let mut written = 0usize;
+        check(
+            // SAFETY: `buf` has exactly the requested capacity.
+            unsafe {
+                ghostty_grid_ref_hyperlink_uri(reference, buf.as_mut_ptr(), buf.len(), &mut written)
+            },
+            "ghostty_grid_ref_hyperlink_uri",
+        )?;
+        buf.truncate(written.min(buf.len()));
+        Ok(Some(String::from_utf8_lossy(&buf).into_owned()))
+    }
+
     /// Track a point across terminal updates.
     pub fn track(&self, point: GhosttyPoint) -> Result<TrackedRef> {
         TrackedRef::new(self, point)
@@ -801,6 +1091,11 @@ impl Cell {
     /// Whether the cell holds any text.
     pub fn has_text(&self) -> Result<bool> {
         self.get(GhosttyCellData::HasText, false)
+    }
+
+    /// Whether the cell carries an OSC 8 hyperlink.
+    pub fn has_hyperlink(&self) -> Result<bool> {
+        self.get(GhosttyCellData::HasHyperlink, false)
     }
 
     /// Whether the cell carries any explicit styling.
