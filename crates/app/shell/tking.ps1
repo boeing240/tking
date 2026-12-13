@@ -4,13 +4,16 @@
 # (OSC 133;D), the working directory (OSC 9;9), the prompt start (133;A),
 # the input start (133;B) and the command output start (133;C).
 #
-# The marks are written from a wrapper around PSConsoleHostReadLine, not
-# returned with the prompt text. Windows PowerShell writes the escape
-# sequences of a prompt string *before* it clears the screen and prints the
-# prompt text, so marks in the prompt string are erased on the first prompt
-# of a session and land at column 0 instead of the input position. The
-# read-line wrapper runs after the prompt has been drawn and its cursor
-# stands where the user types, which is exactly where the marks belong.
+# The marks are written from two places. The prompt start (133;A) and the
+# directory (9;9) go out from the prompt function, before the prompt text:
+# `133;A` starts a fresh line, so writing it first puts the mark on the row
+# the text lands on. The exit code (133;D) and the input start (133;B) need
+# the drawn prompt — the cursor stands where the user types — so they go out
+# from a wrapper around PSConsoleHostReadLine.
+#
+# Neither mark may travel in the prompt *string*: Windows PowerShell writes a
+# prompt string's escapes before it clears the screen and prints the text, so
+# they are erased on the first prompt of a session.
 #
 # Keep this file 5.1-compatible: no `e escape, no ternary, no `??`.
 
@@ -74,15 +77,14 @@ function global:prompt {
     }
 
     $loc = $executionContext.SessionState.Path.CurrentLocation.Path
-    $marks += __tking_mark "9;9;`"$loc`""
-    $marks += __tking_mark '133;A'
+    [Console]::Write((__tking_mark "9;9;`"$loc`"") + (__tking_mark '133;A'))
     $global:__tking_marks = $marks
     if ($null -ne $entry) { $global:__tking_last_history = $entry.Id }
 
     __tking_install_readline
     # Without PSReadLine the marks have to go out with the prompt itself.
     if ($null -eq $global:__tking_readline) {
-        [Console]::Write($marks)
+        [Console]::Write($marks + (__tking_mark '133;B'))
         $global:__tking_marks = $null
     }
 

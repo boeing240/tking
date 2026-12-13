@@ -365,7 +365,8 @@ impl Session {
                     col,
                 } => match step {
                     PromptStep::PromptStart => {
-                        self.input_abs_row = None;
+                        // `133;A` may arrive before the previous command's
+                        // `133;D`, so the input row it closes stays put.
                         self.input_start_col = None;
                         self.record_prompt_row(row);
                     }
@@ -1575,6 +1576,31 @@ mod tests {
 
         session.feed(b"\x1b]7;file://host/C:/Users/me/My%20Dir\x07");
         assert_eq!(session.working_dir().as_deref(), Some("C:/Users/me/My Dir"));
+    }
+
+    #[test]
+    fn a_prompt_marked_before_its_text_lands_on_the_text_row() {
+        // The shape the integration script sends: the prompt start and the
+        // directory before the prompt text, the exit code and the input start
+        // after it.
+        let mut session = Session::new(40, 6).expect("create session");
+        session.feed(b"\x1b]9;9;\"C:\\\"\x07\x1b]133;A\x07PS> \x1b]133;B\x07");
+        session.feed(b"cmd\r\n\x1b]133;C\x07");
+        session.feed(b"\x1b]9;9;\"C:\\\"\x07\x1b]133;A\x07PS> \x1b]133;D;7\x07\x1b]133;B\x07");
+
+        assert_eq!(
+            session.prompt_marks(),
+            vec![
+                PromptMark {
+                    row: 0,
+                    kind: PromptMarkKind::Failed
+                },
+                PromptMark {
+                    row: 1,
+                    kind: PromptMarkKind::Prompt
+                }
+            ]
+        );
     }
 
     #[test]
