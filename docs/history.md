@@ -818,3 +818,10 @@ dir, `theme = light:catppuccin-latte,dark:catppuccin-mocha` drew mocha with
 `AppsUseLightTheme=0`, latte after flipping it to 1, and the registry value
 was restored; a `my-test.conf` user theme drew its `#102030` background and
 `--list-themes` printed `my-test (user)`.
+
+M13 shipped as `0.9.0` (release run 49160806964, CI run 49160795364, both
+green). `sha256sum -c SHA256SUMS` passes on the downloaded zip and installer;
+the unpacked exe reports `tking 0.9.0`, `--list-themes` prints 75 names and
+`--show-config` 61 lines, PE subsystem is 2, and the window report shows one
+`Window Class` window (816×508), the winit event target, no visible
+`PseudoConsoleWindow` and `conhost.exe`/`powershell.exe` as children.

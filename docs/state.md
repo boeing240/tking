@@ -20,8 +20,9 @@ yet. M13 shipped as `0.9.0` (ADR 0020).
   attach leftwards); Segoe UI Emoji has no flag glyph, so regional
   indicators read "R U"; ConPTY drops kitty APC/DCS on Windows 11 23H2 and
   earlier, so images only arrive on 24H2+.
-- Last release: `v0.8.0` (2026-12-13), release run green, zip + installer
-  + `SHA256SUMS` uploaded.
+- Last release: `v0.9.0` (2026-12-13, run 49160806964), release run green,
+  zip + installer + `SHA256SUMS` uploaded and checked; the unpacked exe
+  reports `tking 0.9.0`, subsystem 2 and one window.
 
 ## Milestones
 
