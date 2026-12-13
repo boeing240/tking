@@ -572,3 +572,15 @@ the counter to `1/2` and boxed the selected match. Real chords could not be
 injected in this session (`foreground=0`; posted `WM_KEYDOWN` loses winit's
 modifier state), so `ctrl+shift+f`, `Ctrl+Click` and an OSC 52 program need a
 manual pass on an interactive desktop.
+
+M10 follow-up (2026-12-13): the bar looked translucent because the renderer
+batches every solid and then every glyph, so grid text painted over the bar's
+fill. `Scene::begin_overlay` now records a `(solid, glyph)` boundary and the
+backend draws base solids, base glyphs, overlay solids, overlay glyphs; the
+find bar opens the overlay layer and its fill moved from 12 % to 18 % toward
+the foreground. Measured on the release window at `(520,48)-(620,70)` inside
+the bar: before 15 distinct colors with 16 grid-glyph pixels (core
+`248,248,242`), after a single color `77,79,88` over all 2200 pixels. The
+offscreen test `overlay_solids_paint_above_glyphs` fails with the old pass
+order (`168,168,255,198` where the fill should be) and passes now. Shipped as
+`0.6.1`.

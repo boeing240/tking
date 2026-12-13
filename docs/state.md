@@ -15,13 +15,13 @@ milestones after it are in `docs/plans/ghostty-parity.md`.
 
 ## Now
 
-- M10 is implemented, tested and verified on the release window; `0.6.0`
-  is tagged, pushed and published.
+- M10 is implemented, tested and published as `0.6.0`; `0.6.1` fixes the find
+  bar, which read as translucent because grid glyphs painted over its fill.
 - Next step: pick M11 (shell integration) from `docs/ROADMAP.md`; the manual
   pass for `ctrl+shift+f`, `Ctrl+Click` and an OSC 52 program still needs an
   interactive desktop.
-- Last release: `v0.6.0` (2026-12-13) with `tking-0.6.0-x86_64-pc-windows-gnu.zip`,
-  `tking-setup-0.6.0.exe` and `SHA256SUMS`.
+- Last release: `v0.6.1` (2026-12-13) with `tking-0.6.1-x86_64-pc-windows-gnu.zip`,
+  `tking-setup-0.6.1.exe` and `SHA256SUMS`.
 
 ## Milestones
 
@@ -38,7 +38,7 @@ One line each: the ADR holds the decision, `docs/history.md` the evidence.
 - M8 window identity `0.3.0` (icon, title, rounded corners) — ADR 0012
 - M9 tabs and splits `0.4.0` — ADR 0014
 - Window header `0.5.0`–`0.5.2` (frameless, tabs in the caption) — ADR 0015
-- M10 search, links, clipboard `0.6.0` — ADR 0017
+- M10 search, links, clipboard `0.6.0`–`0.6.1` (overlay layer for the bar) — ADR 0017
 
 ## Pitfalls that still bite
 
@@ -82,6 +82,14 @@ is history, is in `docs/history.md`.
   (~20 ms per frame under RDP). See ADR 0013.
 - `GlyphAtlas` coordinates are only valid for the generation that produced
   them; `Ui` bumps `atlas_generation` on insert, clear and DPI change.
+- A scene paints in layers, not in push order: the backend draws every base
+  solid, then every base glyph, so a panel pushed after a pane covers its cell
+  backgrounds but not its text. Anything that must cover text (the find bar
+  today) calls `Scene::begin_overlay` first; forgetting it makes the panel
+  look translucent over whatever text sits under it.
+- `cargo build --release` builds only the workspace's `default-members`
+  (libraries); the window comes from `cargo build --release -p tking-app`, and
+  a stale `target/release/tking.exe` will happily show an old frame.
 
 ### Search, links and clipboard
 
