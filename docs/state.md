@@ -15,9 +15,10 @@ milestones after it are in `docs/plans/ghostty-parity.md`.
 
 ## Now
 
-- In progress: nothing.
-- Next step: write `docs/plans/m10.md` (find bar, OSC 8 links, OSC 52
-  consent policy) from the gap analysis, then implement it.
+- In progress: M10 — `docs/plans/m10.md` is written, implementation not
+  started.
+- Next step: implement M10 phase 1 (`vt-sys` search, hyperlink and clipboard
+  primitives), then core, app, ui, docs and the `0.5.0` release.
 - Last release: `v0.5.2` (2026-12-13), tag `7fa09bb` on the remote.
 
 ## Milestones
