@@ -109,7 +109,7 @@ Find bar over the scrollback with match highlight and next/prev; OSC 8
 hyperlinks with Ctrl+Click and a URL regex; OSC 52 read/write behind an
 explicit consent policy (default: write allowed, read denied).
 
-### M11 — Shell integration and notifications (`0.7.0`)
+### M11 — Shell integration and notifications (`0.7.1`)
 
 PowerShell (5.1 and 7) integration that emits OSC 133 prompt marks: jump to
 previous/next prompt, command exit status, current directory in the tab title,

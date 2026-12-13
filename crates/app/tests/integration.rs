@@ -83,9 +83,16 @@ fn powershell_integration_marks_prompt_rows_and_exit_codes() {
     );
     session.write(b"cmd /c exit 7\r").expect("write input");
 
+    // The exit code and the second prompt arrive in either order — the marks
+    // go out after the prompt text when PSReadLine is loaded and before it
+    // otherwise — so wait until both marks are there and the first one has a
+    // status.
     let deadline = Instant::now() + Duration::from_secs(20);
-    let mut prompts = 0;
-    while Instant::now() < deadline && prompts < 2 {
+    let mut marks = session.prompt_marks();
+    while Instant::now() < deadline {
+        if marks.len() >= 2 && marks[0].kind != PromptMarkKind::Prompt {
+            break;
+        }
         let left = deadline.saturating_duration_since(Instant::now());
         match rx.recv_timeout(left) {
             Ok(chunk) => {
@@ -94,15 +101,9 @@ fn powershell_integration_marks_prompt_rows_and_exit_codes() {
             }
             Err(_) => break,
         }
-        prompts = session
-            .text()
-            .expect("grid text")
-            .iter()
-            .filter(|line| line.trim_start().starts_with("PS "))
-            .count();
+        marks = session.prompt_marks();
     }
 
-    let marks = session.prompt_marks();
     let lines = session.text().expect("grid text");
     let escaped = String::from_utf8_lossy(&raw)
         .replace('\x1b', "<E>")
