@@ -15,7 +15,7 @@ yet. M13 shipped as `0.9.0` (ADR 0020).
 - M13 is complete as `0.9.0` (ADR 0020): `Config::set` serves files,
   includes and flags, 75 generated themes plus user themes, a live
   light/dark pair and a 1 s stat poll that reloads the running window.
-- Next step: M14 (desktop extras) from `docs/ROADMAP.md`.
+- Next: M14 (desktop extras).
 - Live pitfalls: the vendored libghostty-vt applies GB9 only (extend and ZWJ
   attach leftwards); Segoe UI Emoji has no flag glyph, so regional
   indicators read "R U"; ConPTY drops kitty APC/DCS on Windows 11 23H2 and
