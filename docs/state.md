@@ -24,8 +24,8 @@ and grapheme clusters, Kitty graphics. Plan: `docs/plans/m12.md`. Gap list:
   Glyphs are placed by grid column. Kitty graphics images are decoded,
   cached by `(id, generation)` and drawn in three layers;
   `kitty-image-protocol = disabled` turns the protocol off.
-- Next step: M12 step 7 — documentation, version `0.8.0`, tag and a GitHub
-  release whose notes list the new typography and image work.
+- Next step: M12 step 7 — docs, version `0.8.0`, tag and a GitHub release
+  whose notes list the new typography and image work.
 - Live pitfalls: the vendored libghostty-vt applies GB9 only (extend and ZWJ
   attach leftwards); Segoe UI Emoji has no flag glyph, so regional
   indicators stay separate and read "R U"; ConPTY drops kitty APC/DCS on
