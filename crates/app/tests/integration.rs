@@ -9,10 +9,16 @@ use tking_core::pty::{CommandSpec, PtySize, PtySystem};
 use tking_core::{PromptMarkKind, Session};
 use tking_pty::WinPtySystem;
 
-/// A path the shell can be started in, compared the way PowerShell prints
-/// it: without a trailing separator and case-insensitively.
+/// A path in the form PowerShell and Rust both agree on: absolute, without a
+/// verbatim prefix or a trailing separator, and case-insensitive. The runner
+/// hands out the 8.3 form of the temp directory, the shell reports the long
+/// one.
 fn comparable(path: &str) -> String {
-    path.trim_end_matches(['\\', '/']).to_ascii_lowercase()
+    let resolved = std::fs::canonicalize(path).unwrap_or_else(|_| path.into());
+    let text = resolved.to_string_lossy();
+    text.trim_start_matches(r"\\?\")
+        .trim_end_matches(['\\', '/'])
+        .to_ascii_lowercase()
 }
 
 #[test]
@@ -75,7 +81,6 @@ fn powershell_integration_marks_prompt_rows_and_exit_codes() {
         Some(comparable(&dir.to_string_lossy())),
         "OSC 9;9 reports the shell's directory"
     );
-
     session.write(b"cmd /c exit 7\r").expect("write input");
 
     let deadline = Instant::now() + Duration::from_secs(20);
