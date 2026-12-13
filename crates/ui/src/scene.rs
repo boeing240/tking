@@ -43,6 +43,12 @@ pub struct Scene {
     pub solids: Vec<SolidQuad>,
     /// Glyph masks, painted after every solid.
     pub glyphs: Vec<GlyphQuad>,
+    /// Colour glyphs, painted after the masks.
+    ///
+    /// They sample the RGBA atlas instead of the coverage one. Terminal
+    /// content is the only source, so they always paint in the base layer,
+    /// under an overlay panel.
+    pub color_glyphs: Vec<GlyphQuad>,
     /// Where the overlay layer starts, as `(solid, glyph)` counts.
     ///
     /// Glyphs paint after every solid, so a panel that must cover text needs

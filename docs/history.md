@@ -654,3 +654,28 @@ the first skew attempt put `0.2126` in `Transform::xy` and produced a
 because zeno reads `x' = x*xx + y*yx` — the horizontal shear belongs in
 `yx`; and `CascadiaMono.ttf` on this machine is the only Cascadia Mono file,
 so bold and italic here are the synthesized paths, not shipped faces.
+
+M12 step 2 added the colour path: `GlyphImage` carries `GlyphContent`, the
+rasterizer asks swash for `ColorOutline(0)` then `ColorBitmap(BestFit)` then
+`Outline`, and `GlyphAtlas` gained a four-channel mode (`new_rgba`,
+`channels()`). `Ui` keeps a second atlas, the scene carries `color_glyphs`,
+and the D3D11 backend uploads an `R8G8B8A8_UNORM` texture and draws the
+colour quads with a `PSColor` entry point. The fallback chain now ends with
+`Segoe UI Emoji` and `Segoe UI Symbol` (eight families at most).
+
+Evidence (2026-12-13): `cargo test --workspace` green (font 3 + 7 + 6, core
+96, ui 26, app 12), clippy and fmt clean. The release window shows a yellow
+smiley, a rocket, a red heart, a party popper, a blue snowman and a purple
+check: 639 pixels with more than 25 levels of channel spread, in the emoji
+line's bounding box (81,103)-(176,136). The offscreen test
+`colour_glyphs_reach_the_target_texture_in_colour` is the automated proof.
+
+Two traps worth keeping. The first capture showed grey emoji because the
+shader declared `Texture2D<float> atlas`: `atlas.Sample` returns one scalar,
+so `return atlas.Sample(...)` in `PSColor` broadcast the red channel into all
+three (atlas texel `[150,103,27,150]` came out as `[88,88,88,193]`); a
+separate `Texture2D<float4> color_atlas` bound to the same `t0` fixes it. And
+the demo text has to reach the pty as UTF-8: PowerShell 5.1 writing
+`Write-Host '😀'` emits CP866, which the terminal decodes as Cyrillic
+(`😀` arrives as `ЁЯША`), and a `.ps1` without a BOM is read as ANSI, so
+`[Console]::OutputEncoding = UTF8` must live in a BOM-prefixed script.

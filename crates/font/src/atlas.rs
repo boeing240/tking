@@ -44,28 +44,45 @@ pub struct GlyphKey {
     pub glyph: u16,
 }
 
-/// An alpha atlas packed with one shelf per glyph height class.
+/// An atlas packed with one shelf per glyph height class.
 ///
-/// One atlas belongs to one stack at one size; create a new atlas when either
-/// changes.
+/// One atlas belongs to one stack at one size and one pixel format: coverage
+/// masks ([`GlyphAtlas::new`]) or straight RGBA ([`GlyphAtlas::new_rgba`]).
+/// Create a new atlas when any of those changes.
 pub struct GlyphAtlas {
     width: u32,
     height: u32,
+    channels: usize,
     pixels: Vec<u8>,
     shelves: Vec<Shelf>,
     entries: HashMap<GlyphKey, AtlasEntry>,
 }
 
 impl GlyphAtlas {
-    /// Create an empty atlas of `width` x `height` pixels.
+    /// Create an empty coverage atlas of `width` x `height` pixels.
     pub fn new(width: u32, height: u32) -> GlyphAtlas {
+        GlyphAtlas::with_channels(width, height, 1)
+    }
+
+    /// Create an empty RGBA atlas of `width` x `height` pixels.
+    pub fn new_rgba(width: u32, height: u32) -> GlyphAtlas {
+        GlyphAtlas::with_channels(width, height, 4)
+    }
+
+    fn with_channels(width: u32, height: u32, channels: usize) -> GlyphAtlas {
         GlyphAtlas {
             width,
             height,
-            pixels: vec![0; (width * height) as usize],
+            channels,
+            pixels: vec![0; (width * height) as usize * channels],
             shelves: Vec::new(),
             entries: HashMap::new(),
         }
+    }
+
+    /// Bytes per pixel this atlas stores.
+    pub fn channels(&self) -> usize {
+        self.channels
     }
 
     /// Atlas width in pixels.
@@ -78,7 +95,7 @@ impl GlyphAtlas {
         self.height
     }
 
-    /// Alpha values, row-major.
+    /// Alpha values or RGBA pixels, row-major.
     pub fn pixels(&self) -> &[u8] {
         &self.pixels
     }
@@ -145,10 +162,16 @@ impl GlyphAtlas {
         };
 
         if image.width > 0 && image.height > 0 {
+            let channels = self.channels;
+            debug_assert_eq!(
+                image.content.channels(),
+                channels,
+                "glyph content does not fit this atlas"
+            );
             for row in 0..image.height {
-                let dst = ((y + row) * self.width + x) as usize;
-                let src = (row * image.width) as usize;
-                let len = image.width as usize;
+                let dst = ((y + row) * self.width + x) as usize * channels;
+                let src = (row * image.width) as usize * channels;
+                let len = image.width as usize * channels;
                 self.pixels[dst..dst + len].copy_from_slice(&image.data[src..src + len]);
             }
         }
@@ -198,6 +221,7 @@ impl GlyphAtlas {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::raster::GlyphContent;
 
     fn image(width: u32, height: u32, value: u8) -> GlyphImage {
         GlyphImage {
@@ -205,8 +229,35 @@ mod tests {
             height,
             left: 1,
             top: 2,
+            content: GlyphContent::Mask,
             data: vec![value; (width * height) as usize],
         }
+    }
+
+    fn color_image(width: u32, height: u32, value: [u8; 4]) -> GlyphImage {
+        GlyphImage {
+            width,
+            height,
+            left: 0,
+            top: 0,
+            content: GlyphContent::Color,
+            data: value.repeat((width * height) as usize),
+        }
+    }
+
+    #[test]
+    fn rgba_atlas_keeps_four_bytes_per_pixel() {
+        let mut atlas = GlyphAtlas::new_rgba(16, 16);
+        let entry = atlas
+            .insert(key(0, 1), &color_image(2, 2, [10, 20, 30, 255]))
+            .expect("colour glyph");
+        assert_eq!(atlas.channels(), 4);
+        let base = (entry.y * atlas.width() + entry.x) as usize * 4;
+        assert_eq!(
+            &atlas.pixels()[base..base + 4],
+            &[10, 20, 30, 255],
+            "the RGBA pixel lands at the entry"
+        );
     }
 
     fn key(face: u8, glyph: u16) -> GlyphKey {

@@ -20,7 +20,7 @@ use frame::{CLOSE_INSET, CLOSE_SIZE, TAB_RADIUS, TAB_TEXT_INSET, scaled};
 use tking_core::{PaneId, PromptMarkKind, Rect, Session};
 use tking_font::{
     AtlasEntry, CellMetrics, FamilySet, FontDatabase, FontError, FontStack, FontStyle, GlyphAtlas,
-    GlyphImage, GlyphKey, Rasterizer, Shaper,
+    GlyphContent, GlyphImage, GlyphKey, Rasterizer, Shaper,
 };
 use tking_vt_sys::{
     CursorStyle, Error as VtError, GhosttySgrUnderline, Rgb, Style, StyleColor, StyledCell,
@@ -127,6 +127,7 @@ pub struct Ui {
     shaper: Shaper,
     rasterizer: Rasterizer,
     atlas: GlyphAtlas,
+    color_atlas: GlyphAtlas,
     atlas_generation: u64,
     font_size: f32,
     scale: f32,
@@ -173,6 +174,7 @@ impl Ui {
             shaper: Shaper::new(),
             rasterizer: Rasterizer::new(),
             atlas: GlyphAtlas::new(config.atlas_size, config.atlas_size),
+            color_atlas: GlyphAtlas::new_rgba(config.atlas_size, config.atlas_size),
             atlas_generation: 0,
             font_size: config.font_size,
             scale,
@@ -223,6 +225,11 @@ impl Ui {
         &self.atlas
     }
 
+    /// The RGBA atlas colour glyphs come from.
+    pub fn color_atlas(&self) -> &GlyphAtlas {
+        &self.color_atlas
+    }
+
     /// Version of the atlas pixels; changes whenever a glyph is packed.
     pub fn atlas_generation(&self) -> u64 {
         self.atlas_generation
@@ -245,6 +252,7 @@ impl Ui {
         self.padding = physical_padding(self.padding_logical, scale);
         self.header_height = physical_padding(self.header_height_logical, scale);
         self.atlas.clear();
+        self.color_atlas.clear();
         self.atlas_generation += 1;
         Ok(())
     }
@@ -259,6 +267,7 @@ impl Ui {
         self.fonts = fonts;
         self.font_size = font_size;
         self.atlas.clear();
+        self.color_atlas.clear();
         self.atlas_generation += 1;
         Ok(())
     }
@@ -333,6 +342,7 @@ impl Ui {
                 background: self.background,
                 solids: Vec::new(),
                 glyphs: Vec::new(),
+                color_glyphs: Vec::new(),
                 overlay: None,
                 atlas_generation: self.atlas_generation,
             };
@@ -826,15 +836,22 @@ impl Ui {
                 break;
             }
             match self.glyph(face, glyph.glyph_id) {
-                GlyphLookup::Quad(entry) => scene.glyphs.push(GlyphQuad {
-                    x: (run.x + advance + glyph.x + entry.left as f32).round(),
-                    y: (run.baseline - glyph.y - entry.top as f32).round(),
-                    width: entry.width as f32,
-                    height: entry.height as f32,
-                    u: entry.x as f32,
-                    v: entry.y as f32,
-                    color: run.color,
-                }),
+                GlyphLookup::Quad { entry, color } => {
+                    let quad = GlyphQuad {
+                        x: (run.x + advance + glyph.x + entry.left as f32).round(),
+                        y: (run.baseline - glyph.y - entry.top as f32).round(),
+                        width: entry.width as f32,
+                        height: entry.height as f32,
+                        u: entry.x as f32,
+                        v: entry.y as f32,
+                        color: run.color,
+                    };
+                    if color {
+                        scene.color_glyphs.push(quad);
+                    } else {
+                        scene.glyphs.push(quad);
+                    }
+                }
                 GlyphLookup::Blank => {}
                 GlyphLookup::Full => *overflow = true,
             }
@@ -907,10 +924,13 @@ impl Ui {
         let mut cells = 0usize;
         for glyph in &shaped.glyphs {
             match self.glyph(run.key.face, glyph.glyph_id) {
-                GlyphLookup::Quad(entry) => {
+                GlyphLookup::Quad {
+                    entry,
+                    color: is_color,
+                } => {
                     let x = (start_x + cells as f32 * cell_w + glyph.x + entry.left as f32).round();
                     let y = (row_top + baseline - glyph.y - entry.top as f32).round();
-                    scene.glyphs.push(GlyphQuad {
+                    let quad = GlyphQuad {
                         x,
                         y,
                         width: entry.width as f32,
@@ -918,7 +938,12 @@ impl Ui {
                         u: entry.x as f32,
                         v: entry.y as f32,
                         color,
-                    });
+                    };
+                    if is_color {
+                        scene.color_glyphs.push(quad);
+                    } else {
+                        scene.glyphs.push(quad);
+                    }
                 }
                 GlyphLookup::Blank => {}
                 GlyphLookup::Full => *overflow = true,
@@ -933,11 +958,10 @@ impl Ui {
             glyph: glyph_id,
         };
         if let Some(entry) = self.atlas.lookup(key) {
-            return if entry.width == 0 {
-                GlyphLookup::Blank
-            } else {
-                GlyphLookup::Quad(entry)
-            };
+            return quad(entry, false);
+        }
+        if let Some(entry) = self.color_atlas.lookup(key) {
+            return quad(entry, true);
         }
         let synth = self.fonts.synthesis(face);
         let Some(image) = self
@@ -949,21 +973,36 @@ impl Ui {
                 height: 0,
                 left: 0,
                 top: 0,
+                content: GlyphContent::Mask,
                 data: Vec::new(),
             };
             let _ = self.atlas.insert(key, &blank);
             return GlyphLookup::Blank;
         };
-        let Some(entry) = self.atlas.insert(key, &image) else {
+        let color = image.content == GlyphContent::Color;
+        let atlas = if color {
+            &mut self.color_atlas
+        } else {
+            &mut self.atlas
+        };
+        let Some(entry) = atlas.insert(key, &image) else {
             return GlyphLookup::Full;
         };
         self.atlas_generation += 1;
-        GlyphLookup::Quad(entry)
+        quad(entry, color)
+    }
+}
+
+fn quad(entry: AtlasEntry, color: bool) -> GlyphLookup {
+    if entry.width == 0 {
+        GlyphLookup::Blank
+    } else {
+        GlyphLookup::Quad { entry, color }
     }
 }
 
 enum GlyphLookup {
-    Quad(AtlasEntry),
+    Quad { entry: AtlasEntry, color: bool },
     Blank,
     Full,
 }

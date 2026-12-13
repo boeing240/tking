@@ -171,6 +171,32 @@ fn scale_change_reloads_the_font() {
 }
 
 #[test]
+fn an_emoji_lands_in_the_colour_atlas() {
+    if tking_font::FontDatabase::new()
+        .resolve(&["Segoe UI Emoji"])
+        .is_none()
+    {
+        return;
+    }
+    let mut ui = ui();
+    let mut session = Session::new(20, 4).expect("session");
+    session.feed("😀".as_bytes());
+
+    let scene = ui.build(&mut session, 200, 100).expect("scene");
+    assert_eq!(scene.color_glyphs.len(), 1, "the emoji is one colour quad");
+    assert!(
+        scene.glyphs.is_empty(),
+        "a colour glyph must not also draw a coverage quad"
+    );
+    assert_eq!(
+        ui.color_atlas().len(),
+        1,
+        "the emoji packs into the RGBA atlas"
+    );
+    assert_eq!(ui.color_atlas().channels(), 4);
+}
+
+#[test]
 fn bold_text_draws_one_quad_per_glyph() {
     let mut ui = ui();
     let mut session = Session::new(20, 4).expect("session");

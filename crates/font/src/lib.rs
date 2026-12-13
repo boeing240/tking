@@ -17,9 +17,9 @@ use std::sync::Arc;
 use swash::FontRef;
 
 pub use atlas::{AtlasEntry, GlyphAtlas, GlyphKey};
-pub use discovery::{DEFAULT_FAMILIES, FaceId, FaceStyle, FontDatabase};
+pub use discovery::{DEFAULT_FAMILIES, FALLBACK_FAMILIES, FaceId, FaceStyle, FontDatabase};
 pub use metrics::CellMetrics;
-pub use raster::{GlyphImage, Rasterizer, Synthesis};
+pub use raster::{GlyphContent, GlyphImage, Rasterizer, Synthesis};
 pub use shape::{ShapedGlyph, ShapedText, Shaper};
 pub use stack::{FamilySet, FontStack, FontStyle};
 

@@ -1,4 +1,5 @@
 Texture2D<float> atlas : register(t0);
+Texture2D<float4> color_atlas : register(t0);
 SamplerState glyph_sampler : register(s0);
 
 struct VsIn {
@@ -28,4 +29,8 @@ PsIn VSMain(VsIn input) {
 float4 PSMain(PsIn input) : SV_Target {
     float coverage = atlas.Sample(glyph_sampler, input.uv);
     return float4(input.color.rgb, input.color.a * coverage);
+}
+
+float4 PSColor(PsIn input) : SV_Target {
+    return color_atlas.Sample(glyph_sampler, input.uv);
 }

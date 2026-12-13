@@ -28,6 +28,7 @@ fn solid_quads_reach_the_target_texture() {
             color: red,
         }],
         glyphs: Vec::new(),
+        color_glyphs: Vec::new(),
         overlay: None,
         atlas_generation: ui.atlas_generation(),
     };
@@ -131,5 +132,41 @@ fn glyphs_reach_the_target_texture() {
     assert!(
         painted,
         "at least one glyph pixel differs from the background"
+    );
+}
+
+#[test]
+fn colour_glyphs_reach_the_target_texture_in_colour() {
+    if tking_font::FontDatabase::new()
+        .resolve(&["Segoe UI Emoji"])
+        .is_none()
+    {
+        return;
+    }
+    let mut renderer = Renderer::new().expect("a D3D11 device");
+    let mut ui = Ui::new(UiConfig::default()).expect("ui");
+    let mut session = Session::new(20, 4).expect("session");
+    session.feed("\x1b[?25l😀".as_bytes());
+
+    let scene = ui.build(&mut session, 200, 100).expect("scene");
+    assert!(
+        !scene.color_glyphs.is_empty(),
+        "the emoji must land in the colour layer"
+    );
+
+    let texture = create_target_texture(renderer.device(), 200, 100).expect("texture");
+    let view = create_target_view(renderer.device(), &texture).expect("view");
+    renderer.draw(&view, 200, 100, &ui, &scene).expect("draw");
+    let pixels =
+        read_pixels(renderer.device(), renderer.context(), &texture, 200, 100).expect("read back");
+
+    let coloured = pixels.chunks_exact(4).filter(|pixel| {
+        let max = pixel[0..3].iter().copied().max().unwrap_or(0);
+        let min = pixel[0..3].iter().copied().min().unwrap_or(0);
+        max - min > 40
+    });
+    assert!(
+        coloured.count() > 10,
+        "the emoji must paint saturated pixels, not a grey mask"
     );
 }

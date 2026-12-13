@@ -5,7 +5,9 @@ use std::sync::Arc;
 
 use crate::discovery::FaceStyle;
 use crate::raster::Synthesis;
-use crate::{CellMetrics, DEFAULT_FAMILIES, FaceId, Font, FontDatabase, FontError};
+use crate::{
+    CellMetrics, DEFAULT_FAMILIES, FALLBACK_FAMILIES, FaceId, Font, FontDatabase, FontError,
+};
 
 /// The weight and slant a cell asks for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -104,7 +106,7 @@ impl FamilySet {
 }
 
 /// How many families the fallback chain keeps.
-const MAX_FAMILIES: usize = 6;
+const MAX_FAMILIES: usize = 8;
 
 struct StackFace {
     font: Font,
@@ -146,6 +148,9 @@ impl FontStack {
             push_name(&name, &mut names);
         }
         for name in DEFAULT_FAMILIES {
+            push_name(name, &mut names);
+        }
+        for name in FALLBACK_FAMILIES {
             push_name(name, &mut names);
         }
         names.truncate(MAX_FAMILIES);

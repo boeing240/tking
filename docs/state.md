@@ -15,17 +15,16 @@ and grapheme clusters, Kitty graphics. Plan: `docs/plans/m12.md`. Gap list:
 
 ## Now
 
-- M11 shipped as `0.7.1` (ADR 0018, `docs/plans/m11.md`); `0.7.0`'s release
-  run failed twice on the new end-to-end test, so the fix shipped as `0.7.1`.
-- M12 step 1 done: `FontStack` in `crates/font` loads four styles per
-  configured family plus a fallback chain, caches codepoint to face, and
-  synthesizes missing bold (embolden) and italic (12° shear) faces; the atlas
-  is keyed by `(face, glyph)` and the old 1 px double-draw for bold is gone.
-  `font-family` is a comma-separated list with `font-family-bold`/`-italic`/
-  `-bold-italic` overrides. Verified in the window: bold, italic and
-  bold-italic render as distinct faces.
-- Next step: M12 step 2 — the RGBA colour atlas and the `PSColor` pipeline
-  (the `(face, glyph)` key landed with step 1).
+- M11 shipped as `0.7.1` (ADR 0018); the `0.7.0` release run failed on the
+  new end-to-end test, so the fix went out under a new tag.
+- M12 steps 1–2 done: `FontStack` loads four styles per configured family
+  plus a fallback chain, caches codepoint to face and synthesizes a missing
+  bold (embolden) or italic (12° shear) face; the atlas is keyed by
+  `(face, glyph)`, colour glyphs go to an RGBA atlas with its own pixel
+  shader, and `font-family` is a comma-separated list with per-style
+  overrides. Verified in the window: bold/italic faces and colour emoji.
+- Next step: M12 step 3 — ligatures (run integrity across wide trailing cells,
+  pen advance from shaped advances, `font-feature`).
 - Last release: `v0.7.1` (2026-12-13), release run green.
 
 ## Milestones

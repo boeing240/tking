@@ -1,6 +1,7 @@
 //! Glyph rasterization through swash.
 
-use swash::scale::{Render, ScaleContext, Source};
+use swash::scale::image::Content;
+use swash::scale::{Render, ScaleContext, Source, StrikeWith};
 use swash::zeno::{Angle, Format, Transform};
 
 use crate::Font;
@@ -17,7 +18,27 @@ pub struct Synthesis {
     pub italic: bool,
 }
 
-/// An 8-bit alpha mask of one glyph.
+/// Whether a glyph image is coverage or straight RGBA pixels.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum GlyphContent {
+    /// One byte of coverage per pixel.
+    #[default]
+    Mask,
+    /// Four bytes of straight RGBA per pixel, as colour glyphs come out.
+    Color,
+}
+
+impl GlyphContent {
+    /// Bytes per pixel this content uses.
+    pub fn channels(self) -> usize {
+        match self {
+            GlyphContent::Mask => 1,
+            GlyphContent::Color => 4,
+        }
+    }
+}
+
+/// One rasterized glyph.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GlyphImage {
     /// Pixels per row in [`GlyphImage::data`].
@@ -28,7 +49,9 @@ pub struct GlyphImage {
     pub left: i32,
     /// Vertical offset from the baseline to the mask's top edge, up positive.
     pub top: i32,
-    /// Row-major alpha values, `width * height` bytes.
+    /// What the bytes in [`GlyphImage::data`] mean.
+    pub content: GlyphContent,
+    /// Row-major pixels, `width * height * content.channels()` bytes.
     pub data: Vec<u8>,
 }
 
@@ -46,7 +69,9 @@ impl Rasterizer {
 
     /// Render one glyph at the font's size with hinting.
     ///
-    /// Returns `None` when the font has no outline for the glyph.
+    /// Colour outlines and colour bitmaps win over the monochrome outline, so
+    /// an emoji comes back as RGBA. Returns `None` when the font has no
+    /// outline for the glyph.
     pub fn rasterize(
         &mut self,
         font: &Font,
@@ -60,7 +85,12 @@ impl Rasterizer {
             .size(font.size())
             .hint(true)
             .build();
-        let mut render = Render::new(&[Source::Outline]);
+        let sources = [
+            Source::ColorOutline(0),
+            Source::ColorBitmap(StrikeWith::BestFit),
+            Source::Outline,
+        ];
+        let mut render = Render::new(&sources);
         render.format(Format::Alpha);
         if synth.bold {
             render.embolden(font.size() * 0.03);
@@ -79,11 +109,16 @@ impl Rasterizer {
         if image.data.is_empty() {
             return None;
         }
+        let content = match image.content {
+            Content::Color => GlyphContent::Color,
+            _ => GlyphContent::Mask,
+        };
         Some(GlyphImage {
             width: image.placement.width,
             height: image.placement.height,
             left: image.placement.left,
             top: image.placement.top,
+            content,
             data: image.data,
         })
     }

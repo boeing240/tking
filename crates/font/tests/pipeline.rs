@@ -1,6 +1,8 @@
 #![cfg(windows)]
 
-use tking_font::{Font, FontDatabase, GlyphAtlas, GlyphKey, Rasterizer, Shaper, Synthesis};
+use tking_font::{
+    Font, FontDatabase, GlyphAtlas, GlyphContent, GlyphKey, Rasterizer, Shaper, Synthesis,
+};
 
 #[test]
 fn system_font_pipeline_works_end_to_end() {
@@ -110,6 +112,37 @@ fn synthesis_changes_the_rasterized_mask() {
     assert!(
         lean > 1.0,
         "a skewed glyph leans right: top half sits {lean:.1}px right of the bottom half"
+    );
+}
+
+#[test]
+fn a_colour_glyph_comes_back_as_rgba() {
+    let db = FontDatabase::new();
+    let Some(face) = db.resolve(&["Segoe UI Emoji"]) else {
+        return;
+    };
+    let font = Font::from_database(&db, face, 32.0).expect("load the emoji font");
+    let glyph = Shaper::new().shape(&font, "😀").glyphs[0].glyph_id;
+    assert_ne!(glyph, 0, "the emoji font maps the codepoint");
+
+    let image = Rasterizer::new()
+        .rasterize(&font, glyph, Synthesis::default())
+        .expect("rasterize the emoji");
+    assert_eq!(
+        image.content,
+        GlyphContent::Color,
+        "an emoji is a colour glyph"
+    );
+    assert_eq!(
+        image.data.len(),
+        (image.width * image.height) as usize * 4,
+        "colour pixels are four bytes each"
+    );
+    let pixels = image.data.chunks_exact(4);
+    assert!(pixels.clone().any(|px| px[3] > 0), "the emoji has ink");
+    assert!(
+        pixels.clone().any(|px| px[0] != px[1] || px[1] != px[2]),
+        "the emoji is coloured, not grey"
     );
 }
 

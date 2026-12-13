@@ -150,6 +150,7 @@ pub struct Renderer {
     solid_layout: ID3D11InputLayout,
     glyph_vs: ID3D11VertexShader,
     glyph_ps: ID3D11PixelShader,
+    color_ps: ID3D11PixelShader,
     glyph_layout: ID3D11InputLayout,
     solid_buffer: VertexBuffer,
     glyph_buffer: VertexBuffer,
@@ -157,6 +158,7 @@ pub struct Renderer {
     blend: ID3D11BlendState,
     raster: ID3D11RasterizerState,
     atlas: Option<AtlasTexture>,
+    color_atlas: Option<AtlasTexture>,
     atlas_generation: Option<u64>,
 }
 
@@ -176,11 +178,13 @@ impl Renderer {
         let solid_ps_code = compile(SOLID_HLSL, s!("PSMain"), s!("ps_5_0"))?;
         let glyph_vs_code = compile(GLYPH_HLSL, s!("VSMain"), s!("vs_5_0"))?;
         let glyph_ps_code = compile(GLYPH_HLSL, s!("PSMain"), s!("ps_5_0"))?;
+        let color_ps_code = compile(GLYPH_HLSL, s!("PSColor"), s!("ps_5_0"))?;
 
         let solid_vs = create_vertex_shader(&device, &solid_vs_code)?;
         let solid_ps = create_pixel_shader(&device, &solid_ps_code)?;
         let glyph_vs = create_vertex_shader(&device, &glyph_vs_code)?;
         let glyph_ps = create_pixel_shader(&device, &glyph_ps_code)?;
+        let color_ps = create_pixel_shader(&device, &color_ps_code)?;
 
         let solid_layout = create_input_layout(
             &device,
@@ -234,6 +238,7 @@ impl Renderer {
             solid_layout,
             glyph_vs,
             glyph_ps,
+            color_ps,
             glyph_layout,
             solid_buffer,
             glyph_buffer,
@@ -241,6 +246,7 @@ impl Renderer {
             blend,
             raster,
             atlas: None,
+            color_atlas: None,
             atlas_generation: None,
         })
     }
@@ -281,15 +287,25 @@ impl Renderer {
         );
         // The base layer then the overlay one; each paints its solids before
         // its glyphs, so an overlay panel covers the text underneath it.
+        // Colour glyphs are terminal content, so they stay in the base layer.
         let batches: Vec<_> = [
-            (&scene.solids[..solid_split], &scene.glyphs[..glyph_split]),
-            (&scene.solids[solid_split..], &scene.glyphs[glyph_split..]),
+            (
+                &scene.solids[..solid_split],
+                &scene.glyphs[..glyph_split],
+                &scene.color_glyphs[..],
+            ),
+            (
+                &scene.solids[solid_split..],
+                &scene.glyphs[glyph_split..],
+                &scene.color_glyphs[..0],
+            ),
         ]
         .into_iter()
-        .map(|(solids, glyphs)| {
+        .map(|(solids, glyphs, color_glyphs)| {
             (
                 build_solids(solids, width, height),
                 build_glyphs(glyphs, atlas_size, width, height),
+                build_glyphs(color_glyphs, atlas_size, width, height),
             )
         })
         .collect();
@@ -314,7 +330,7 @@ impl Renderer {
                 .IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
             self.context.ClearRenderTargetView(target, &clear);
 
-            for (solid_vertices, glyph_vertices) in &batches {
+            for (solid_vertices, glyph_vertices, color_vertices) in &batches {
                 if !solid_vertices.is_empty() {
                     self.solid_buffer
                         .upload(&self.device, &self.context, solid_vertices)?;
@@ -343,44 +359,83 @@ impl Renderer {
                         .PSSetSamplers(0, Some(&[Some(self.sampler.clone())]));
                     self.context.Draw(glyph_vertices.len() as u32, 0);
                 }
+
+                if !color_vertices.is_empty() {
+                    self.glyph_buffer
+                        .upload(&self.device, &self.context, color_vertices)?;
+                    self.context
+                        .OMSetBlendState(Some(&self.blend), None, 0xFFFF_FFFF);
+                    self.context.IASetInputLayout(Some(&self.glyph_layout));
+                    bind_vertex_buffer(&self.context, &self.glyph_buffer, size_of::<GlyphVertex>());
+                    self.context.VSSetShader(Some(&self.glyph_vs), None);
+                    self.context.PSSetShader(Some(&self.color_ps), None);
+                    if let Some(atlas) = &self.color_atlas {
+                        self.context
+                            .PSSetShaderResources(0, Some(&[Some(atlas.view.clone())]));
+                    }
+                    self.context
+                        .PSSetSamplers(0, Some(&[Some(self.sampler.clone())]));
+                    self.context.Draw(color_vertices.len() as u32, 0);
+                }
             }
         }
         Ok(())
     }
 
     fn sync_atlas(&mut self, ui: &Ui) -> Result<(), GpuError> {
-        let atlas = ui.atlas();
-        let size = atlas.width();
-        if self
-            .atlas
-            .as_ref()
-            .is_none_or(|current| current.size != size)
-        {
-            let (texture, view) = create_atlas(&self.device, atlas)?;
-            self.atlas = Some(AtlasTexture {
-                texture,
-                view,
-                size,
-            });
-            self.atlas_generation = None;
-        }
-        if self.atlas_generation != Some(ui.atlas_generation()) {
-            if let Some(current) = &self.atlas {
-                unsafe {
-                    self.context.UpdateSubresource(
-                        &current.texture,
-                        0,
-                        None,
-                        atlas.pixels().as_ptr().cast(),
-                        size,
-                        size * size,
-                    );
-                }
-            }
-            self.atlas_generation = Some(ui.atlas_generation());
-        }
+        let refresh = self.atlas_generation != Some(ui.atlas_generation());
+        sync_texture(
+            &self.device,
+            &self.context,
+            &mut self.atlas,
+            ui.atlas(),
+            refresh,
+        )?;
+        sync_texture(
+            &self.device,
+            &self.context,
+            &mut self.color_atlas,
+            ui.color_atlas(),
+            refresh,
+        )?;
+        self.atlas_generation = Some(ui.atlas_generation());
         Ok(())
     }
+}
+
+/// Create the atlas texture when the size changed, otherwise refresh its
+/// pixels when `refresh` says they moved.
+fn sync_texture(
+    device: &ID3D11Device,
+    context: &ID3D11DeviceContext,
+    current: &mut Option<AtlasTexture>,
+    atlas: &tking_font::GlyphAtlas,
+    refresh: bool,
+) -> Result<(), GpuError> {
+    let size = atlas.width();
+    if current.as_ref().is_none_or(|texture| texture.size != size) {
+        let (texture, view) = create_atlas(device, atlas)?;
+        *current = Some(AtlasTexture {
+            texture,
+            view,
+            size,
+        });
+        return Ok(());
+    }
+    if refresh && let Some(texture) = current {
+        let pitch = size * atlas.channels() as u32;
+        unsafe {
+            context.UpdateSubresource(
+                &texture.texture,
+                0,
+                None,
+                atlas.pixels().as_ptr().cast(),
+                pitch,
+                pitch * atlas.height(),
+            );
+        }
+    }
+    Ok(())
 }
 
 /// A window swap chain plus the renderer that draws into it.
@@ -708,12 +763,17 @@ fn create_atlas(
     atlas: &tking_font::GlyphAtlas,
 ) -> Result<(ID3D11Texture2D, ID3D11ShaderResourceView), GpuError> {
     let size = atlas.width();
+    let channels = atlas.channels() as u32;
+    let format = match channels {
+        4 => DXGI_FORMAT_R8G8B8A8_UNORM,
+        _ => DXGI_FORMAT_R8_UNORM,
+    };
     let desc = D3D11_TEXTURE2D_DESC {
         Width: size,
         Height: atlas.height(),
         MipLevels: 1,
         ArraySize: 1,
-        Format: DXGI_FORMAT_R8_UNORM,
+        Format: format,
         SampleDesc: DXGI_SAMPLE_DESC {
             Count: 1,
             Quality: 0,
@@ -723,10 +783,11 @@ fn create_atlas(
         CPUAccessFlags: 0,
         MiscFlags: 0,
     };
+    let pitch = size * channels;
     let data = D3D11_SUBRESOURCE_DATA {
         pSysMem: atlas.pixels().as_ptr().cast(),
-        SysMemPitch: size,
-        SysMemSlicePitch: size * size,
+        SysMemPitch: pitch,
+        SysMemSlicePitch: pitch * atlas.height(),
     };
     let mut texture = None;
     unsafe { device.CreateTexture2D(&desc, Some(&data), Some(&mut texture)) }

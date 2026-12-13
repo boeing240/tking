@@ -16,6 +16,12 @@ pub const DEFAULT_FAMILIES: &[&str] = &[
     "Courier New",
 ];
 
+/// Families that close the fallback chain.
+///
+/// Coding fonts rarely ship emoji or the symbol blocks, so these are tried
+/// last, after the configured and default families.
+pub const FALLBACK_FAMILIES: &[&str] = &["Segoe UI Emoji", "Segoe UI Symbol"];
+
 /// A face id owned by one [`FontDatabase`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct FaceId(fontdb::ID);
