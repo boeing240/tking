@@ -8,8 +8,9 @@ Ghostty). Windows first, with macOS and Linux planned.
 
 M0–M9 are complete: a usable Windows terminal with an installer, an
 update check, themes, a window icon, tabs and splits. See
-[`docs/ROADMAP.md`](docs/ROADMAP.md) and
-[`docs/state.md`](docs/state.md).
+[`docs/ROADMAP.md`](docs/ROADMAP.md),
+[`docs/state.md`](docs/state.md) and the per-milestone evidence in
+[`docs/history.md`](docs/history.md).
 
 ## Install (Windows)
 

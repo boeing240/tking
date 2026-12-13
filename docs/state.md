@@ -1,6 +1,9 @@
 # State
 
-> Keep this file short and current. Overwrite stale content. No secrets.
+> The current position, and the only file read at session start. Evidence
+> (run ids, measurements, checksums, screenshots) lives in `docs/history.md`
+> and is read by offset on demand. Keep this file under 10 KB: if it grows,
+> move evidence out, never the next step.
 > Last updated: 2026-12-13
 
 ## Goal
@@ -10,512 +13,126 @@ highlights and next/prev, OSC 8 hyperlinks with Ctrl+Click, and OSC 52
 read/write behind a consent policy. The Ghostty gap analysis and the
 milestones after it are in `docs/plans/ghostty-parity.md`.
 
-## Done
+## Now
 
-- [x] Approach decided: own GUI on `libghostty-vt` (ADR 0001, ADR 0002)
-- [x] Repository skeleton, docs, private GitHub repo `boeing240/tking`
-- [x] **M0**: toolchain + vendored core (ADR 0004)
-- [x] **M1**: VT core FFI (terminal, render state, styles, cursor, encoders)
-- [x] **M2**: shell over ConPTY (ADR 0006)
-- [x] **M3**: fonts (ADR 0007)
-- [x] **M4**: window + D3D11 renderer (ADR 0008)
-- [x] **M5**: usable terminal (ADR 0009)
-- [x] **M6**: Windows release (ADR 0010)
-  - Version `0.1.1`; `tking --version`, `--help`, `--check-update`.
-  - `tking-core::update`: `Version` parse/compare and `release_tag`
-    (JSON scanner), 7 tests; config keys `update-check`, `update-url`.
-  - `crates/app::update`: WinHTTP GET with 5 s timeouts, background thread at
-    startup, `— update X available` in the title, silent failures; 4 tests
-    against a local HTTP stub (200/404/500).
-  - `xtask`: `package` (stage + zip), `setup` (payload-embedded installer),
-    `checksums`, `release`, `sign` (signtool or PowerShell).
-  - `crates/setup`: per-user install to `%LOCALAPPDATA%\Programs\tking`,
-    Start Menu shortcut via `IShellLinkW`, `HKCU` uninstall entry, silent and
-    `--dir` flags, uninstall through a `%TEMP%` helper.
-  - CI: `.github/workflows/ci.yml` (fmt, clippy, tests) and `release.yml`
-    (tag/manual build, optional signing, GitHub Release).
-  - Release publishing fixed: `release.yml` creates or updates the GitHub
-    Release on `workflow_dispatch` too (`v{version}` from `Cargo.toml`),
-    not only on a tag push; the installer hides its own console on a
-    double-click, shows a message box and offers to launch tking, and
-    `--uninstall` refuses a directory without `tking.exe`.
-  - Verified: dispatch run 48987211580 published `v0.1.0` with the zip, the
-    setup exe and `SHA256SUMS`; the downloaded assets pass `sha256sum -c`;
-    install from the release asset creates files, shortcut and uninstall
-    entry; a double-click shows the message box and launches tking;
-    uninstall leaves nothing behind.
-  - One window: `tking.exe` is a window-subsystem binary in release builds
-    (`windows_subsystem = "windows"`), so Windows no longer adds a console
-    next to the terminal window; the CLI flags attach to the parent console
-    (`AttachConsole` + `CONOUT$`) so `--version`, `--help` and
-    `--check-update` still print, and a startup failure shows a message box
-    instead of vanishing.
-  - Installer PATH: the install directory is appended to the user `PATH`
-    (`HKCU\Environment`, `REG_EXPAND_SZ`, idempotent) with a
-    `WM_SETTINGCHANGE` broadcast, and `--uninstall` removes exactly that
-    entry again.
-  - Released as `v0.1.1` from a tag push; `release.yml` no longer overwrites
-    published assets (a re-run uploads only missing files), so a changed
-    build needs a new version and tag.
-  - Verified: tag run 48991795703 published `v0.1.1` (checksums pass, the exe
-    is window-subsystem, `--version` prints 0.1.1, `--check-update` sees no
-    newer release); a repeated dispatch kept the same asset ids and logged
-    `already published under v0.1.1; keeping it` for all three files.
-  - Verified: the release exe reports PE subsystem 2 (GUI) and owns one
-    visible window, while the debug build still shows the extra console
-    window; `--version`, `--help` and an unknown flag print through a
-    redirected handle; install puts the directory on the user PATH once (a
-    second install keeps one entry), uninstall restores the previous PATH
-    string exactly and leaves no files behind.
-  - Verified: fmt, clippy `-D warnings`, `cargo test --workspace` green;
-    `dist/tking-0.1.0-x86_64-pc-windows-gnu.zip` (exe + DLL + licenses);
-    install → shortcut/registry/run → uninstall leaves nothing; self-signed
-    Authenticode signature accepted by `Get-AuthenticodeSignature`; release
-    window runs for 5 s with empty stderr.
-- [x] **M7**: appearance (ADR 0011)
-  - `tking_core::theme`: 8 built-in themes (Catppuccin Mocha default, Latte,
-    Tokyo Night, Dracula, Nord, Gruvbox Dark, Solarized Dark, One Dark),
-    `#rgb`/`#rrggbb` parsing and `Theme::is_dark`.
-  - Config: `theme`, `background`, `foreground`, `cursor-color`,
-    `selection-background`, `selection-foreground`, `palette = 0=#rrggbb`
-    (0-15), `font-family`, `cursor-style`, `cursor-blink`; theme and colors
-    resolve after the file is read, so their order does not matter.
-  - `Session::apply_theme` writes the 16 ANSI colors over the library
-    palette (16-255 kept) plus the default background, foreground and cursor
-    color; `Session::set_cursor` sets the default shape and blink.
-  - `UiConfig` gained `font-family` (unknown family falls back to the built-in
-    list), theme selection colors and logical padding; selected cells use the
-    theme's selection pair, explicitly colored text keeps its color.
-  - The app applies all of it before the first frame, asks DWM for a dark
-    title bar when the theme background is dark, and blinks the cursor every
-    500 ms while focused and while the program wants a blinking cursor.
-  - Verified: fmt, clippy `-D warnings` and `cargo test --workspace` green;
-    release screenshots show Catppuccin Mocha (dark background, theme ANSI
-    colors, dark title bar) and Catppuccin Latte (light background, light
-    title bar); a config saved with a UTF-8 BOM now parses (the first Latte
-    capture silently used the default theme until the BOM was stripped);
-    `cursor-blink = true` in a focused window alternates the cursor every
-    500 ms (8 captures, 2 distinct frames) and idles at ~0.05 s CPU per 3 s.
-  - Released as `v0.2.0` from a tag push (run 48996350923, tag target
-    `c863829`): the release carries the zip, the setup exe and `SHA256SUMS`;
-    `sha256sum -c` passes on the downloaded assets, the unpacked `tking.exe`
-    reports PE subsystem 2 and `--version` prints 0.2.0, and it renders
-    Catppuccin Latte from a config. CI run 48996346996 is green.
-- [x] Shell: the `command` key (`pwsh -NoLogo`, `cmd.exe`, a quoted path)
-  overrides the shell; the default is `powershell.exe` started in
-  `%USERPROFILE%`, with `cmd.exe` as the fallback when PowerShell cannot
-  start, so `ls` and the other PowerShell aliases work out of the box.
-  Released as `v0.2.1` (run 48997841904, tag on `e013a97`): checksums pass,
-  the unpacked exe prints `0.2.1`, and `ls` lists the home directory from the
-  release artifact.
-- [x] Rendering fixes and new defaults (release `0.2.3`):
-  - Glyphs are placed on the cell grid. The grid is `ceil(advance)` wide while
-    text used the raw advance, so text drifted left of the grid by about a
-    cell per 11 characters and the cursor looked offset to the right; a
-    regression test asserts every glyph sits in its own cell. Glyph quads are
-    pixel-snapped.
-  - The bar, underline and hollow cursor strokes scale with the DPI, and
-    `cursor-style = bar` is the default; `block` is one setting away.
-  - The default theme is Dracula.
-  - The window caption, border and caption text take the theme colors, so the
-    frame and the terminal are one surface instead of two shades of dark.
-  - Dropped: an sRGB render target for linear glyph blending. DXGI rejects an
-    sRGB render target view over the flip-model `UNORM` buffer on WARP, so
-    the approach only worked on one driver. The reported soft text came from
-    the old theme and the grid drift.
-- [x] M7 (macOS) and M8 (Linux) moved to the backlog; extensions added to
-  the backlog as a plugin mechanism (WASM sandbox, declared capabilities).
-- [x] **M8**: window identity (ADR 0012)
-  - `assets/tking.ico` (16/24/32/48/64/256) is drawn by
-    `assets/make-icon.ps1` (Dracula square, `>_` prompt) and committed; the
-    small frames are 32-bit DIBs, the 256 px frame is PNG.
-  - `crates/app/src/icon.rs` embeds the ICO with `include_bytes!`, picks the
-    frame for a size and installs it with `CreateIconFromResourceEx` +
-    `WM_SETICON` (big 48, small 16); the handles live in `State`.
-  - `cargo xtask icon [--exe PATH]` rewrites the exe icon group with
-    `BeginUpdateResourceW`/`UpdateResourceW` (images 1..N, group 1, neutral
-    language) and verifies it with `ExtractIconExW`; `cargo xtask package`
-    runs it on the staged `tking.exe`.
-  - `SetCurrentProcessExplicitAppUserModelID("boeing240.tking")` gives the
-    process one taskbar identity.
-  - Config: `title` (default `tking`) and `title-from-shell` (default
-    `false`); the window title no longer shows the shell's exe path, and
-    OSC 0/2 titles apply only when enabled. The update suffix still appends.
-  - `DWMWA_WINDOW_CORNER_PREFERENCE = DWMWCP_ROUND` rounds the frame on
-    Windows 11 on top of the themed caption, border and text.
-  - Verified: fmt, clippy `-D warnings` and `cargo test --workspace` green;
-    `cargo xtask icon` reports the patched exe, and `ExtractIconExW` on it
-    returns 2 (large + small); the window capture shows the icon in the
-    caption, the `tking` title and the rounded corners.
-  - Released as `v0.3.0`. That build left the installer without an icon,
-    so `cargo xtask setup` now patches `tking-setup.exe` too and `v0.3.1`
-    republishes the artifacts.
-- [x] Performance: frame cost (ADR 0013, release `0.3.2`)
-  - The atlas packed one full-width shelf per distinct glyph height, so a
-    1024² atlas filled after ~92 glyphs; every frame then re-rasterized
-    ~300 glyphs (33 ms of scene building). Shelf heights are rounded up to
-    4 px now, and glyphs without an outline (spaces) are cached as
-    zero-size entries instead of being rasterized again every frame.
-  - `Present(0)` instead of `Present(1)`: the UI thread no longer waits for
-    the compositor (20 ms per frame under RDP).
-  - `TKING_TRACE=1` prints `frame: build … draw … present …` to stderr.
-  - Verified: on `dir /s C:\Windows\System32` the trace shows build 1.8 ms,
-    draw 0.2 ms, present 0.3 ms (was 33/0.2/20 ms), 163 fps; `opencode`
-    inside tking renders at ~2 ms per frame (build 1.3, draw 0.4, present
-    0.3) and its screenshot is correct.
-  - Released as `v0.3.2` from a tag push (run 49009322688, tag target
-    `bfa3d59`): `sha256sum -c` passes on the downloaded zip and setup exe,
-    the unpacked exe reports PE subsystem 2, owns one visible window titled
-    `tking`, and prints `tking 0.3.2`; the setup exe installs the files,
-    shortcut, uninstall entry and PATH entry, and uninstall restores the
-    previous PATH string exactly and leaves nothing behind. CI run
-    49009319831 is green.
-- [x] Usability fixes (release `0.3.3`)
-  - Ctrl+D under the Kitty keyboard protocol: the encoder identifies a
-    modified key that carries no text by its unshifted codepoint, which the
-    app never set, so Ctrl+D encoded to nothing. `KeyInput.unshifted` now
-    carries the character from `key_without_modifiers()`; legacy mode still
-    sends `0x04`, Kitty disambiguate/report-all send `CSI 100;5u`.
-  - A plain left click no longer leaves a one-cell selection highlight: a
-    press and release without a pointer move clears the selection, while
-    word/line selections from double/triple clicks and drags stay.
-  - Verified: `cargo fmt --all --check`, `cargo clippy --workspace
-    --all-targets -- -D warnings` and `cargo test --workspace` green;
-    `crates/core/tests/kitty_keys.rs` pins both Ctrl+D encodings.
-  - Released as `v0.3.3` from a tag push (run 49018538111, tag target
-    `bd77aaa`): `sha256sum -c` passes on the downloaded zip and setup exe,
-    and the unpacked exe prints `tking 0.3.3`. The click and Ctrl+D fixes
-    were not driven through the window this time: the input desktop was
-    disconnected (`input desktop open=False`), so SendInput is refused while
-    `PrintWindow` still works. Check them by hand in the shipped build.
+- In progress: nothing.
+- Next step: write `docs/plans/m10.md` (find bar, OSC 8 links, OSC 52
+  consent policy) from the gap analysis, then implement it.
+- Last release: `v0.5.2` (2026-12-13), tag on `7fa09bb`; CI green on
+  `01c368e`.
 
-- [x] Default font size (release `0.3.4`)
-  - The font that was settled on by hand (`Cascadia Mono`, 16 px) is now the
-    built-in default: `Config::default().font_size` and `UiConfig::default()`
-    are 16, and the default family order still starts at Cascadia Mono. A
-    fresh install and a machine without a config file render the same as the
-    tuned local config, instead of the old 14 px.
+## Milestones
 
-- [x] **M9**: tabs and splits (ADR 0014)
-  - `tking_core::layout`: `PaneId`, `SplitTree` (axis, ratio, minimum sizes,
-    directional focus, split resize) and `Workspace` (tabs, focus, zoom,
-    close effects) with unit tests; no OS API.
-  - `crates/ui::frame`: `Frame`/`PaneView`/`TabStrip` and
-    `Ui::build_frame`, which draws every pane at its rectangle and the tab
-    strip from the shared glyph atlas; `Ui::build` stays as the one-pane
-    wrapper. Scene tests pin pane containment, the single focused cursor and
-    tab-title placement.
-  - Config actions `new_tab`, `close_surface`, `new_split:right|down`,
-    `goto_split:…`, `resize_split:dir,cells`, `toggle_split_zoom`,
-    `goto_tab:N`, `last_tab`, `previous_tab`, `next_tab`, plus
-    `confirm-close-surface`; default chords follow Ghostty's non-macOS set
-    except `alt+shift+arrows` for resizing, because Windows owns
-    `Win+Ctrl+Shift+arrows`.
-  - App: one `Surface { Session, Pty, exited }` per pane, one reader thread
-    per pty, `UserEvent::Output(PaneId, …)`, one layout pass that resizes
-    every visible session and pty, tab-strip and pane hit-testing,
-    middle-click tab close, `MessageBoxW` confirmation, `(exited)` titles.
-  - Verified: fmt, clippy `-D warnings` and `cargo test --workspace` green;
-    window captures show two tabs with the active one connected to the
-    terminal (pixel check: 40,42,54 active vs 57,58,69 strip), a 2x2 split,
-    zoom, focus moved to the left pane, a resized split with both grids
-    reflowed, pane close (tab stays), tab close (strip disappears) and the
-    app exiting after the last surface closes. Synthetic chords do not reach
-    the window in this session (`foreground=0`, disconnected input desktop),
-    so the visual pass drove the same methods through a temporary debug hook
-    that was removed before the commit; the chords still need a manual check.
-  - Released as `v0.4.0` from a tag push (run 49024998008): `sha256sum -c`
-    passes on the downloaded zip and setup exe, the unpacked exe reports PE
-    subsystem 2 and `tking 0.4.0`, and it opens one window titled `tking`
-    that renders PowerShell; CI run 49024995587 is green.
-- [x] Window header (ADR 0015)
-  - The window is frameless (`with_decorations(false)`) and
-    `DwmExtendFrameIntoClientArea` keeps the DWM shadow and the 1 px frame.
-  - `crates/ui::frame` gained `Header`, `HeaderLayout`, `HeaderHit` and
-    `CaptionButton`; `UiConfig.tab_bar_height` became `header_height`
-    (36 logical px), the header is always drawn, and the tabs are rounded,
-    separated, hoverable blocks with a close button, a `+` button and vector
-    window controls at the right.
-  - `crates/app` maps header hits to actions, drags the window from empty
-    header space (`drag_window`), resizes from a 5 px edge band
-    (`drag_resize_window`), toggles maximize on a double click and asks
-    `confirm-close-surface` before the close control or `Alt+F4` kills a
-    running child.
-  - Verified: fmt, clippy `-D warnings` and `cargo test --workspace` green;
-    window captures show one and three tabs, a hovered tab and `+`, the red
-    close control, the restore glyph when maximized, a tab closing, a 560 px
-    window with shrunk tabs and no close buttons, and the app exiting from
-    its own close control. Clicks were driven with posted
-    `WM_MOUSEMOVE`/`WM_LBUTTONDOWN`/`WM_LBUTTONUP` because the session has no
-    input desktop; dragging, edge resizing and double-click maximize still
-    need a manual check.
-  - Tab styling: the active tab is marked by its color alone (the terminal
-    background, so it merges with the pane below). The 2 px accent stripe on
-    top and the separator lines between tabs are gone, leaving even 2 px gaps.
-    Verified by window captures with three tabs (each position active) and a
-    hovered inactive tab.
-  - Tab close marks: the `×` of a tab is centred on the header row instead of
-    inside the tab box, which put it 2 px below the `+` button and the window
-    controls; it is drawn 8 px across with a 2 px stroke, and the window's
-    own `×` takes the same stroke at 10 px. A regression test pins the close
-    box to the header middle.
-  - Released as `v0.5.0` from a tag push (run 49030977077, CI run
-    49030965851): `sha256sum -c` passes on the downloaded zip and setup exe,
-    the unpacked exe reports PE subsystem 2 and `tking 0.5.0`, and it opens
-    one window that draws the header, adds tabs from `+`, maximizes from its
-    own control and exits from its own close control.
-  - Released as `v0.5.1` from a tag push (run 49076788831, CI run
-    49076780520): `sha256sum -c` passes on the downloaded zip and setup exe,
-    the unpacked exe reports PE subsystem 2 and `tking 0.5.1`, and the window
-    capture of the released build shows the color-only active tab with even
-    gaps and no separators.
-  - Released as `v0.5.2` from a tag push (run 49092448007): `sha256sum -c`
-    passes on the downloaded zip and setup exe, the unpacked exe reports PE
-    subsystem 2 and `tking 0.5.2`, and the window capture of the released
-    build shows the tab crosses 8 px across with a 2 px stroke, level with
-    the `+` button and the window `×` (ink rows 14-21, 12-23 and 13-22).
-    CI run 49092438554 failed at Format on the tag commit; `a3e713e`
-    reformats one call (whitespace only, the binaries are unchanged) and CI
-    run 49093008397 is green.
+One line each: the ADR holds the decision, `docs/history.md` the evidence.
 
-## In progress
+- M0 toolchain, vendored `libghostty-vt` 1.1.0 — ADR 0004
+- M1 VT core FFI (`crates/vt-sys`) — ADR 0005
+- M2 shell over ConPTY (`crates/pty`) — ADR 0006
+- M3 fonts (fontdb, swash, glyph atlas) — ADR 0007
+- M4 window + D3D11 renderer — ADR 0008
+- M5 usable terminal (keys, IME, selection, paste, scrollback, config) — ADR 0009
+- M6 Windows release `0.1.1` (installer, CI, update check) — ADR 0010
+- M7 appearance `0.2.0`–`0.3.4` (themes, cursor, grid snapping, 16 px) — ADR 0011, ADR 0013
+- M8 window identity `0.3.0` (icon, title, rounded corners) — ADR 0012
+- M9 tabs and splits `0.4.0` — ADR 0014
+- Window header `0.5.0`–`0.5.2` (frameless, tabs in the caption) — ADR 0015
 
-None. M10 is next.
+## Pitfalls that still bite
 
-## Next step
+Rules about the code as it is now. The full list, including everything that
+is history, is in `docs/history.md`.
 
-M10: write `docs/plans/m10.md` (find bar, OSC 8 links, OSC 52 consent policy)
-from the gap analysis, then implement it.
+### Window and header
 
-## Pitfalls / notes
+- A frameless winit window answers `HTCLIENT` for every point, so the app
+  owns drag (empty header), resize (5 px edge band) and double-click
+  maximize; DWM's shadow needs `DwmExtendFrameIntoClientArea` with 1 px
+  margins.
+- `Ui::header_layout` is the single source of header geometry and
+  `HeaderLayout::hit` the single hit-test; changing one side only moves
+  clicks off the pixels.
+- The header is drawn even with one tab: it is also the window's drag handle.
 
-- A frameless winit window answers `HTCLIENT` for every point (checked with
-  `WM_NCHITTEST`), so the resize edges and the caption drag are the app's own
-  work: a 5 px band starts `drag_resize_window`, empty header space starts
-  `drag_window` (a native `SC_MOVE`), and DWM's shadow needs
-  `DwmExtendFrameIntoClientArea` with 1 px margins.
-- `Ui::header_layout` is the single source of header geometry: the app
-  hit-tests with it and `Ui::fill_header` draws the same `HeaderLayout`.
-  Changing one side only moves clicks off the pixels.
-- `HeaderLayout::hit` lets a tab's close button win over the tab, and a tab
-  narrower than three close buttons gets a zero-width close rect, so nothing
-  invisible is clickable.
-- The header is drawn with one tab too, because it is also the window's drag
-  handle; the tab strip of M9 appeared only with two or more tabs.
+### Panes and layout
+
 - `Workspace::visible_rects` returns one full-area rect when zoomed; hidden
   tabs and zoomed-out panes keep their old grid size until the next layout
   pass (tab switch, unzoom, window resize, font change).
-- The glyph atlas is shared by all panes and the tab strip: an overflow
-  clears it and rebuilds the whole frame, never one pane, or earlier panes'
-  UVs go stale.
 - `HashMap<PaneId, Surface>` cannot hand out several `&mut Session`s through
   `get_mut` in a loop; build the frame from `iter_mut()` filtered by the
   visible rects.
-- Keys go to the focused pane only; mouse presses focus the pane under the
+- Keys go to the focused pane only; a mouse press focuses the pane under the
   pointer before starting a selection, and the wheel scrolls that pane.
 - `close_surface` closes the pane, then its tab, then the window; a live
-  child asks through `MessageBoxW` (`confirm-close-surface = true`). A child
-  that exits on its own keeps its pane with `(exited)` in the tab title.
-- Ghostty resizes splits with `ctrl+shift+super+arrows`; Windows consumes
-  `Win+Ctrl+Shift+arrows` for virtual desktops, so tking uses
-  `alt+shift+arrows`.
-- Synthetic input does not reach the window in this session (`foreground=0`,
-  the input desktop is disconnected). The M9 window pass used a temporary
-  `TKING_ACTIONS` debug hook calling the same methods as the keybindings; it
-  was removed before the commit. Real chords still need a manual check.
+  child asks through `MessageBoxW`, and a child that exits on its own keeps
+  its pane with `(exited)` in the tab title.
 
-- `font-size` is in logical pixels, while Windows Terminal's `size` is in
-  points: WT's default 12 pt is 16 px at 96 DPI. tking now defaults to
-  `Cascadia Mono` at 16 px, the same metrics as WT; WT's default weight is
-  `normal`, and its default `intenseTextStyle: "bright"` draws SGR bold as a
-  bright color, while tking still double-draws bold at x+1.
-- `KeyInput.unshifted` must come from `key_without_modifiers()`: without it
-  the Kitty encoder treats a modified key with no text as plain UTF-8 (or
-  nothing), which is how Ctrl+D vanished under `\x1b[>1u`.
-- `mouse_left` clears the selection when a press and release share a cell;
-  `drag_moved` is set only when the pointer reaches another cell, so
-  double/triple-click selections survive the release.
-- `GlyphAtlas` shelf heights are rounded up to 4 px. Without the bucket every
-  glyph taller than all previous ones adds a full-width shelf, a 1024² atlas
-  fills after ~92 glyphs, and the scene rebuilds the atlas twice per frame.
-- A glyph without an outline (spaces) must be cached as a zero-size atlas
-  entry; otherwise every space is rasterized on every frame (~300 misses,
-  33 ms for a full screen).
-- `Present(1)` blocks the single UI thread under RDP (~20 ms per frame), so
-  the swap chain presents with interval 0 (ADR 0013).
+### Rendering
 
-- `LoadImageW` with `LR_LOADFROMFILE` treats the file as a stand-alone icon
-  file and returns nothing for an exe even when the icon group is valid; use
-  `ExtractIconExW(exe, -1, …)` to count an exe's icons, which is what Explorer
-  does. The `xtask icon` step verifies with it.
-- The exe icon is patched after the link (`cargo xtask icon` / `package` /
-  `setup`); a plain `cargo build` keeps the default exe icon but still shows
-  the window icon. The patch rewrites PE resources, so Authenticode signing
-  stays after `package`.
-- `WM_SETICON` does not take ownership: the `HICON`s from
-  `CreateIconFromResourceEx` must outlive the window (`State::_icons`).
-- `windows::core::w!` accepts a literal only; build the wide string for a
-  const AppUserModelID (`encode_utf16().chain(Some(0))`).
-- The ICO directory stores 256 as width/height 0; the runtime picker and the
-  xtask writer both map 0 to 256.
+- The glyph atlas is shared by all panes and the header: an overflow clears
+  it and rebuilds the whole frame, never one pane, or earlier panes' UVs go
+  stale.
+- `GlyphAtlas` shelf heights round up to 4 px and spaces are cached as
+  zero-size entries; without that a 1024² atlas fills after ~92 glyphs and a
+  frame re-rasterizes ~300 glyphs (33 ms).
+- The swap chain presents with interval 0: `Present(1)` blocks the UI thread
+  (~20 ms per frame under RDP). See ADR 0013.
+- `GlyphAtlas` coordinates are only valid for the generation that produced
+  them; `Ui` bumps `atlas_generation` on insert, clear and DPI change.
 
-- `release.yml` publishes a GitHub Release on a tag push **and** on
-  `workflow_dispatch`: the dispatch path derives `v{version}` from
-  `Cargo.toml` and creates or updates that release. Workflow artifacts alone
-  are not a release (they need a login and expire).
-- Assets are immutable per tag: the workflow uploads only files missing from
-  the release. Fixing a published build means bumping the workspace version,
-  committing and pushing a new tag; `--clobber` is deliberately gone.
-- `v0.2.2` is a tag whose release run failed at the Test step and published
-  nothing; the corrected build is `0.2.3`. A red release run leaves a tag
-  behind, so check the run before calling a release done.
-- An sRGB render target view over the flip-model `UNORM` swap-chain buffer is
-  rejected by WARP (`CreateRenderTargetView: 0x80070057`) although a hardware
-  driver accepts it; the offscreen renderer test runs on WARP, which is where
-  the difference shows.
-- The installer hides its console only when the console belongs to the setup
-  process alone (`GetConsoleProcessList`); started from a shell, it keeps the
-  shell's console. A double-click ends with a message box that offers to
-  launch tking.
-- `tking.exe` is built for the window subsystem only in release
-  (`cfg_attr(not(debug_assertions), windows_subsystem = "windows")`); debug
-  builds keep the console for backtraces. Any new CLI flag must run after
-  `attach_console`, otherwise its output has no handle.
-- The installer edits the user `PATH` in place: it appends only when the
-  directory is missing, keeps `REG_EXPAND_SZ` so `%USERPROFILE%`-style
-  entries survive, and uninstall filters the entry out instead of rewriting
-  the list.
-- `tking-setup --uninstall` without `--dir` uses the exe's directory only when
-  `tking.exe` sits next to it; otherwise the default install directory. It
-  refuses a directory without `tking.exe`, so it cannot delete an arbitrary
-  folder (the old code would have deleted `Downloads`).
+### Input and vt
 
-- **`windows` must stay at 0.58.** 0.61+ and `windows-sys` 0.61+ go through
-  `windows-link` (raw-dylib); rustc then calls `dlltool.exe`, which this host
-  does not have (the toolchain's bundled one is a stub that fails). Verified:
-  `windows-sys 0.61` and `windows 0.62` do not link.
-- **wgpu is out on Windows.** It has no D3D11 backend; DX12 needs
-  `windows 0.62`. No MSVC toolchain is installed either. See ADR 0008.
-- `windows-sys` stays at 0.60.x for the same reason; `crates/pty` uses it.
-- D3D11 flip-model swap chains want `DXGI_FORMAT_B8G8R8A8_UNORM` and
-  `D3D11_CREATE_DEVICE_BGRA_SUPPORT`; without the flag the device rejects the
-  swap chain format.
-- Quad UVs must come from explicit corner flags. Comparing a vertex position
-  to the quad's pixel coordinate fails because the position is already in
-  NDC (this shipped as a bug: every glyph sampled the mask's bottom-right
-  corner, which is transparent).
-- `Session` is `!Send`: callbacks are `Box<dyn FnMut>` and userdata is a raw
-  pointer. It lives on the UI thread; the PTY reader thread only forwards
-  bytes through `EventLoopProxy`.
-- `GlyphAtlas` coordinates are only valid for the atlas generation that
-  produced them; `Ui` bumps `atlas_generation` on insert, clear and DPI
-  change, and the renderer re-uploads on change.
-- Release builds need `ghostty-vt.dll` next to `tking.exe`; `crates/vt-sys`'s
-  build script copies it into the active cargo profile directory (`debug` or
-  `release`) and its `deps` folder.
-- ConPTY: `PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE` takes the `HPCON` **value**,
-  not `&hpc` (otherwise the child dies with `0xC0000142`).
-- ConPTY: the child needs `STARTF_USESTDHANDLES` with `INVALID_HANDLE_VALUE`;
-  otherwise it inherits the host's handles and writes past the pseudoconsole.
-- `CreateProcessW` with `lpApplicationName = NULL` resolves the program from
-  the first command-line token; a bare `lpApplicationName` is not searched
-  through `PATH`.
-- `ghostty_terminal_set` option values: USERDATA and every callback are the
-  pointer value itself (`(const void*)fn`); sizes/colors are `T*` to the
-  value. Never pass `&local` for the first kind. `OPT_SELECTION` takes a
-  `GhosttySelection*`.
-- Render-state row iterator: create, then `ghostty_render_state_get(
-  ROW_ITERATOR, &iterator)` **before** `next()`.
-- Empty cells have codepoint 0; use `GHOSTTY_CELL_DATA_HAS_TEXT`. A wide
-  character's trailing cell is empty, so runs break there.
-- `ghostty_terminal_paste` applies the state-aware safety rule: a line break
-  is safe inside bracketed paste (mode 2004) and rejected outside it.
-- `ghostty_tracked_grid_ref_snapshot(ref, out)` takes **no terminal**; passing
-  one shifts the arguments and crashes. Plain grid refs die on the next
-  mutating call, so a drag anchor must be tracked.
-- Selection highlight must swap **resolved** colors: swapping `StyleColor`
-  values does nothing when both are `None` (default fg/bg).
-- `Ctrl+Shift+C` never reaches the window on this machine (the OS or another
-  app eats the key down; `Ctrl+Shift+X` arrives). `Ctrl+Insert` is a default
-  copy binding for that reason.
-- Injected keys (`SendKeys`, `keybd_event` without scan codes) arrive as
-  `PhysicalKey::Unidentified` or as `Numpad0` for Insert; real hardware is
-  fine. Use `keybd_event` with `MapVirtualKey` when scripting the window.
+- `KeyInput.unshifted` must come from `key_without_modifiers()`; without it
+  the Kitty encoder drops a modified key that carries no text (Ctrl+D).
+- Empty cells have codepoint 0 — use `GHOSTTY_CELL_DATA_HAS_TEXT`; a wide
+  character's trailing cell is empty, so style runs break there.
+- `ghostty_tracked_grid_ref_snapshot(ref, out)` takes **no terminal**; a drag
+  anchor must be tracked, because plain refs die on the next mutating call.
+- A selection highlight must swap **resolved** colors; swapping `StyleColor`
+  values does nothing when both are `None`.
+- `Ctrl+Shift+C` never reaches the window on this machine; `Ctrl+Insert` is a
+  default copy binding for that reason.
 - IME composition is wired (`set_ime_allowed`, `Ime::Commit`) but no real CJK
   IME has been run against it.
-- Zig must be **0.17.x**; pass `-Dtarget=x86_64-windows-gnu` as one token.
-  Zig 0.17 removed `@cImport` from `zig cc`; write C repros in C, not Zig.
-- `cargo xtask` is a `.cargo/config.toml` alias, not the `cargo-xtask` crate.
-- `toml = "1"` is required (0.9 fails on files starting with a comment).
-- `#[path]` module declared inside `mod tests { … }` is not picked up by
-  rustfmt/clippy as a test target; keep test modules flat.
-- Windows exit `0xc0000005` = access violation; `0xc0000142` = console/DLL
-  init failure (invalid pseudoconsole handle at startup).
-- No debugger installed: use the mini-debugger (`DebugActiveProcess`) in
-  `%TEMP%\opencode` — see ADR 0005. `zig cc` C repros are the fastest way to
-  separate an API question from our code.
-- swash re-exports zeno: `Format` is `swash::zeno::Format`. Its
-  `Metrics::descent` is already a positive magnitude.
-- `fontdb::with_face_data` memory-maps on every call; `tking-font` copies the
-  face into `Arc<[u8]>` once at load.
-- One `GlyphAtlas` belongs to one font at one size; a full atlas returns
-  `None` and `Ui` clears and rebuilds the scene once.
-- The font pipeline and scene integration tests are `#![cfg(windows)]`
-  because they need an installed monospaced system font and a D3D11 device.
+
+### Build and dependencies
+
+- **`windows` must stay at 0.58** and `windows-sys` at 0.60.x: 0.61+ goes
+  through `windows-link`/`dlltool`, which this host lacks; wgpu is out (no
+  D3D11 backend, DX12 needs 0.62). See ADR 0008.
+- `Session` is `!Send` (callback closures and a raw userdata pointer): it
+  lives on the UI thread, and a PTY reader thread only forwards bytes
+  through `EventLoopProxy`.
+- `UiConfig` is not `Copy` (it holds `Option<String>`); build it once and
+  pass it by value.
+- A theme is applied once at startup: OSC 4/10/11/12 still override it, but
+  editing the config needs a restart.
+- Release builds need `ghostty-vt.dll` next to `tking.exe`; the `vt-sys`
+  build script copies it into the cargo profile directory.
+- Any new CLI flag must run after `attach_console`, or its output has no
+  handle (release builds are window-subsystem).
+
+### Process and verification
+
 - `cargo fmt --check && … ; echo DONE` reports success whatever the chain
-  did: the `echo` owns the exit code, so an unformatted call shipped in the
-  `v0.5.2` tag and CI's Format step went red. Run each check on its own or
-  end the chain with `&& echo OK`.
-- `PrintWindow(hwnd, hdc, 2)` captures the D3D11 flip-model window;
-  `Graphics.CopyFromScreen` fails in this non-interactive session.
-- Windows `CreateProcess` searches `System32` before `PATH`, so xtask's `tar`
-  is `bsdtar` (writes real zips) while Git Bash's `tar` is GNU tar (writes a
-  plain tar even with `-a` and a `.zip` name). Inspect archives with
-  `C:\Windows\System32\tar.exe`, not the shell's `tar`.
-- MSYS Bash rewrites a `/S` argument into `S:/`; call the installer with
-  `--silent` from Git Bash.
-- Uninstall must not delete the running executable: the installer copies
-  itself to `%TEMP%` and that helper removes the directory, retrying until
-  the files unlock. `cmd /C ... & rmdir` raced the lock and left
-  `uninstall.exe` behind.
-- Rust quotes inner quotes with backslashes; a `cmd /C` line that contains a
-  quoted path must go through `CommandExt::raw_arg`, not `arg`.
-- `windows` 0.58: `IShellLinkW::SetPath` takes one argument (the two-argument
-  form is the ANSI interface), `HKEY` lives in `Win32::System::Registry`, and
-  `CLSID_ShellLink` is `Win32::UI::Shell::ShellLink`.
-- The repository is private: `api.github.com/.../releases/latest` answers 404
-  without a token. The update check treats 404 as "no release" and stays
-  silent; `tking --check-update` says "no newer release".
+  did; run each check on its own or end with `&& echo OK`.
+- Synthetic input does not reach the window in this session (`foreground=0`,
+  input desktop disconnected); drive posted `WM_*` messages or use
+  `PrintWindow(hwnd, hdc, 2)` for captures. Real chords need a manual check.
 - CI (GNU host + MinGW on `windows-latest`) cannot be exercised locally; the
-  first real run is a push to `main`.
-- `UiConfig` is no longer `Copy` (it holds `Option<String>` for the font
-  family); build it once and pass it by value.
-- A theme is applied once at startup: OSC 4/10/11/12 from the program still
-  override it, but editing the config needs a restart.
-- The dark title bar needs `DWMWA_USE_IMMERSIVE_DARK_MODE` (attribute 20) and
-  the `Win32_Graphics_Dwm` feature; Windows before 1809 returns an error that
-  is ignored.
-- Windows PowerShell 5.1 writes UTF-8 **with a BOM** (`Set-Content -Encoding
-  utf8`); `Config::parse` strips the BOM so the first line still parses.
-  Scripts that write the config should use `UTF8Encoding($false)` anyway.
+  first real run is a push.
+- Release assets are immutable per tag: a changed build means a new version
+  and tag. A red release run leaves its tag behind — check the run before
+  calling a release done.
+- The repository is private: `releases/latest` answers 404 without a token,
+  and the update check treats 404 as "no release".
+- Windows PowerShell 5.1 writes UTF-8 with a BOM; `Config::parse` strips it.
 
-## Files touched
+## Reading map
 
-- `crates/core/`: `src/theme.rs`, `src/session.rs`, `src/input.rs`,
-  `src/config.rs`, `src/layout.rs`, `src/pty.rs`, `tests/kitty_keys.rs`
-- `crates/vt-sys/`: `src/ffi.rs`, `src/key.rs`
-- `crates/pty/`: `tests/e2e.rs`
-- `crates/app/`: `src/app.rs`, `src/input.rs`, `src/d3d11.rs`,
-  `src/titlebar.rs`, `src/icon.rs`, `src/dialog.rs`, `src/lib.rs`,
-  `Cargo.toml`
-- `crates/ui/`: `src/lib.rs`, `src/frame.rs`, `tests/scene.rs`
-- `crates/font/`: `src/atlas.rs`
-- `crates/app/`: `src/app.rs`, `src/d3d11.rs`, `src/titlebar.rs`,
-  `src/icon.rs`, `src/lib.rs`, `Cargo.toml`
-- `xtask/`: `src/main.rs`, `src/package.rs`, `src/icon.rs`, `Cargo.toml`
-- `assets/tking.ico`, `assets/make-icon.ps1`
-- `docs/decisions/0012-window-identity.md`,
-  `docs/decisions/0013-frame-cost.md`,
-  `docs/decisions/0014-tabs-and-splits.md`,
-  `docs/plans/m8-window-chrome.md`, `docs/plans/m9.md`,
-  `docs/state.md`, `docs/ROADMAP.md`, `README.md`
+- `docs/architecture.md` — layering, data flow, input, selection, config,
+  release, renderer, threading. Read the one `##` section a task touches.
+- `docs/decisions/` — one ADR per area (0001–0016); open the one a task
+  cites, not the recent ones by habit.
+- `docs/history.md` — per-milestone evidence and the full pitfall archive.
+- `docs/plans/` — per-milestone plans; `ghostty-parity.md` is the gap list.

@@ -5,12 +5,26 @@ the repository are the source of truth.
 
 ## Session ritual
 
-- **Start of session:** read `docs/state.md`, `docs/ROADMAP.md`,
-  `docs/architecture.md`, this file, and recent ADRs in `docs/decisions/`.
-  Summarize current position and confirm before starting non-trivial work.
-- **End of session:** update `docs/state.md` (goal, done, in progress, next
-  step, pitfalls, files touched), add an ADR for any architectural decision,
-  update `docs/ROADMAP.md` if a milestone moved, then **commit and push**
+**Start — one small file, then only what the task names.**
+
+- Read `docs/state.md` (budget 10 KB). It carries the goal, the next step,
+  the live pitfalls, and pointers to the ADRs and plans that matter.
+- Read nothing else up front. On demand: the ADR or plan the task cites; one
+  `##` section of `docs/architecture.md` by heading; `docs/ROADMAP.md` only
+  when picking the next milestone.
+- `docs/history.md` is evidence (run ids, measurements, old pitfalls). Read a
+  section by offset when a past run or fix is actually needed — never at
+  start.
+- A fix starts with a five-line brief (symptom, repro, file, acceptance,
+  check) and reads the named function, not the crate. Breadth goes through
+  the `explore` subagent.
+
+**End.**
+
+- Update `docs/state.md`: goal, now, next step, live pitfalls. Evidence goes
+  into `docs/history.md` under its milestone; a decision goes into a new ADR.
+- `docs/state.md` over 10 KB is a bug: trim it in the same session.
+- Update `docs/ROADMAP.md` if a milestone moved, then **commit and push**
   immediately — no confirmation needed.
 
 ## Work cycle
@@ -22,7 +36,6 @@ the repository are the source of truth.
 ## Rules
 
 - Never put secrets, tokens, or credentials in memory/docs files.
-- Keep `docs/state.md` short and current; overwrite stale content.
 - Do not edit or delete files that look like uncommitted user work without
   investigating first.
 - Platform code lives behind traits; `crates/core` must not import OS APIs.
