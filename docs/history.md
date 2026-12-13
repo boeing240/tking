@@ -584,3 +584,37 @@ the bar: before 15 distinct colors with 16 grid-glyph pixels (core
 offscreen test `overlay_solids_paint_above_glyphs` fails with the old pass
 order (`168,168,255,198` where the fill should be) and passes now. Shipped as
 `0.6.1`.
+
+M11 closed with the shell integration in place: `crates/vt-sys` wraps the
+library's OSC 133 / OSC 9 / OSC 9;4 callbacks and `cursor_at_prompt`,
+`Session` turns them into `SessionEvent`s and keeps `prompt_rows`,
+`exit_marks` and the input start, and the app paints a gutter bar per prompt
+row, shows a tray balloon for a notification or a long command, mirrors
+OSC 9;4 onto the taskbar, beeps for BEL and moves the shell's cursor on a
+click — see ADR 0018 and `docs/plans/m11.md`.
+
+Evidence (2026-12-13): `cargo test --workspace` 188 tests green (vt-sys 30,
+core 95, ui 23, app 26, pty 8, font 6), `cargo clippy --workspace
+--all-targets` clean, `cargo fmt --all -- --check` clean. The end-to-end test
+`crates/app/tests/integration.rs` spawns `powershell.exe` through ConPTY with
+the injected `-EncodedCommand` script, feeds 100 % of the pty bytes into a
+`Session` and asserts two marks — row 0 `Failed` after `cmd /c exit 7`, row 1
+`Prompt` — plus the OSC 9;9 directory; it fails on the old prompt-string
+script with `[PromptMark { row: 1, kind: Prompt }]`. On the release window
+(`PrintWindow`, 816×508) the first prompt row carries a red bar after a
+failed command and the second the neutral one, and the tab reads `jouyj`
+(the directory) instead of
+`C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe`.
+
+M11 found three shell facts worth keeping (all measured on the raw pty
+stream): Windows PowerShell 5.1 clears the screen on the first prompt of a
+session *after* writing that prompt's escape sequences, so marks in the
+prompt string are erased and `B` lands at column 0 — hence the read-line
+wrapper and `Session::prompt_rows`; the same clear drops libghostty-vt's
+per-cell semantic prompt, which is why the gutter does not read cell state;
+and a default machine's `Restricted` execution policy refuses a `.ps1`, so
+the script travels as base64 UTF-16LE on the command line. `CopyFromScreen`
+fails in this session (invalid handle), so the taskbar bar and a toast could
+not be captured, and the first key posted with `PostMessage` arrives without
+its character (one `text=None` press logged); a real keyboard, the taskbar
+and a toast stay manual checks.

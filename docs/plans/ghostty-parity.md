@@ -48,16 +48,16 @@ Legend: **no** = missing, **part** = partial, **yes** = done.
 
 | Ghostty feature | tking | Notes |
 |---|---|---|
-| Scrollback search (find bar, next/prev, highlights) | **no** | |
-| Shell integration (OSC 133): prompt marks, jump to prompt, command status, click-to-move cursor | **no** | library parses OSC 133; nothing is drawn or bound |
-| Hyperlinks (OSC 8) + Ctrl+Click open | **no** | |
-| Notifications (OSC 9/777, command finished) | **no** | |
-| Progress bar (OSC 9;4) | **no** | taskbar progress on Windows |
-| Clipboard OSC 52 with read/write policy | **no** | backlog item |
+| Scrollback search (find bar, next/prev, highlights) | **yes** | find bar overlay, incremental scan |
+| Shell integration (OSC 133): prompt marks, jump to prompt, command status, click-to-move cursor | **yes** | PowerShell integration; any shell that emits OSC 133 works |
+| Hyperlinks (OSC 8) + Ctrl+Click open | **yes** | |
+| Notifications (OSC 9/777, command finished) | **yes** | tray balloon |
+| Progress bar (OSC 9;4) | **yes** | taskbar progress on Windows |
+| Clipboard OSC 52 with read/write policy | **yes** | write allowed, read denied by default |
 | Selection extras: block selection, copy-on-select, clear-on-typing, select-all, word chars | **part** | word/line gestures and copy only |
 | Scroll-to-bottom on keystroke/output, wheel multiplier | **part** | keystroke only |
 | Mouse: hide while typing, reporting toggle, shift override | **no** | |
-| Bell / visual bell | **part** | terminal `bell` callback is wired, nothing audible/visible |
+| Bell / visual bell | **part** | `bell = audible|none` plays the system sound; no visual bell |
 
 ### Typography and graphics
 
@@ -109,25 +109,25 @@ Find bar over the scrollback with match highlight and next/prev; OSC 8
 hyperlinks with Ctrl+Click and a URL regex; OSC 52 read/write behind an
 explicit consent policy (default: write allowed, read denied).
 
-### M11 — Shell integration and notifications (`0.6.0`)
+### M11 — Shell integration and notifications (`0.7.0`)
 
 PowerShell (5.1 and 7) integration that emits OSC 133 prompt marks: jump to
 previous/next prompt, command exit status, current directory in the tab title,
 click-to-move cursor; command-finished notifications (toast) and bell; OSC 9;4
 progress in the taskbar.
 
-### M12 — Typography and graphics (`0.7.0`)
+### M12 — Typography and graphics (`0.8.0`)
 
 Ligatures and font features in the shaper, real bold/italic faces with
 synthesis fallback, font fallback list per codepoint, emoji and grapheme
 clustering, Kitty graphics protocol for images.
 
-### M13 — Configuration depth (`0.8.0`)
+### M13 — Configuration depth (`0.9.0`)
 
 Hot reload, `config-file` includes, every key as a CLI flag, custom theme files
 plus a bundled catalog, `+list-themes`/`+show-config`, light/dark auto theme.
 
-### M14 — Desktop extras (`0.9.0`)
+### M14 — Desktop extras (`0.10.0`)
 
 Background opacity/blur/image, scrollbar, window geometry persistence,
 session restore (tabs + cwd), quick terminal on a global hotkey, single

@@ -6,8 +6,10 @@ Ghostty). Windows first, with macOS and Linux planned.
 
 ## Status
 
-M0–M9 are complete: a usable Windows terminal with an installer, an
-update check, themes, a window icon, tabs and splits. See
+M0–M11 are complete: a usable Windows terminal with an installer, an
+update check, themes, a window icon, tabs and splits, scrollback search with
+links and clipboard policy, and PowerShell shell integration (prompt marks,
+command status, notifications, taskbar progress). See
 [`docs/ROADMAP.md`](docs/ROADMAP.md),
 [`docs/state.md`](docs/state.md) and the per-milestone evidence in
 [`docs/history.md`](docs/history.md).
@@ -116,6 +118,34 @@ The value is a command line; double quotes keep a path with spaces together.
 If PowerShell cannot start and no `command` is set, tking falls back to
 `cmd.exe`.
 
+## Shell integration and notifications
+
+PowerShell 5.1 and 7 start with a small integration that tells tking where
+prompts are, which command ran and how it ended. Every prompt gets a thin
+bar in the left padding — grey while it waits, red when the command that
+started there failed — and `ctrl+shift+up`/`down` jump to the previous and
+next prompt in the scrollback. The tab is named after the directory instead
+of `powershell.exe`, and a plain click inside the command line moves the
+shell's cursor to the clicked column.
+
+Programs can also talk to the window: OSC 9 / OSC 777 raise a Windows
+notification, OSC 9;4 drives the taskbar progress bar, and a command that
+ran for a while reports how it finished. BEL rings the system sound.
+
+```
+shell-integration = true            # inject the PowerShell integration
+bell = audible                      # or none
+notify-on-command-finish = unfocused # never, unfocused or always
+notify-on-command-finish-after = 5s  # shorter commands stay quiet
+desktop-notifications = true        # OSC 9 / OSC 777
+progress-style = true               # OSC 9;4 on the taskbar
+```
+
+The marks are plain OSC 133 sequences, so any shell that emits them — fish,
+zsh, bash with the Windows Terminal script — gets the bars and the jumps
+with nothing from tking. tking only injects its own script into PowerShell,
+and never when the command line already runs one of your own.
+
 ## Tabs and splits
 
 `ctrl+shift+t` opens a tab and `ctrl+shift+w` closes the focused surface: its
@@ -134,10 +164,12 @@ pane and back.
 | `ctrl+shift+enter` | toggle split zoom |
 | `ctrl+tab` / `ctrl+shift+tab` | next / previous tab |
 | `ctrl+shift+right` / `ctrl+shift+left` | next / previous tab |
+| `ctrl+shift+up` / `ctrl+shift+down` | previous / next prompt |
 | `alt+1` … `alt+8`, `alt+9` | tab N, last tab |
 
 A tab is named after the shell's OSC title (truncated to the tab width); a
-surface whose process exited shows `(exited)`. Closing a surface whose
+title that is only the shell's own executable path is ignored in favour of
+the working directory, and a surface whose process exited shows `(exited)`. Closing a surface whose
 process still runs asks first; turn that off with
 `confirm-close-surface = false`. Every action is also a `keybind` action
 under Ghostty's name, e.g. `keybind = ctrl+shift+o=new_split:right` or

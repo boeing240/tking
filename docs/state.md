@@ -8,20 +8,22 @@
 
 ## Goal
 
-M10 — Search, links, clipboard: a find bar over the scrollback with match
-highlights and next/prev, OSC 8 hyperlinks with Ctrl+Click, and OSC 52
-read/write behind a consent policy. The Ghostty gap analysis and the
-milestones after it are in `docs/plans/ghostty-parity.md`.
+M11 — Shell integration and notifications: PowerShell emits OSC 133 prompt
+marks with command status, prompt rows carry gutter bars, a click moves the
+shell's cursor, programs raise notifications, taskbar progress and BEL.
+Gap list: `docs/plans/ghostty-parity.md`.
 
 ## Now
 
-- M10 is implemented, tested and published as `0.6.0`; `0.6.1` fixes the find
-  bar, which read as translucent because grid glyphs painted over its fill.
-- Next step: pick M11 (shell integration) from `docs/ROADMAP.md`; the manual
-  pass for `ctrl+shift+f`, `Ctrl+Click` and an OSC 52 program still needs an
-  interactive desktop.
-- Last release: `v0.6.1` (2026-12-13) with `tking-0.6.1-x86_64-pc-windows-gnu.zip`,
-  `tking-setup-0.6.1.exe` and `SHA256SUMS`.
+- M11 is implemented, tested and published as `0.7.0`: ADR 0018, the plan in
+  `docs/plans/m11.md` with the measured pty stream, gutter bars, tray
+  notifications, `ITaskbarList3` progress, click-to-move and the
+  `-EncodedCommand` integration.
+- Next step: pick M12 (typography and graphics) from `docs/ROADMAP.md`; a real
+  keyboard, `ctrl+shift+up`/`down` and a toast still need an interactive
+  desktop.
+- Last release: `v0.7.0` (2026-12-13) with `tking-0.7.0-x86_64-pc-windows-gnu.zip`,
+  `tking-setup-0.7.0.exe` and `SHA256SUMS`.
 
 ## Milestones
 
@@ -39,7 +41,7 @@ One line each: the ADR holds the decision, `docs/history.md` the evidence.
 - M9 tabs and splits `0.4.0` — ADR 0014
 - Window header `0.5.0`–`0.5.2` (frameless, tabs in the caption) — ADR 0015
 - M10 search, links, clipboard `0.6.0`–`0.6.1` (overlay layer for the bar) — ADR 0017
-
+- M11 shell integration and notifications `0.7.0` — ADR 0018
 ## Pitfalls that still bite
 
 Rules about the code as it is now. The full list, including everything that
@@ -142,6 +144,26 @@ is history, is in `docs/history.md`.
 - Any new CLI flag must run after `attach_console`, or its output has no
   handle (release builds are window-subsystem).
 
+### Shell integration
+
+- Windows PowerShell 5.1 clears the screen (`ESC[2J`) on the first prompt of
+  a session *after* it wrote the marks for it, and libghostty-vt drops the
+  row's semantic prompt with the cells. Prompt rows therefore live in
+  `Session::prompt_rows` (from the OSC 133 events), not in cell state; the
+  measured stream is in `docs/plans/m11.md`. A prompt's escape sequences are
+  written before that clear and its text after, so marks in the prompt string
+  are erased and `B` lands at column 0 — the script writes them from a
+  `PSConsoleHostReadLine` wrapper instead.
+- Default Windows PowerShell 5.1 has execution policy `Restricted`: a `.ps1`
+  in `%APPDATA%` is refused, `-EncodedCommand` is not. The integration
+  travels as base64 UTF-16LE on the command line.
+- `PSConsoleHostReadLine` may not exist at load time; the wrapper is
+  installed from the first prompt, and the script otherwise writes the marks
+  from the prompt function (no `C`).
+- PowerShell and `cmd` title their window with their own exe path at startup;
+  `tab_title` ignores such a title. A prompt row whose first cell is blank is
+  skipped when painting bars, so a `cls` leaves no bars on empty rows.
+
 ### Process and verification
 
 - `cargo fmt --check && … ; echo DONE` reports success whatever the chain
@@ -149,6 +171,10 @@ is history, is in `docs/history.md`.
 - Synthetic input does not reach the window in this session (`foreground=0`,
   input desktop disconnected); drive posted `WM_*` messages or use
   `PrintWindow(hwnd, hdc, 2)` for captures. Real chords need a manual check.
+- Posted `WM_KEYDOWN` loses winit's character for the first key (one
+  `text=None` press; the harness types a leading space), and `CopyFromScreen`
+  fails with an invalid handle, so real keyboards, the taskbar and a toast
+  stay manual checks; `PrintWindow` works.
 - CI (GNU host + MinGW on `windows-latest`) cannot be exercised locally; the
   first real run is a push.
 - Release assets are immutable per tag: a changed build means a new version
@@ -162,7 +188,6 @@ is history, is in `docs/history.md`.
 
 - `docs/architecture.md` — layering, data flow, input, selection, config,
   release, renderer, threading. Read the one `##` section a task touches.
-- `docs/decisions/` — one ADR per area (0001–0016); open the one a task
-  cites, not the recent ones by habit.
+- `docs/decisions/` — one ADR per area (0001–0018); open the one a task cites.
 - `docs/history.md` — per-milestone evidence and the full pitfall archive.
 - `docs/plans/` — per-milestone plans; `ghostty-parity.md` is the gap list.

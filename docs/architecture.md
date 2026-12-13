@@ -171,11 +171,43 @@ click, because a frameless winit window answers `HTCLIENT` everywhere.
   implements the trait with Win32. `clipboard-write` defaults to `allow`,
   `clipboard-read` to `deny`; a denied request is answered `DENIED`.
 
+## Shell integration and notifications
+
+- `crates/vt-sys` wraps the library's shell-integration callbacks:
+  `semantic_prompt` (OSC 133 `A`/`B`/`C`/`D`, with the exit code, the command
+  line, and the cursor `(x, y)` and scroll offset at the moment of the mark),
+  `desktop_notification` (OSC 9 / 777), `progress` (OSC 9;4) and `reset`
+  (RIS). `Terminal::cursor_at_prompt()` reads the library's cursor state.
+- `Session` drains those callbacks into `SessionEvent`s (`Bell`, `Reset`,
+  `Notification`, `Progress`, `CommandFinished`) and keeps the shell's
+  bookkeeping: `prompt_rows` (absolute rows where `A`/`B` arrived),
+  `exit_marks` (absolute row of the input start → exit code),
+  `input_abs_row`/`input_start_col` (from `B`) and the running command
+  (from `C`, with its start time). `prompt_marks()`, `working_dir()`,
+  `cursor_at_prompt()`, `move_cursor_to()` and `jump_to_prompt()` read that
+  state; nothing in `crates/core` touches Windows.
+- The marks are session state rather than cell state on purpose: Windows
+  PowerShell clears the screen on its first prompt after sending the marks
+  for it, which erases the cells' semantic content. A marked row whose first
+  cell is blank is skipped, so a `cls` leaves no bars behind.
+- `crates/app` reacts: a gutter bar per prompt row (neutral or red), a tray
+  balloon for OSC 9 / 777 and for a command that outlived
+  `notify-on-command-finish-after`, `ITaskbarList3` progress for the focused
+  pane, `MessageBeep` for BEL, click-to-move through `Home`/arrows, and a tab
+  title that ignores a title that is only the shell's executable path.
+- `shell::inject` appends `-NoExit -EncodedCommand <base64 UTF-16LE>` with the
+  embedded PowerShell integration to a `powershell`/`pwsh` command that has
+  none of its own; the script wraps `PSConsoleHostReadLine` to emit the marks
+  after the prompt is drawn. See ADR 0018.
+
 ## Config
 
 `crates/core` parses a Ghostty-syntax subset (`font-size`,
 `window-padding-x/y`, `scrollback-lines`, `title`, `title-from-shell`,
-`confirm-close-surface`, `keybind = mods+key=action`) into a `Config`;
+`confirm-close-surface`, `shell-integration`, `desktop-notifications`,
+`progress-style`, `bell`, `notify-on-command-finish`,
+`notify-on-command-finish-after`, `keybind = mods+key=action`) into a
+`Config`;
 `crates/app` reads `%APPDATA%\tking\config`, reports bad lines on stderr, and
 applies font size, padding and scrollback at startup. Font-size bindings
 reload the font and atlas at runtime. Tab and split actions use Ghostty's
