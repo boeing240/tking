@@ -89,6 +89,9 @@
    glyph quads `(x, y, u, v, w, h, color)` in physical pixels. A cell carries
    its whole grapheme cluster (`StyledCell::cluster`) when the library joins
    one, and the run text takes the cluster instead of the base character.
+   The run builder also joins what the core splits (an emoji modifier, the
+   emoji after a ZWJ) and every glyph is placed by the grid column of the
+   cluster that produced it, so a composed cluster never shifts the row.
    Panes are
    translated into their rectangles and the window header is drawn from the
    same font and atlas. The renderer paints one layer at a time — solids then

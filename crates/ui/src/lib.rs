@@ -454,6 +454,15 @@ impl Ui {
 
                 match cell.ch {
                     Some(ch) => {
+                        if let Some(current) = run.as_mut() {
+                            if continues_cluster(&current.text, ch) {
+                                match &cell.cluster {
+                                    Some(cluster) => current.text.push_str(cluster),
+                                    None => current.text.push(ch),
+                                }
+                                continue;
+                            }
+                        }
                         let key = RunKey {
                             face: self.fonts.face_for(
                                 ch,
@@ -465,10 +474,13 @@ impl Ui {
                         };
                         let text = cell.cluster.as_deref().unwrap_or("");
                         match run.as_mut() {
-                            Some(current) if current.key == key => match text {
-                                "" => current.text.push(ch),
-                                text => current.text.push_str(text),
-                            },
+                            Some(current) if current.key == key => {
+                                current.cells.push((current.text.len() as u32, x as u16));
+                                match text {
+                                    "" => current.text.push(ch),
+                                    text => current.text.push_str(text),
+                                }
+                            }
                             _ => {
                                 self.flush_run(
                                     scene,
@@ -481,6 +493,7 @@ impl Ui {
                                 run = Some(Run {
                                     start: x as u16,
                                     key,
+                                    cells: vec![(0, x as u16)],
                                     text: match text {
                                         "" => String::from(ch),
                                         text => text.to_owned(),
@@ -490,7 +503,10 @@ impl Ui {
                         }
                     }
                     None => {
-                        self.flush_run(scene, run.take(), row_top, origin_x, &palette, overflow);
+                        // A wide cluster leaves its trailing half empty. Keep
+                        // the run open so a continuation cell after the gap
+                        // (an emoji modifier, the emoji after a ZWJ) can
+                        // still join it.
                     }
                 }
             }
@@ -935,14 +951,20 @@ impl Ui {
         }
 
         let color = if style.inverse() { bg } else { fg };
-        let mut cells = 0usize;
         for glyph in &shaped.glyphs {
+            let column = run
+                .cells
+                .iter()
+                .rev()
+                .find(|(offset, _)| *offset <= glyph.cluster)
+                .map(|(_, column)| *column as f32)
+                .unwrap_or(run.start as f32);
             match self.glyph(run.key.face, glyph.glyph_id) {
                 GlyphLookup::Quad {
                     entry,
                     color: is_color,
                 } => {
-                    let x = (start_x + cells as f32 * cell_w + glyph.x + entry.left as f32).round();
+                    let x = (origin_x + column * cell_w + glyph.x + entry.left as f32).round();
                     let y = (row_top + baseline - glyph.y - entry.top as f32).round();
                     let quad = GlyphQuad {
                         x,
@@ -962,7 +984,6 @@ impl Ui {
                 GlyphLookup::Blank => {}
                 GlyphLookup::Full => *overflow = true,
             }
-            cells += (glyph.advance / cell_w).round().max(0.0) as usize;
         }
     }
 
@@ -1041,6 +1062,29 @@ struct Run {
     start: u16,
     key: RunKey,
     text: String,
+    /// Byte offset in `text` -> grid column, one entry per cluster start.
+    /// Glyphs are placed by their source column, so a cluster the shaper
+    /// composes (a flag, a skin tone) cannot shift the rest of the row.
+    cells: Vec<(u32, u16)>,
+}
+
+fn is_emoji_modifier(ch: char) -> bool {
+    matches!(ch, '\u{1F3FB}'..='\u{1F3FF}')
+}
+
+/// Whether `ch` continues the grapheme cluster that ends `text`.
+///
+/// libghostty-vt attaches only extend characters and ZWJ to the previous cell,
+/// so an emoji modifier and the emoji after a ZWJ arrive as separate cells.
+/// The run keeps them together so the shaper can compose the cluster; glyph
+/// placement stays per cell, so a composed cluster never shifts the row.
+/// Regional indicators are left alone: a font with no flag glyph (Segoe UI
+/// Emoji) returns two letters that would draw on top of each other.
+fn continues_cluster(text: &str, ch: char) -> bool {
+    let Some(last) = text.chars().next_back() else {
+        return false;
+    };
+    is_emoji_modifier(ch) || last == '\u{200d}'
 }
 
 fn physical_padding(padding: u32, scale: f32) -> u32 {

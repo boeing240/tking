@@ -724,3 +724,26 @@ step 5's work, not a vt-sys change.
 `a_variation_selector_joins_the_base_cell`, and the ui-level
 `a_combining_mark_shapes_inside_its_base_cell` (no quad lands in the next
 cell, the atlas differs from a plain `e`).
+
+M12 step 5 joined the clusters the terminal core splits. `continues_cluster`
+extends a run when the next cell is an emoji modifier (U+1F3FB..U+1F3FF) or
+the run text ends with a ZWJ; an empty cell (the trailing half of a wide
+cluster) no longer flushes the run, so a continuation after the gap can still
+reach the base. Glyph placement changed with it: `ShapedGlyph` now carries the
+byte offset of its source cluster (from `GlyphCluster::source.start`) and
+`Run` keeps `(byte offset, column)` per cluster, so every glyph is drawn at its
+own grid column instead of at the pen's accumulated advance. A composed
+cluster therefore cannot shift the rest of the row.
+
+Measured in Segoe UI Emoji (2026-12-13): `👍🏽` shapes to one glyph (1218),
+`👩‍💻` to one glyph (1625), `❤️` to one glyph (4009) — the font composes all
+three. `🇷🇺` shapes to two glyphs (290, 293): Segoe UI Emoji has no flag
+glyph, so joining regional indicators would draw both letters on one column.
+They are deliberately left as separate cells and still read "R U".
+
+The core gives `👍🏽` four columns (base 2, modifier 2), so the composed
+two-cell glyph leaves the modifier's two columns blank; the cursor sits after
+them, so text and cursor agree. In the window `caps-graphemes/zoom.png` shows
+one skin-toned thumbs up, one woman-technologist and no stray swatch. Tests:
+`an_emoji_cluster_does_not_shift_the_row` (one colour quad, the following
+letter stays on the core's column 5), plus the whole suite and clippy.

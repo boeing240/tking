@@ -27,6 +27,8 @@ pub type FeatureOverride = ([u8; 4], u16);
 pub struct ShapedGlyph {
     /// Glyph id inside the font.
     pub glyph_id: u16,
+    /// Byte offset of the cluster that produced this glyph.
+    pub cluster: u32,
     /// Horizontal offset from the pen position.
     pub x: f32,
     /// Vertical offset from the baseline, positive upwards.
@@ -98,6 +100,7 @@ impl Shaper {
             for glyph in cluster.glyphs {
                 shaped.glyphs.push(ShapedGlyph {
                     glyph_id: glyph.id,
+                    cluster: cluster.source.start,
                     x: glyph.x,
                     y: glyph.y,
                     advance: glyph.advance,

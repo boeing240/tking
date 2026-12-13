@@ -267,6 +267,34 @@ fn a_combining_mark_shapes_inside_its_base_cell() {
 }
 
 #[test]
+fn an_emoji_cluster_does_not_shift_the_row() {
+    if tking_font::FontDatabase::new()
+        .resolve(&["Segoe UI Emoji"])
+        .is_none()
+    {
+        return;
+    }
+    let build = |text: &str| {
+        let mut ui = ui();
+        let mut session = Session::new(20, 4).expect("session");
+        session.feed(text.as_bytes());
+        let scene = ui.build(&mut session, 200, 100).expect("scene");
+        let xs: Vec<f32> = scene.glyphs.iter().map(|quad| quad.x).collect();
+        (xs, scene.color_glyphs.len())
+    };
+    let (plain, _) = build("aa");
+    let cell = plain[1] - plain[0];
+    let (joined, colors) = build("a\u{1F44D}\u{1F3FD}a");
+    assert_eq!(colors, 1, "the skin tone folds into the base glyph");
+    assert_eq!(joined.len(), 2, "two mask glyphs around the emoji");
+    assert_eq!(
+        joined[1] - joined[0],
+        5.0 * cell,
+        "the row keeps the core's columns"
+    );
+}
+
+#[test]
 fn bold_text_draws_one_quad_per_glyph() {
     let mut ui = ui();
     let mut session = Session::new(20, 4).expect("session");
