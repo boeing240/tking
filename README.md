@@ -141,7 +141,40 @@ surface whose process exited shows `(exited)`. Closing a surface whose
 process still runs asks first; turn that off with
 `confirm-close-surface = false`. Every action is also a `keybind` action
 under Ghostty's name, e.g. `keybind = ctrl+shift+o=new_split:right` or
-`keybind = alt+shift+right=resize_split:right,10`.
+`keybind = alt+shift+right=resize_split:right,10`. Search actions are
+`search`, `navigate_search:next|previous` and `end_search`.
+
+## Search, links and clipboard
+
+`ctrl+shift+f` opens the find bar in the top-right of the focused pane and
+focuses it; it never resizes the grid. Typing searches the scrollback and
+the screen incrementally — the counter reads `…` while a large history is
+still being scanned — and every match is highlighted, with the selected one
+boxed. `Enter` steps toward older matches, `Shift+Enter` toward newer ones,
+and `Escape` closes the bar and drops the highlights. A click in the pane
+moves typing back to the shell and leaves the bar open; `ctrl+shift+f`
+focuses it again.
+
+| Keys | Action |
+|---|---|
+| `ctrl+shift+f` | open, close or focus the find bar |
+| `ctrl+shift+g` / `ctrl+shift+p` | next / previous match |
+| `enter` / `shift+enter` in the bar | next / previous match |
+| `escape` in the bar | close the bar |
+
+`Ctrl+Click` on an OSC 8 hyperlink opens it in the default browser, and the
+same works for a plain `https://…`, `http://…` or `mailto:…` printed as
+text. The pointer becomes a hand over a link while Ctrl is held. Only those
+three schemes are ever opened: anything else in terminal output is ignored.
+
+Programs may write the clipboard with OSC 52 by default; reading it is
+denied unless the config allows it. A denied request is answered `DENIED`,
+so the program knows.
+
+```
+clipboard-write = allow   # or deny
+clipboard-read = deny     # or allow
+```
 
 ## Layout
 

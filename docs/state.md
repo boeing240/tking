@@ -15,10 +15,10 @@ milestones after it are in `docs/plans/ghostty-parity.md`.
 
 ## Now
 
-- In progress: M10 — `docs/plans/m10.md` is written, implementation not
-  started.
-- Next step: implement M10 phase 1 (`vt-sys` search, hyperlink and clipboard
-  primitives), then core, app, ui, docs and the `0.5.0` release.
+- M10 is implemented and verified in tests and on the real window; the
+  `0.6.0` release is the remaining step.
+- Next step: push `v0.6.0` and check the release workflow publishes the
+  assets; then pick M11 (shell integration) from `docs/ROADMAP.md`.
 - Last release: `v0.5.2` (2026-12-13), tag `7fa09bb` on the remote.
 
 ## Milestones
@@ -36,6 +36,7 @@ One line each: the ADR holds the decision, `docs/history.md` the evidence.
 - M8 window identity `0.3.0` (icon, title, rounded corners) — ADR 0012
 - M9 tabs and splits `0.4.0` — ADR 0014
 - Window header `0.5.0`–`0.5.2` (frameless, tabs in the caption) — ADR 0015
+- M10 search, links, clipboard `0.6.0` — ADR 0017
 
 ## Pitfalls that still bite
 
@@ -79,6 +80,25 @@ is history, is in `docs/history.md`.
   (~20 ms per frame under RDP). See ADR 0013.
 - `GlyphAtlas` coordinates are only valid for the generation that produced
   them; `Ui` bumps `atlas_generation` on insert, clear and DPI change.
+
+### Search, links and clipboard
+
+- `Search` is bound to its terminal: create it, set the needle, feed and tick
+  on the UI thread only; a `GhosttySelection` from `SELECTED_MATCH` or
+  `VIEWPORT_MATCHES` dies on the next mutating terminal call, so it is
+  converted to viewport coordinates immediately.
+- `search_set` touches the terminal, so it must not run while a render borrow
+  of the session is alive; `Session::feed` refreshes the search itself.
+- Clipboard callbacks run inside `vt_write`: they must reply exactly once
+  before returning and must never call back into the terminal. `OpenClipboard`
+  can fail while another process holds it — that maps to `BUSY`.
+- OSC 8 URIs and plain URLs are untrusted: cap the length, decode lossily and
+  check the scheme (`http`, `https`, `mailto`) before `ShellExecuteW`.
+- `Ui::find_bar_layout` is the single source of the bar's geometry and
+  `FindBarLayout::hit` its hit-test; the bar is an overlay and must never
+  resize the grid.
+- Posted `WM_KEYDOWN` messages do not carry winit's modifier state, so a
+  synthetic chord arrives as plain text; real chords still need a manual pass.
 
 ### Input and vt
 

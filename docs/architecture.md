@@ -124,6 +124,9 @@ click, because a frameless winit window answers `HTCLIENT` everywhere.
 - Paste reads the clipboard in `crates/app` and goes through
   `ghostty_terminal_paste`, which applies bracketed paste and refuses text
   that could inject commands unless the caller allows it.
+- The find bar, when focused, takes bare printable text, `Backspace`,
+  `Enter`/`Shift+Enter` and `Escape` before the binding table; every chord
+  with ctrl, alt or super still goes through bindings to the program.
 
 ## Selection and scrollback
 
@@ -138,6 +141,33 @@ click, because a frameless winit window answers `HTCLIENT` everywhere.
 - The wheel, `Shift+PageUp/PageDown` and `Ctrl+Shift+Home/End` move the
   viewport with `ghostty_terminal_scroll_viewport`; input returns it to the
   active area.
+
+## Search, links and clipboard
+
+- `crates/vt-sys::search::Search` wraps `GhosttySearch`. `Session` owns one
+  and exposes `search_set` (needle + one feed), `search_step` (up to N ticks,
+  feeding when the library asks), `search_progress`, `search_navigate` and
+  `search_clear`. The app spends at most 2 ms per frame on `search_step` and
+  keeps asking the loop back with `WaitUntil` while the status is not
+  `COMPLETE`, so a 10k-line scrollback is scanned over several frames.
+- `Session::search_cells` turns `VIEWPORT_MATCHES` and the selected match
+  into a `Vec<u8>` of 0/1/2 per viewport cell; the scene builder swaps the
+  selection colors for 1 and 2 and boxes the selected run in the cursor
+  color. The selected match is captured as viewport coordinates right after
+  a selection or a feed, because a `GhosttySelection` snapshot dies on the
+  next mutating terminal call.
+- `ui::frame::find_bar_layout` owns the bar's geometry (360 × 30 logical px,
+  inset 8 px in the top-right of the focused pane) and `hit` is the one
+  hit-test for clicks. The bar is an overlay: it never resizes the grid, and
+  it is drawn after the pane loop.
+- Links: `Session::hyperlink_at` reads `HAS_HYPERLINK` and
+  `ghostty_grid_ref_hyperlink_uri` (capped at 2 KiB) first, then scans the
+  row with `core::links::url_at`. Only `http`, `https` and `mailto` pass
+  `core::links::openable`; the app checks again before `ShellExecuteW`, and
+  the pointer becomes a hand while Ctrl is held over a link.
+- OSC 52: `core::clipboard::{Clipboard, ClipboardPolicy}` decide, the app
+  implements the trait with Win32. `clipboard-write` defaults to `allow`,
+  `clipboard-read` to `deny`; a denied request is answered `DENIED`.
 
 ## Config
 
