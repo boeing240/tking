@@ -197,6 +197,51 @@ fn an_emoji_lands_in_the_colour_atlas() {
 }
 
 #[test]
+fn a_ligature_family_joins_the_arrow_in_the_scene() {
+    if tking_font::FontDatabase::new()
+        .resolve(&["Cascadia Code"])
+        .is_none()
+    {
+        return;
+    }
+    let families = vec!["Cascadia Code".to_owned()];
+    let mut ligatures = Ui::new(UiConfig {
+        font_families: families.clone(),
+        ..Default::default()
+    })
+    .expect("ui");
+    let mut plain = Ui::new(UiConfig {
+        font_families: families,
+        font_features: vec![tking_core::FontFeature {
+            tag: *b"calt",
+            value: 0,
+        }],
+        ..Default::default()
+    })
+    .expect("ui");
+
+    let quads = |ui: &mut Ui| {
+        let mut session = Session::new(20, 4).expect("session");
+        session.feed(b"\x1b[?25l->");
+        let scene = ui.build(&mut session, 200, 100).expect("scene");
+        let mut sources: Vec<(u32, u32)> = scene
+            .glyphs
+            .iter()
+            .map(|quad| (quad.u as u32, quad.v as u32))
+            .collect();
+        sources.sort_unstable();
+        sources
+    };
+    assert_eq!(quads(&mut ligatures).len(), 2, "one quad per cell");
+    assert_eq!(quads(&mut plain).len(), 2, "one quad per cell");
+    assert_ne!(
+        ligatures.atlas().pixels(),
+        plain.atlas().pixels(),
+        "font-feature = -calt must rasterize different glyphs"
+    );
+}
+
+#[test]
 fn bold_text_draws_one_quad_per_glyph() {
     let mut ui = ui();
     let mut session = Session::new(20, 4).expect("session");

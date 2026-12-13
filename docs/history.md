@@ -679,3 +679,24 @@ the demo text has to reach the pty as UTF-8: PowerShell 5.1 writing
 `Write-Host '😀'` emits CP866, which the terminal decodes as Cyrillic
 (`😀` arrives as `ЁЯША`), and a `.ps1` without a BOM is read as ANSI, so
 `[Console]::OutputEncoding = UTF8` must live in a BOM-prefixed script.
+
+M12 step 3 wired ligatures: `Shaper` now applies `liga`, `calt` and `clig`
+(the programming-font ligatures live in `calt`), `Shaper::with_overrides`
+starts from those defaults and applies each `font-feature` entry, and
+`crates/core` parses `font-feature = -calt, +ss01` into
+`FontFeature { tag, value }` with repeated lines appending.
+
+Evidence (2026-12-13): the release window with `font-family = Cascadia Code`
+draws `->`, `=>`, `!=`, `<=`, `>=`, `<-`, `|>` as joined arrows and
+operators, and the same config with `font-feature = -calt` draws the plain
+pairs. Tests: `a_ligature_family_replaces_the_arrow_pair` (the arrow pair is
+not `[hyphen, greater]`), `turning_calt_off_restores_the_plain_pair`, and the
+ui-level `a_ligature_family_joins_the_arrow_in_the_scene` (the two atlases
+differ with `-calt`); `cargo test --workspace` green, clippy and fmt clean.
+
+One measurement changed the plan: shaping `->` still yields **two** glyphs,
+which first read as "no ligature". Comparing against the single characters
+settled it — `-` is glyph 765 and `>` is 909, while `->` gives 842 + 1437,
+because Cascadia Code implements its ligatures as a substituted glyph per
+cell. A monospaced ligature keeps the grid, so two glyphs is the correct
+result and the run builder needs no change for this case.

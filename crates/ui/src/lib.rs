@@ -17,10 +17,10 @@ pub use scene::{GlyphQuad, Scene, SolidQuad};
 
 use frame::{CLOSE_INSET, CLOSE_SIZE, TAB_RADIUS, TAB_TEXT_INSET, scaled};
 
-use tking_core::{PaneId, PromptMarkKind, Rect, Session};
+use tking_core::{FontFeature, PaneId, PromptMarkKind, Rect, Session};
 use tking_font::{
-    AtlasEntry, CellMetrics, FamilySet, FontDatabase, FontError, FontStack, FontStyle, GlyphAtlas,
-    GlyphContent, GlyphImage, GlyphKey, Rasterizer, Shaper,
+    AtlasEntry, CellMetrics, FamilySet, FeatureOverride, FontDatabase, FontError, FontStack,
+    FontStyle, GlyphAtlas, GlyphContent, GlyphImage, GlyphKey, Rasterizer, Shaper,
 };
 use tking_vt_sys::{
     CursorStyle, Error as VtError, GhosttySgrUnderline, Rgb, Style, StyleColor, StyledCell,
@@ -79,6 +79,8 @@ pub struct UiConfig {
     pub font_family_italic: Option<String>,
     /// Family for bold-italic cells; `None` keeps [`UiConfig::font_families`].
     pub font_family_bold_italic: Option<String>,
+    /// OpenType features applied on top of the built-in defaults.
+    pub font_features: Vec<FontFeature>,
     /// Background of selected cells; `None` swaps the cell colors instead.
     pub selection_background: Option<Rgb>,
     /// Foreground of selected default-colored cells.
@@ -104,6 +106,7 @@ impl Default for UiConfig {
             font_family_bold: None,
             font_family_italic: None,
             font_family_bold_italic: None,
+            font_features: Vec::new(),
             selection_background: None,
             selection_foreground: None,
             atlas_size: 1024,
@@ -166,12 +169,17 @@ impl Ui {
             }
         })?;
         let cell = fonts.cell_metrics();
+        let features: Vec<FeatureOverride> = config
+            .font_features
+            .iter()
+            .map(|feature| (feature.tag, feature.value))
+            .collect();
         Ok(Ui {
             db,
             families,
             fonts,
             cell,
-            shaper: Shaper::new(),
+            shaper: Shaper::with_overrides(&features),
             rasterizer: Rasterizer::new(),
             atlas: GlyphAtlas::new(config.atlas_size, config.atlas_size),
             color_atlas: GlyphAtlas::new_rgba(config.atlas_size, config.atlas_size),

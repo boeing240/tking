@@ -20,7 +20,7 @@ pub use atlas::{AtlasEntry, GlyphAtlas, GlyphKey};
 pub use discovery::{DEFAULT_FAMILIES, FALLBACK_FAMILIES, FaceId, FaceStyle, FontDatabase};
 pub use metrics::CellMetrics;
 pub use raster::{GlyphContent, GlyphImage, Rasterizer, Synthesis};
-pub use shape::{ShapedGlyph, ShapedText, Shaper};
+pub use shape::{FeatureOverride, ShapedGlyph, ShapedText, Shaper, default_features};
 pub use stack::{FamilySet, FontStack, FontStyle};
 
 /// Why a font could not be loaded or measured.

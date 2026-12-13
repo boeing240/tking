@@ -63,6 +63,7 @@ font-family = Cascadia Mono, Consolas   # tried in order; defaults when missing
 font-family-bold = Cascadia Code       # optional per-style overrides
 font-family-italic = Cascadia Code
 font-family-bold-italic = Cascadia Code
+font-feature = -calt           # liga/calt/clig are on; -tag turns one off
 font-size = 16
 window-padding-x = 8
 window-padding-y = 8
@@ -76,7 +77,9 @@ Individual colors override the theme: `background`, `foreground`,
 `font-family` line takes a comma-separated list and repeated lines append to
 it; the terminal uses the first installed family, and a codepoint that family
 lacks falls through the rest of the list. A family with no bold or italic
-face gets a synthesized one. The
+face gets a synthesized one. `font-feature` sets OpenType features on top of
+the built-in `liga`, `calt` and `clig`: `-calt` turns ligatures off, `+ss01`
+turns a stylistic set on, `zero=2` passes a value. The
 window frame takes the theme colors too: border and header, with rounded
 corners on Windows 11. Changes apply at startup.
 

@@ -146,6 +146,56 @@ fn a_colour_glyph_comes_back_as_rgba() {
     );
 }
 
+#[test]
+fn a_ligature_family_replaces_the_arrow_pair() {
+    let db = FontDatabase::new();
+    let Some(face) = db.resolve(&["Cascadia Code"]) else {
+        return;
+    };
+    let font = Font::from_database(&db, face, 16.0).expect("load the font");
+    let mut shaper = Shaper::new();
+    let hyphen = shaper.shape(&font, "-").glyphs[0].glyph_id;
+    let greater = shaper.shape(&font, ">").glyphs[0].glyph_id;
+    let arrow: Vec<u16> = shaper
+        .shape(&font, "->")
+        .glyphs
+        .iter()
+        .map(|glyph| glyph.glyph_id)
+        .collect();
+
+    assert_ne!(
+        arrow,
+        vec![hyphen, greater],
+        "calt must replace the plain hyphen and greater-than"
+    );
+    assert_eq!(
+        arrow.len(),
+        2,
+        "a monospaced ligature keeps one glyph per cell"
+    );
+}
+
+#[test]
+fn turning_calt_off_restores_the_plain_pair() {
+    let db = FontDatabase::new();
+    let Some(face) = db.resolve(&["Cascadia Code"]) else {
+        return;
+    };
+    let font = Font::from_database(&db, face, 16.0).expect("load the font");
+    let mut shaper = Shaper::new();
+    let hyphen = shaper.shape(&font, "-").glyphs[0].glyph_id;
+    let greater = shaper.shape(&font, ">").glyphs[0].glyph_id;
+
+    let mut plain = Shaper::with_overrides(&[(*b"calt", 0)]);
+    let arrow: Vec<u16> = plain
+        .shape(&font, "->")
+        .glyphs
+        .iter()
+        .map(|glyph| glyph.glyph_id)
+        .collect();
+    assert_eq!(arrow, vec![hyphen, greater]);
+}
+
 fn ink_lean(image: &tking_font::GlyphImage) -> f32 {
     let width = image.width as usize;
     let half = image.height as usize / 2;

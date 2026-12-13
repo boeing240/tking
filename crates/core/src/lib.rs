@@ -17,7 +17,9 @@ pub mod theme;
 pub mod update;
 
 pub use clipboard::{Access, Clipboard, ClipboardPolicy};
-pub use config::{Action, Binding, Config, ConfigError, NotifyPolicy, SearchDirection};
+pub use config::{
+    Action, Binding, Config, ConfigError, FontFeature, NotifyPolicy, SearchDirection,
+};
 pub use input::KeyInput;
 pub use layout::{CloseEffect, PaneId, Rect, SplitAxis, SplitDirection, SplitTree, Tab, Workspace};
 pub use pty::{CommandSpec, Pty, PtySize, PtySystem};

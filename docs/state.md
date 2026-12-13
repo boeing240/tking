@@ -15,16 +15,17 @@ and grapheme clusters, Kitty graphics. Plan: `docs/plans/m12.md`. Gap list:
 
 ## Now
 
-- M11 shipped as `0.7.1` (ADR 0018); the `0.7.0` release run failed on the
-  new end-to-end test, so the fix went out under a new tag.
-- M12 steps 1–2 done: `FontStack` loads four styles per configured family
-  plus a fallback chain, caches codepoint to face and synthesizes a missing
-  bold (embolden) or italic (12° shear) face; the atlas is keyed by
-  `(face, glyph)`, colour glyphs go to an RGBA atlas with its own pixel
-  shader, and `font-family` is a comma-separated list with per-style
-  overrides. Verified in the window: bold/italic faces and colour emoji.
-- Next step: M12 step 3 — ligatures (run integrity across wide trailing cells,
-  pen advance from shaped advances, `font-feature`).
+- M11 shipped as `0.7.1` (ADR 0018).
+- M12 steps 1–3 done: `FontStack` loads four styles per family plus a
+  fallback chain, caches codepoint to face and synthesizes a missing bold
+  (embolden) or italic (12° shear) face; the atlas is keyed by
+  `(face, glyph)`, colour glyphs go to an RGBA atlas with its own shader, and
+  `font-family`/`font-feature` are configurable (`-calt` turns ligatures
+  off). Verified in the window: bold/italic faces, colour emoji, joined
+  arrows with Cascadia Code.
+- Next step: M12 step 4 — grapheme clusters from the row-cells API
+  (`GRAPHEMES_LEN`/`GRAPHEMES_BUF`) so a ZWJ emoji or a combining mark stays
+  in one cell.
 - Last release: `v0.7.1` (2026-12-13), release run green.
 
 ## Milestones

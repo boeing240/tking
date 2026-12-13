@@ -234,6 +234,7 @@ impl State {
             font_family_bold: config.font_family_bold.clone(),
             font_family_italic: config.font_family_italic.clone(),
             font_family_bold_italic: config.font_family_bold_italic.clone(),
+            font_features: config.font_features.clone(),
             selection_background: Some(config.theme.selection_background),
             selection_foreground: Some(config.theme.selection_foreground),
             background: config.theme.background,

@@ -65,7 +65,10 @@
   regular face of the first family.
 - `Shaper` and `Rasterizer` hold the reusable `swash` contexts; keep one of
   each per thread. Shaping is one run at the font's size, always inside one
-  face; itemization by script/direction belongs to the row renderer.
+  face; itemization by script/direction belongs to the row renderer. The
+  shaper turns `liga`, `calt` and `clig` on by default and applies whatever
+  `font-feature` adds; a monospaced ligature is usually a pair of substituted
+  glyphs, one per cell, not one wide glyph.
 - `GlyphAtlas` packs 8-bit alpha masks with shelf packing and 1 px padding;
   entries are keyed by `GlyphKey { face, glyph }`, so the same glyph id from
   two faces never shares a slot. One atlas belongs to one stack at one size.

@@ -108,6 +108,8 @@ pub struct Config {
     pub font_family_italic: Option<String>,
     /// Family for bold-italic cells; `None` keeps `font_families`.
     pub font_family_bold_italic: Option<String>,
+    /// OpenType features applied on top of the built-in defaults.
+    pub font_features: Vec<FontFeature>,
     /// The window title; the running program replaces it only when
     /// `title_from_shell` is set.
     pub title: String,
@@ -157,6 +159,7 @@ impl Default for Config {
             font_family_bold: None,
             font_family_italic: None,
             font_family_bold_italic: None,
+            font_features: Vec::new(),
             title: DEFAULT_TITLE.to_owned(),
             title_from_shell: false,
             command: None,
@@ -205,85 +208,87 @@ impl Config {
             };
             let name = name.trim();
             let value = value.trim();
-            let result = match name {
-                "font-size" => parse_font_size(value).map(|size| config.font_size = size),
-                "font-family" => {
-                    parse_font_families(value).map(|names| config.font_families.extend(names))
-                }
-                "font-family-bold" => {
-                    parse_family(value).map(|name| config.font_family_bold = Some(name))
-                }
-                "font-family-italic" => {
-                    parse_family(value).map(|name| config.font_family_italic = Some(name))
-                }
-                "font-family-bold-italic" => {
-                    parse_family(value).map(|name| config.font_family_bold_italic = Some(name))
-                }
-                "title" => parse_title(value).map(|title| config.title = title),
-                "title-from-shell" => {
-                    parse_bool(value).map(|follow| config.title_from_shell = follow)
-                }
-                "command" => parse_command(value).map(|spec| config.command = Some(spec)),
-                "window-padding-x" | "window-padding-y" => {
-                    parse_padding(value).map(|padding| config.padding = padding)
-                }
-                "scrollback-lines" => {
-                    parse_count(value).map(|lines| config.scrollback_lines = lines)
-                }
-                "update-check" => parse_bool(value).map(|check| config.update_check = check),
-                "update-url" => parse_url(value).map(|url| config.update_url = url),
-                "theme" => {
-                    if theme::builtin(value).is_some() {
-                        theme_name = Some(value.to_owned());
-                        Ok(())
-                    } else {
-                        Err(format!(
-                            "unknown theme `{value}`; one of {}",
-                            theme::THEME_NAMES.join(", ")
-                        ))
+            let result =
+                match name {
+                    "font-size" => parse_font_size(value).map(|size| config.font_size = size),
+                    "font-family" => {
+                        parse_font_families(value).map(|names| config.font_families.extend(names))
                     }
-                }
-                "background" => color(value).map(|c| colors.push(ColorOverride::Background(c))),
-                "foreground" => color(value).map(|c| colors.push(ColorOverride::Foreground(c))),
-                "cursor-color" => color(value).map(|c| colors.push(ColorOverride::Cursor(c))),
-                "selection-background" => {
-                    color(value).map(|c| colors.push(ColorOverride::SelectionBackground(c)))
-                }
-                "selection-foreground" => {
-                    color(value).map(|c| colors.push(ColorOverride::SelectionForeground(c)))
-                }
-                "palette" => parse_palette_entry(value).map(|entry| palette.push(entry)),
-                "cursor-style" => {
-                    parse_cursor_style(value).map(|style| config.cursor_style = style)
-                }
-                "cursor-blink" => parse_bool(value).map(|blink| config.cursor_blink = blink),
-                "confirm-close-surface" => {
-                    parse_bool(value).map(|confirm| config.confirm_close_surface = confirm)
-                }
-                "clipboard-read" => {
-                    parse_access(value).map(|access| config.clipboard_read = access)
-                }
-                "clipboard-write" => {
-                    parse_access(value).map(|access| config.clipboard_write = access)
-                }
-                "shell-integration" => {
-                    parse_bool(value).map(|enabled| config.shell_integration = enabled)
-                }
-                "desktop-notifications" => {
-                    parse_bool(value).map(|enabled| config.desktop_notifications = enabled)
-                }
-                "progress-style" => {
-                    parse_bool(value).map(|enabled| config.progress_style = enabled)
-                }
-                "bell" => parse_bell(value).map(|audible| config.bell = audible),
-                "notify-on-command-finish" => parse_notify_policy(value)
-                    .map(|policy| config.notify_on_command_finish = policy),
-                "notify-on-command-finish-after" => {
-                    parse_duration(value).map(|after| config.notify_on_command_finish_after = after)
-                }
-                "keybind" => apply_keybind(&mut config, value),
-                _ => Err(format!("unknown setting `{name}`")),
-            };
+                    "font-family-bold" => {
+                        parse_family(value).map(|name| config.font_family_bold = Some(name))
+                    }
+                    "font-family-italic" => {
+                        parse_family(value).map(|name| config.font_family_italic = Some(name))
+                    }
+                    "font-family-bold-italic" => {
+                        parse_family(value).map(|name| config.font_family_bold_italic = Some(name))
+                    }
+                    "font-feature" => parse_font_features(value)
+                        .map(|features| config.font_features.extend(features)),
+                    "title" => parse_title(value).map(|title| config.title = title),
+                    "title-from-shell" => {
+                        parse_bool(value).map(|follow| config.title_from_shell = follow)
+                    }
+                    "command" => parse_command(value).map(|spec| config.command = Some(spec)),
+                    "window-padding-x" | "window-padding-y" => {
+                        parse_padding(value).map(|padding| config.padding = padding)
+                    }
+                    "scrollback-lines" => {
+                        parse_count(value).map(|lines| config.scrollback_lines = lines)
+                    }
+                    "update-check" => parse_bool(value).map(|check| config.update_check = check),
+                    "update-url" => parse_url(value).map(|url| config.update_url = url),
+                    "theme" => {
+                        if theme::builtin(value).is_some() {
+                            theme_name = Some(value.to_owned());
+                            Ok(())
+                        } else {
+                            Err(format!(
+                                "unknown theme `{value}`; one of {}",
+                                theme::THEME_NAMES.join(", ")
+                            ))
+                        }
+                    }
+                    "background" => color(value).map(|c| colors.push(ColorOverride::Background(c))),
+                    "foreground" => color(value).map(|c| colors.push(ColorOverride::Foreground(c))),
+                    "cursor-color" => color(value).map(|c| colors.push(ColorOverride::Cursor(c))),
+                    "selection-background" => {
+                        color(value).map(|c| colors.push(ColorOverride::SelectionBackground(c)))
+                    }
+                    "selection-foreground" => {
+                        color(value).map(|c| colors.push(ColorOverride::SelectionForeground(c)))
+                    }
+                    "palette" => parse_palette_entry(value).map(|entry| palette.push(entry)),
+                    "cursor-style" => {
+                        parse_cursor_style(value).map(|style| config.cursor_style = style)
+                    }
+                    "cursor-blink" => parse_bool(value).map(|blink| config.cursor_blink = blink),
+                    "confirm-close-surface" => {
+                        parse_bool(value).map(|confirm| config.confirm_close_surface = confirm)
+                    }
+                    "clipboard-read" => {
+                        parse_access(value).map(|access| config.clipboard_read = access)
+                    }
+                    "clipboard-write" => {
+                        parse_access(value).map(|access| config.clipboard_write = access)
+                    }
+                    "shell-integration" => {
+                        parse_bool(value).map(|enabled| config.shell_integration = enabled)
+                    }
+                    "desktop-notifications" => {
+                        parse_bool(value).map(|enabled| config.desktop_notifications = enabled)
+                    }
+                    "progress-style" => {
+                        parse_bool(value).map(|enabled| config.progress_style = enabled)
+                    }
+                    "bell" => parse_bell(value).map(|audible| config.bell = audible),
+                    "notify-on-command-finish" => parse_notify_policy(value)
+                        .map(|policy| config.notify_on_command_finish = policy),
+                    "notify-on-command-finish-after" => parse_duration(value)
+                        .map(|after| config.notify_on_command_finish_after = after),
+                    "keybind" => apply_keybind(&mut config, value),
+                    _ => Err(format!("unknown setting `{name}`")),
+                };
             if let Err(message) = result {
                 errors.push(ConfigError { line, message });
             }
@@ -356,6 +361,52 @@ fn parse_family(value: &str) -> Result<String, String> {
         Err("a font family key needs a family name".to_owned())
     } else {
         Ok(name.to_owned())
+    }
+}
+
+/// One OpenType feature setting: a four-byte tag and its value.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FontFeature {
+    /// The feature tag, for example `b"calt"`.
+    pub tag: [u8; 4],
+    /// `1` turns the feature on, `0` off; other values are feature-specific.
+    pub value: u16,
+}
+
+fn parse_font_features(value: &str) -> Result<Vec<FontFeature>, String> {
+    let mut features = Vec::new();
+    for part in value.split(',') {
+        let part = part.trim();
+        if part.is_empty() {
+            continue;
+        }
+        let (name, value) = match part.strip_prefix('-') {
+            Some(name) => (name, 0),
+            None => {
+                let name = part.strip_prefix('+').unwrap_or(part);
+                match name.split_once('=') {
+                    Some((name, raw)) => (
+                        name,
+                        raw.parse::<u16>()
+                            .map_err(|_| format!("`{raw}` is not a feature value"))?,
+                    ),
+                    None => (name, 1),
+                }
+            }
+        };
+        let bytes = name.as_bytes();
+        if bytes.len() != 4 || !name.is_ascii() {
+            return Err(format!("`{name}` is not a four-letter feature tag"));
+        }
+        features.push(FontFeature {
+            tag: [bytes[0], bytes[1], bytes[2], bytes[3]],
+            value,
+        });
+    }
+    if features.is_empty() {
+        Err("`font-feature` needs a feature tag".to_owned())
+    } else {
+        Ok(features)
     }
 }
 
@@ -936,6 +987,38 @@ keybind = shift+page_up=scroll_lines:-10
             config.action_for(GhosttyKey::PageUp, GHOSTTY_MODS_SHIFT),
             Some(Action::ScrollLines(-10))
         );
+    }
+
+    #[test]
+    fn font_features_parse_tags_and_values() {
+        let text = "\
+font-feature = -calt, +ss01\nfont-feature = zero=2\n";
+        let (config, errors) = Config::parse(text);
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(
+            config.font_features,
+            [
+                FontFeature {
+                    tag: *b"calt",
+                    value: 0
+                },
+                FontFeature {
+                    tag: *b"ss01",
+                    value: 1
+                },
+                FontFeature {
+                    tag: *b"zero",
+                    value: 2
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn a_bad_font_feature_is_reported() {
+        let (config, errors) = Config::parse("font-feature = toolong\nfont-feature = ,\n");
+        assert_eq!(errors.len(), 2, "{errors:?}");
+        assert!(config.font_features.is_empty());
     }
 
     #[test]

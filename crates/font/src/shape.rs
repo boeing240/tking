@@ -1,8 +1,26 @@
 //! Text shaping through swash.
 
+use swash::Setting;
 use swash::shape::ShapeContext;
 
 use crate::Font;
+
+/// Features a shaper turns on unless the config says otherwise.
+///
+/// `calt` is what most programming fonts use for their arrow and operator
+/// ligatures; `liga` and `clig` cover the rest.
+pub fn default_features() -> Vec<Setting<u16>> {
+    [*b"liga", *b"calt", *b"clig"]
+        .iter()
+        .map(|tag| Setting {
+            tag: u32::from_be_bytes(*tag),
+            value: 1,
+        })
+        .collect()
+}
+
+/// A feature the config sets: tag and value.
+pub type FeatureOverride = ([u8; 4], u16);
 
 /// One positioned glyph produced by shaping.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -29,13 +47,33 @@ pub struct ShapedText {
 /// Reusable shaping state; keep one per thread.
 pub struct Shaper {
     context: ShapeContext,
+    features: Vec<Setting<u16>>,
 }
 
 impl Shaper {
     pub fn new() -> Shaper {
+        Shaper::with_features(default_features())
+    }
+
+    /// A shaper that applies `features` on top of the font's own tables.
+    pub fn with_features(features: Vec<Setting<u16>>) -> Shaper {
         Shaper {
             context: ShapeContext::new(),
+            features,
         }
+    }
+
+    /// The default features with each override applied by tag.
+    pub fn with_overrides(overrides: &[FeatureOverride]) -> Shaper {
+        let mut features = default_features();
+        for (tag, value) in overrides {
+            let tag = u32::from_be_bytes(*tag);
+            match features.iter_mut().find(|feature| feature.tag == tag) {
+                Some(feature) => feature.value = *value,
+                None => features.push(Setting { tag, value: *value }),
+            }
+        }
+        Shaper::with_features(features)
     }
 
     /// Shape `text` with `font`.
@@ -47,7 +85,12 @@ impl Shaper {
             return ShapedText::default();
         };
 
-        let mut shaper = self.context.builder(font_ref).size(font.size()).build();
+        let mut shaper = self
+            .context
+            .builder(font_ref)
+            .size(font.size())
+            .features(self.features.iter().copied())
+            .build();
         shaper.add_str(text);
 
         let mut shaped = ShapedText::default();
