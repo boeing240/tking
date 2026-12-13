@@ -38,11 +38,18 @@ A portable `tking-<version>-x86_64-pc-windows-gnu.zip` with `tking.exe` and
 ## Command line
 
 ```
-tking                 open the terminal
-tking --check-update  ask the update endpoint for a newer release
-tking --version       print the version
-tking --help          print usage
+tking [--config-file=PATH] [--KEY=VALUE ...]   open the terminal
+tking --check-update    ask the update endpoint for a newer release
+tking --show-config     print the effective configuration
+tking --list-themes     print the theme names a config may use
+tking --version         print the version
+tking --help            print usage
 ```
+
+Every config key is also a flag: `tking --font-size=18 --theme=nord` opens one
+window with those values, and an override wins over the file.
+`--config-file=PATH` reads another file, and `--show-config` prints what the
+file, the includes and the flags add up to in the same `key = value` syntax.
 
 The app checks for a newer release on startup in the background and appends
 `— update X available` to the window title. Configure it in
@@ -59,9 +66,8 @@ The config file also sets the look; the default is Dracula at 16 px with
 8 px padding and a bar cursor:
 
 ```
-theme = dracula                 # or catppuccin-mocha, catppuccin-latte,
-                                # tokyo-night, nord, gruvbox-dark,
-                                # solarized-dark, one-dark
+theme = dracula                 # any name from `tking --list-themes`
+theme = light:catppuccin-latte,dark:catppuccin-mocha   # follow Windows
 font-family = Cascadia Mono, Consolas   # tried in order; defaults when missing
 font-family-bold = Cascadia Code       # optional per-style overrides
 font-family-italic = Cascadia Code
@@ -88,7 +94,26 @@ gates Kitty graphics images (`disabled` stores nothing). On Windows the
 images reach the terminal only where ConPTY forwards the program's control
 strings: Windows 11 24H2 and later. The
 window frame takes the theme colors too: border and header, with rounded
-corners on Windows 11. Changes apply at startup.
+corners on Windows 11.
+
+`tking --list-themes` prints the 75 built-in Ghostty themes (vendored from
+iTerm2-Color-Schemes, MIT) and any theme in `%APPDATA%\tking\themes`. A user
+theme is a file named `my-theme.conf` (or `my-theme`) holding `background`,
+`foreground`, `cursor-color`, `selection-background`, `selection-foreground`
+and `palette = N=#rrggbb`; keys it omits come from Dracula, and the file name
+is the theme name. `theme = light:X,dark:Y` picks the member that matches the
+Windows app theme and switches when that setting flips.
+
+`config-file = path` includes another file. `?path` keeps a missing file
+silent, a relative path resolves against the including file, `~` and `%VAR%`
+expand, and a cycle or a chain deeper than 16 files is an error.
+
+The file is re-read about once a second while the window runs: font size,
+families, features, padding, theme and colors, cursor, scrollback, clipboard
+policy, Kitty images, notifications and keybindings apply without a restart,
+and `ctrl+shift+,` forces a reload. A line that does not parse keeps the
+running config and prints `file:line: message` to stderr. `command`,
+`shell-integration` and the config path itself only affect new panes.
 
 ## Window header
 

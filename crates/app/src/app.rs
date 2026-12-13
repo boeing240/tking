@@ -3,18 +3,19 @@
 use std::collections::HashMap;
 use std::error::Error;
 use std::io::Read;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use tking_core::{
-    Action, ClipboardPolicy, CommandSpec, Config, PaneId, ProgressState, Pty, PtySize, PtySystem,
-    Rect, SearchDirection, Session, SessionEvent, SplitAxis, SplitDirection, Version, Workspace,
+    Action, ClipboardPolicy, CommandSpec, Config, ConfigError, ConfigLoad, PaneId, ProgressState,
+    Pty, PtySize, PtySystem, Rect, SearchDirection, Session, SessionEvent, SplitAxis,
+    SplitDirection, Version, Workspace,
 };
 use tking_pty::WinPtySystem;
 use tking_ui::{
     CaptionButton, FindBar, FindBarHit, Frame, Header, HeaderHit, HeaderLayout, PaneView, Ui,
-    UiConfig,
+    UiConfig, UiFont,
 };
 use tking_vt_sys::{PasteOutcome, SearchStatus};
 use windows::Win32::UI::WindowsAndMessaging::HICON;
@@ -26,12 +27,15 @@ use winit::keyboard::ModifiersState;
 use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use winit::window::{CursorIcon, ResizeDirection, Window, WindowId};
 
+use crate::cli::Cli;
 use crate::d3d11::SwapChain;
 use crate::{clipboard, dialog, icon, input, notify, shell, taskbar, titlebar, update};
 
 const INITIAL_COLS: u16 = 80;
 const INITIAL_ROWS: u16 = 24;
 const BLINK_INTERVAL: Duration = Duration::from_millis(500);
+/// How often the config files and the system theme are re-checked.
+const CONFIG_POLL: Duration = Duration::from_secs(1);
 const DEFAULT_SHELL: &str = "powershell.exe";
 const FALLBACK_SHELL: &str = "cmd.exe";
 /// The taskbar identity; it groups the window and makes Windows use the exe
@@ -49,7 +53,7 @@ enum UserEvent {
 }
 
 /// Run the terminal until the window closes.
-pub fn run() -> Result<(), Box<dyn Error>> {
+pub fn run(cli: Cli) -> Result<(), Box<dyn Error>> {
     set_app_user_model_id();
     // ITaskbarList3 is a COM object created on this thread. A mode mismatch
     // means something already initialized COM here, which is fine.
@@ -61,7 +65,11 @@ pub fn run() -> Result<(), Box<dyn Error>> {
     let event_loop = EventLoop::<UserEvent>::with_user_event().build()?;
     event_loop.set_control_flow(ControlFlow::Wait);
     let proxy = event_loop.create_proxy();
-    let mut app = App { proxy, state: None };
+    let mut app = App {
+        proxy,
+        state: None,
+        cli,
+    };
     event_loop.run_app(&mut app)?;
     Ok(())
 }
@@ -69,6 +77,7 @@ pub fn run() -> Result<(), Box<dyn Error>> {
 struct App {
     proxy: EventLoopProxy<UserEvent>,
     state: Option<State>,
+    cli: Cli,
 }
 
 impl ApplicationHandler<UserEvent> for App {
@@ -76,7 +85,7 @@ impl ApplicationHandler<UserEvent> for App {
         if self.state.is_some() {
             return;
         }
-        match State::new(event_loop, self.proxy.clone()) {
+        match State::new(event_loop, self.proxy.clone(), self.cli.clone()) {
             Ok(state) => self.state = Some(state),
             Err(err) => {
                 eprintln!("tking: {err}");
@@ -211,14 +220,40 @@ struct State {
     notifier: notify::Notifier,
     /// The taskbar button's progress bar.
     taskbar: taskbar::Taskbar,
+    /// The window handle, for the title bar colors on a reload.
+    hwnd: isize,
+    /// `--config-file`, or `None` for the default path.
+    config_file: Option<PathBuf>,
+    /// `--name=value` settings applied on every load.
+    overrides: Vec<(String, String)>,
+    /// Every config file the last load read.
+    config_files: Vec<PathBuf>,
+    /// Size and mtime of those files, to notice a save.
+    config_stamp: Vec<ConfigStamp>,
+    /// When the next config and system-theme check is due.
+    config_check_at: Instant,
+    /// Whether Windows is in dark app mode.
+    system_dark: bool,
 }
 
 impl State {
     fn new(
         event_loop: &ActiveEventLoop,
         proxy: EventLoopProxy<UserEvent>,
+        cli: Cli,
     ) -> Result<State, Box<dyn Error>> {
-        let config = load_config();
+        let load = load_config_at(cli.config_file.as_deref(), &cli.overrides);
+        let system_dark = crate::system_theme::is_dark();
+        let mut config = load.config;
+        config.resolve_system_theme(system_dark);
+        let mut config_files = load.files;
+        if cli.config_file.is_none()
+            && let Some(path) = config_path()
+            && !config_files.contains(&path)
+        {
+            config_files.push(path);
+        }
+        let config_stamp = config_stamp(&config_files);
         let window = Arc::new(
             event_loop.create_window(
                 Window::default_attributes()
@@ -298,6 +333,13 @@ impl State {
             link_hover: false,
             notifier,
             taskbar,
+            hwnd,
+            config_file: cli.config_file,
+            overrides: cli.overrides,
+            config_files,
+            config_stamp,
+            config_check_at: Instant::now() + CONFIG_POLL,
+            system_dark,
         };
         state.apply_layout();
         if state.surfaces.is_empty() {
@@ -455,6 +497,7 @@ impl State {
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        self.poll_config();
         if self.search_pending {
             self.window.request_redraw();
             event_loop.set_control_flow(ControlFlow::WaitUntil(
@@ -464,7 +507,7 @@ impl State {
         }
         if !self.focused || !self.cursor_blinks() {
             self.show_cursor(true);
-            event_loop.set_control_flow(ControlFlow::Wait);
+            event_loop.set_control_flow(ControlFlow::WaitUntil(self.config_check_at));
             return;
         }
         let now = Instant::now();
@@ -472,7 +515,133 @@ impl State {
             self.blink_at = now + BLINK_INTERVAL;
             self.show_cursor(!self.blink_visible);
         }
-        event_loop.set_control_flow(ControlFlow::WaitUntil(self.blink_at));
+        event_loop.set_control_flow(ControlFlow::WaitUntil(
+            self.blink_at.min(self.config_check_at),
+        ));
+    }
+
+    /// Re-read the config files and the system theme once a second.
+    fn poll_config(&mut self) {
+        let now = Instant::now();
+        if now < self.config_check_at {
+            return;
+        }
+        self.config_check_at = now + CONFIG_POLL;
+        let dark = crate::system_theme::is_dark();
+        let system_changed = dark != self.system_dark;
+        self.system_dark = dark;
+        let stamp = config_stamp(&self.config_files);
+        let files_changed = stamp != self.config_stamp;
+        self.config_stamp = stamp;
+        if files_changed || system_changed {
+            self.reload_config();
+        }
+    }
+
+    /// Re-read the files and apply what changed; a broken file keeps the
+    /// running config and has already printed its errors.
+    fn reload_config(&mut self) {
+        let load = load_config_at(self.config_file.as_deref(), &self.overrides);
+        if !load.errors.is_empty() {
+            return;
+        }
+        if load.files != self.config_files {
+            self.config_files = load.files;
+            self.config_stamp = config_stamp(&self.config_files);
+        }
+        self.apply_config(load.config);
+    }
+
+    /// Apply a reloaded config, touching only what changed.
+    fn apply_config(&mut self, mut config: Config) {
+        config.resolve_system_theme(self.system_dark);
+        let old = std::mem::replace(&mut self.config, config);
+        let new = self.config.clone();
+
+        if old.font_size != new.font_size
+            || old.font_families != new.font_families
+            || old.font_family_bold != new.font_family_bold
+            || old.font_family_italic != new.font_family_italic
+            || old.font_family_bold_italic != new.font_family_bold_italic
+            || old.font_features != new.font_features
+        {
+            let font = UiFont {
+                font_size: new.font_size,
+                font_families: new.font_families.clone(),
+                font_family_bold: new.font_family_bold.clone(),
+                font_family_italic: new.font_family_italic.clone(),
+                font_family_bold_italic: new.font_family_bold_italic.clone(),
+                font_features: new.font_features.clone(),
+            };
+            if let Err(err) = self.ui.set_font(font) {
+                eprintln!("tking: {err}");
+            }
+        }
+        if old.padding != new.padding {
+            self.ui.set_padding(new.padding);
+        }
+        if old.theme != new.theme {
+            self.ui.set_colors(
+                new.theme.background,
+                new.theme.foreground,
+                Some(new.theme.selection_background),
+                Some(new.theme.selection_foreground),
+            );
+            titlebar::set_dark(self.hwnd, new.theme.is_dark());
+            titlebar::set_colors(self.hwnd, new.theme.background, new.theme.foreground);
+            for surface in self.surfaces.values_mut() {
+                if let Err(err) = surface.session.apply_theme(&new.theme) {
+                    eprintln!("tking: {err}");
+                }
+            }
+        }
+        if old.cursor_style != new.cursor_style || old.cursor_blink != new.cursor_blink {
+            for surface in self.surfaces.values_mut() {
+                if let Err(err) = surface
+                    .session
+                    .set_cursor(new.cursor_style, new.cursor_blink)
+                {
+                    eprintln!("tking: {err}");
+                }
+            }
+        }
+        if old.scrollback_lines != new.scrollback_lines {
+            for surface in self.surfaces.values_mut() {
+                if let Err(err) = surface.session.set_scrollback_lines(new.scrollback_lines) {
+                    eprintln!("tking: {err}");
+                }
+            }
+        }
+        if old.kitty_graphics != new.kitty_graphics {
+            for surface in self.surfaces.values_mut() {
+                if let Err(err) = surface.session.set_kitty_graphics(new.kitty_graphics) {
+                    eprintln!("tking: {err}");
+                }
+            }
+        }
+        if old.clipboard_read != new.clipboard_read || old.clipboard_write != new.clipboard_write {
+            let policy = ClipboardPolicy {
+                write: new.clipboard_write,
+                read: new.clipboard_read,
+            };
+            for surface in self.surfaces.values_mut() {
+                if let Err(err) = surface
+                    .session
+                    .set_clipboard(Arc::new(SystemClipboard), policy)
+                {
+                    eprintln!("tking: {err}");
+                }
+            }
+        }
+        if old.title != new.title {
+            self.title = None;
+            self.window.set_title(&new.title);
+        }
+        if old.title_from_shell != new.title_from_shell {
+            self.title = None;
+        }
+        self.apply_layout();
+        self.refresh();
     }
 
     fn key(&mut self, event: winit::event::KeyEvent) {
@@ -605,6 +774,7 @@ impl State {
             Action::NavigateSearch(direction) => self.navigate_find(direction),
             Action::EndSearch => self.close_find(),
             Action::JumpToPrompt(delta) => self.jump_prompt(delta),
+            Action::ReloadConfig => self.reload_config(),
             Action::Quit => self.quit = true,
         }
     }
@@ -1785,21 +1955,54 @@ fn set_app_user_model_id() {
     }
 }
 
+/// Read the default config file, print its errors and apply no overrides.
 pub fn load_config() -> Config {
-    let Some(path) = config_path() else {
-        return Config::default();
-    };
-    let Ok(text) = std::fs::read_to_string(&path) else {
-        return Config::default();
-    };
-    let (config, errors) = Config::parse(&text);
-    for error in errors {
-        eprintln!("tking: {}: {error}", path.display());
-    }
-    config
+    load_config_at(None, &[]).config
 }
 
-fn config_path() -> Option<PathBuf> {
+/// Read `path` (or the default config) and apply CLI overrides; a missing
+/// default file is not an error.
+pub fn load_config_at(path: Option<&Path>, overrides: &[(String, String)]) -> ConfigLoad {
+    let mut load = match path {
+        Some(path) => ConfigLoad::load(path),
+        None => match config_path() {
+            Some(path) if path.exists() => ConfigLoad::load(&path),
+            _ => ConfigLoad::default(),
+        },
+    };
+    for (name, value) in overrides {
+        if let Err(message) = load.config.set(name, value) {
+            load.errors.push(ConfigError {
+                file: None,
+                line: 0,
+                message: format!("--{name}: {message}"),
+            });
+        }
+    }
+    for error in &load.errors {
+        eprintln!("tking: {error}");
+    }
+    load
+}
+
+/// Size and modification time of every watched config file.
+type ConfigStamp = (PathBuf, Option<(u64, SystemTime)>);
+
+/// Watch stamps for `files`; a missing file is `None` and still watched.
+fn config_stamp(files: &[PathBuf]) -> Vec<ConfigStamp> {
+    files
+        .iter()
+        .map(|path| {
+            let stamp = std::fs::metadata(path)
+                .ok()
+                .and_then(|meta| Some((meta.len(), meta.modified().ok()?)));
+            (path.clone(), stamp)
+        })
+        .collect()
+}
+
+/// `%APPDATA%\tking\config`.
+pub fn config_path() -> Option<PathBuf> {
     std::env::var_os("APPDATA").map(|dir| PathBuf::from(dir).join("tking").join("config"))
 }
 

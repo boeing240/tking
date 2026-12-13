@@ -1,24 +1,21 @@
 # State
 
 > The current position, and the only file read at session start. Evidence
-> (run ids, measurements, screenshots) lives in `docs/history.md`, read by
-> offset on demand. Keep this file under 10 KB; the next step never moves out.
-> Last updated: 2026-12-13
+> lives in `docs/history.md`, read by offset on demand. Keep this file under
+> 10 KB; the next step never moves out. Last updated: 2026-12-13
 
 ## Goal
 
-M12 — Typography and graphics (`0.8.0`): real bold/italic faces and
-synthesis, ligatures and `font-feature`, per-codepoint font fallback, emoji
-and grapheme clusters, Kitty graphics. Plan: `docs/plans/m12.md`. Gap list:
-`docs/plans/ghostty-parity.md`.
+M14 — Desktop extras (opacity/blur, scrollbar, geometry persistence,
+quick terminal, auto-update, single instance) from `docs/ROADMAP.md`; no plan
+yet. M13 shipped as `0.9.0` (ADR 0020).
 
 ## Now
 
-- M11 shipped as `0.7.1` (ADR 0018); M12 is complete as `0.8.0` (ADR 0019):
-  font stacks with synthesized bold/italic, colour atlas, ligatures and
-  `font-feature`, grapheme clusters with joined emoji, and Kitty graphics
-  drawn in three layers with textures keyed by `(id, generation)`.
-- Next step: M13 (configuration depth) from `docs/plans/`.
+- M13 is complete as `0.9.0` (ADR 0020): `Config::set` serves files,
+  includes and flags, 75 generated themes plus user themes, a live
+  light/dark pair and a 1 s stat poll that reloads the running window.
+- Next step: M14 (desktop extras) from `docs/ROADMAP.md`.
 - Live pitfalls: the vendored libghostty-vt applies GB9 only (extend and ZWJ
   attach leftwards); Segoe UI Emoji has no flag glyph, so regional
   indicators read "R U"; ConPTY drops kitty APC/DCS on Windows 11 23H2 and
@@ -28,7 +25,7 @@ and grapheme clusters, Kitty graphics. Plan: `docs/plans/m12.md`. Gap list:
 
 ## Milestones
 
-One line each: the ADR holds the decision, `docs/history.md` the evidence.
+One line each; the ADR holds the decision.
 
 - M0 toolchain, vendored `libghostty-vt` 1.1.0 — ADR 0004
 - M1 VT core FFI (`crates/vt-sys`) — ADR 0005
@@ -44,17 +41,16 @@ One line each: the ADR holds the decision, `docs/history.md` the evidence.
 - M10 search, links, clipboard `0.6.0`–`0.6.1` (overlay layer for the bar) — ADR 0017
 - M11 shell integration and notifications `0.7.1` — ADR 0018
 - M12 typography and graphics `0.8.0` (faces, ligatures, clusters, kitty images) — ADR 0019
+- M13 configuration depth `0.9.0` (includes, CLI flags, theme catalog, hot reload) — ADR 0020
 ## Pitfalls that still bite
 
-Rules about the code as it is now. The full list, including everything that
-is history, is in `docs/history.md`.
+Rules about the code as it is now. The full list is in `docs/history.md`.
 
 ### Window and header
 
-- A frameless winit window answers `HTCLIENT` for every point, so the app
-  owns drag (empty header), resize (5 px edge band) and double-click
-  maximize; DWM's shadow needs `DwmExtendFrameIntoClientArea` with 1 px
-  margins.
+- A frameless winit window answers `HTCLIENT` everywhere, so the app owns
+  drag, resize (5 px edge band) and double-click maximize; the DWM shadow
+  needs `DwmExtendFrameIntoClientArea` with 1 px margins.
 - `Ui::header_layout` is the single source of header geometry and
   `HeaderLayout::hit` the single hit-test; changing one side only moves
   clicks off the pixels.
@@ -63,25 +59,22 @@ is history, is in `docs/history.md`.
 ### Panes and layout
 
 - `Workspace::visible_rects` returns one full-area rect when zoomed; hidden
-  tabs and zoomed-out panes keep their old grid size until the next layout
-  pass (tab switch, unzoom, window resize, font change).
+  panes keep their old grid size until the next layout pass.
 - `HashMap<PaneId, Surface>` cannot hand out several `&mut Session`s through
   `get_mut` in a loop; build the frame from `iter_mut()` filtered by the
   visible rects.
-- Keys go to the focused pane only; a mouse press focuses the pane under the
-  pointer before starting a selection, and the wheel scrolls that pane.
+- Keys, the wheel and a new selection go to the focused pane; a press
+  focuses the pane under the pointer first.
 - `close_surface` closes the pane, then its tab, then the window; a live
   child asks through `MessageBoxW`, and a child that exits on its own keeps
   its pane with `(exited)` in the tab title.
 
 ### Rendering
 
-- The glyph atlas is shared by all panes and the header: an overflow clears
-  it and rebuilds the whole frame, never one pane, or earlier panes' UVs go
-  stale.
+- The glyph atlas is shared by every pane and the header: an overflow clears
+  it and rebuilds the whole frame, or earlier panes' UVs go stale.
 - `GlyphAtlas` shelf heights round up to 4 px and spaces are cached as
-  zero-size entries; without that a 1024² atlas fills after ~92 glyphs and a
-  frame re-rasterizes ~300 glyphs (33 ms).
+  zero-size entries; otherwise a 1024² atlas fills after ~92 glyphs.
 - The swap chain presents with interval 0: `Present(1)` blocks the UI thread
   (~20 ms per frame under RDP). See ADR 0013.
 - `GlyphAtlas` coordinates are only valid for the generation that produced
@@ -94,10 +87,9 @@ is history, is in `docs/history.md`.
 
 ### Search, links and clipboard
 
-- `Search` is bound to its terminal: create it, set the needle, feed and tick
-  on the UI thread only; a `GhosttySelection` from `SELECTED_MATCH` or
-  `VIEWPORT_MATCHES` dies on the next mutating terminal call, so it is
-  converted to viewport coordinates immediately.
+- `Search` is bound to its terminal and lives on the UI thread; a
+  `GhosttySelection` from `SELECTED_MATCH`/`VIEWPORT_MATCHES` dies on the next
+  mutating call, so it is converted to viewport coordinates immediately.
 - `search_set` touches the terminal, so it must not run while a render borrow
   of the session is alive; `Session::feed` refreshes the search itself.
 - Clipboard callbacks run inside `vt_write`: they must reply exactly once
@@ -126,6 +118,25 @@ is history, is in `docs/history.md`.
 - IME composition is wired (`set_ime_allowed`, `Ime::Commit`) but no real CJK
   IME has been run against it.
 
+### Config and themes
+
+- `Config::set` is the only parser: a file line and `--key=value` go through
+  it alike, so a new key is one match arm. A key that needs context
+  (`config-file`) is intercepted by `ConfigLoad::feed` before the call.
+- Line order matters: `theme = X` replaces the whole theme at its line, and
+  color lines after it live in `ThemeOverrides` so a light/dark pair resolves
+  again without the file. `theme_name`, `theme_pair` and the overrides take
+  part in `Config` equality, so `to_text` prints a `theme` line only when one
+  was set.
+- `build.rs` generates the catalog from `crates/core/themes/*.conf`; a new
+  built-in theme is a file, `THEME_NAMES` is gone, and user themes in
+  `%APPDATA%\tking\themes` win over built-ins.
+- The stat poll sits at the top of `about_to_wait` and every branch must
+  schedule `config_check_at`, or the unfocused branch freezes reloads; the
+  stamp updates before a reload, or a broken file prints every second.
+- `--show-config` and `--list-themes` print after `attach_console`; the
+  release build is window-subsystem.
+
 ### Build and dependencies
 
 - **`windows` must stay at 0.58** and `windows-sys` at 0.60.x: 0.61+ goes
@@ -136,8 +147,6 @@ is history, is in `docs/history.md`.
   through `EventLoopProxy`.
 - `UiConfig` is not `Copy` (it holds `Option<String>`); build it once and
   pass it by value.
-- A theme is applied once at startup: OSC 4/10/11/12 still override it, but
-  editing the config needs a restart.
 - Release builds need `ghostty-vt.dll` next to `tking.exe`; the `vt-sys`
   build script copies it into the cargo profile directory.
 - Any new CLI flag must run after `attach_console`, or its output has no
@@ -145,17 +154,14 @@ is history, is in `docs/history.md`.
 
 ### Shell integration
 
-- Windows PowerShell 5.1 clears the screen (`ESC[2J`) on the first prompt of
-  a session *after* it wrote the marks for it, and libghostty-vt drops the
-  row's semantic prompt with the cells. Prompt rows therefore live in
-  `Session::prompt_rows` (from the OSC 133 events), not in cell state; the
-  measured stream is in `docs/plans/m11.md`.
-- `OSC 133;A` starts a fresh line when the cursor is not in the left margin,
-  so a prompt-start mark written *after* the prompt text lands one row below
-  it — on a cold shell, where PSReadLine loads late, that row is the next
-  prompt's. The script writes `9;9` and `133;A` from the prompt function
-  (before the text) and `133;D`/`133;B` from the read-line wrapper (after
-  it); `133;A` no longer clears the input row its `133;D` closes.
+- Windows PowerShell 5.1 clears the screen (`ESC[2J`) on the first prompt
+  *after* writing its marks, and libghostty-vt drops the row's semantic
+  prompt with the cells; prompt rows live in `Session::prompt_rows`, not in
+  cell state (measured stream: `docs/plans/m11.md`).
+- `OSC 133;A` starts a fresh line off the left margin, so a mark written
+  *after* the prompt text lands a row below it. The script writes `9;9` and
+  `133;A` from the prompt function (before the text) and `133;D`/`133;B` from
+  the read-line wrapper (after it).
 - Default Windows PowerShell 5.1 has execution policy `Restricted`: a `.ps1`
   in `%APPDATA%` is refused, `-EncodedCommand` is not. The integration
   travels as base64 UTF-16LE on the command line.

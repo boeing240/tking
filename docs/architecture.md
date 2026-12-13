@@ -226,17 +226,41 @@ click, because a frameless winit window answers `HTCLIENT` everywhere.
 
 ## Config
 
-`crates/core` parses a Ghostty-syntax subset (`font-size`,
-`window-padding-x/y`, `scrollback-lines`, `title`, `title-from-shell`,
-`confirm-close-surface`, `shell-integration`, `desktop-notifications`,
-`progress-style`, `bell`, `notify-on-command-finish`,
-`notify-on-command-finish-after`, `keybind = mods+key=action`) into a
-`Config`;
-`crates/app` reads `%APPDATA%\tking\config`, reports bad lines on stderr, and
-applies font size, padding and scrollback at startup. Font-size bindings
-reload the font and atlas at runtime. Tab and split actions use Ghostty's
-names (`new_tab`, `new_split:right`, `goto_split:down`, `resize_split:right,10`,
-`toggle_split_zoom`, `goto_tab:2`, …).
+`crates/core/src/config.rs` parses a Ghostty-syntax subset into a `Config`.
+One function, `Config::set(name, value)`, serves every source — the file, an
+included file and a `--name=value` flag — so a new key needs neither CLI code
+nor a second parser. `ConfigLoad::load(path)` reads the file and every
+`config-file` it includes (`?path` optional, a relative path against the
+including file, `~` and `%VAR%` expanded, a visited set for cycles and a
+depth cap of 16) and returns the config, `ConfigError { file, line, message }`
+and the files it touched. `Config::to_text` prints the same syntax back and
+round-trips through `parse`.
+
+Later lines win, the theme included: `theme = X` resolves and replaces the
+whole theme at its line, so a `background` after it overrides the theme and
+one before it does not. `theme = light:X,dark:Y` is kept as
+`Config::theme_pair`; `crates/app/src/system_theme.rs` reads
+`HKCU\...\Themes\Personalize\AppsUseLightTheme` (the one registry read in the
+app layer, since `crates/core` must not touch OS APIs) and
+`Config::resolve_system_theme` picks the pair member and re-applies the color
+lines kept in `ThemeOverrides`.
+
+Themes are files. `crates/core/themes/*.conf` (75 Ghostty themes vendored
+from iTerm2-Color-Schemes, MIT, commit recorded in its README) are compiled
+into a table by `build.rs`; `%APPDATA%\tking\themes` holds user themes,
+resolved first and named by file name. `theme::parse_theme` understands
+`background`, `foreground`, `cursor-color`, `selection-*` and
+`palette = N=#rrggbb`, ignores `cursor-text`, and takes omitted keys from
+Dracula.
+
+`crates/app` reads `%APPDATA%\tking\config` (or `--config-file`), prints
+`file:line: message` for bad lines and keeps the running config. While the
+window runs, `about_to_wait` stats the recorded files once a second and
+`State::reload_config` diffs the new `Config` against the old one: font,
+padding and colors go to `Ui`, the theme to `Ui`, the caption and every
+`Session::apply_theme`, cursor/scrollback/clipboard/Kitty to the session
+setters. `command`, `shell-integration` and the config path affect new panes
+only. `ctrl+shift+,` forces the reload.
 
 ## Release and updates
 

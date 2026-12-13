@@ -17,7 +17,7 @@ Ordered milestones. Each one must leave the repository in a buildable state.
 | M10 | Search, links, clipboard | done | Scrollback search with highlights; OSC 8 links with Ctrl+Click; OSC 52 behind a consent policy |
 | M11 | Shell integration | done | PowerShell OSC 133 prompt marks, command status, click-to-move cursor, notifications, taskbar progress |
 | M12 | Typography and graphics | done | Ligatures, font features and fallbacks, bold/italic faces, emoji and grapheme clustering, Kitty graphics (ADR 0019) |
-| M13 | Configuration depth | planned | Hot reload, `config-file` includes, CLI flags for every key, custom themes and a bundled catalog, light/dark auto |
+| M13 | Configuration depth | done | Hot reload, `config-file` includes, CLI flags for every key, a 75-theme catalog plus user themes, light/dark auto (ADR 0020) |
 | M14 | Desktop extras | planned | Opacity/blur/background image, scrollbar, geometry persistence, session restore, quick terminal, auto-update, single instance |
 
 Milestone closures and their verification evidence are in

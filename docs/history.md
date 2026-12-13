@@ -781,3 +781,40 @@ tests: `a_kitty_image_reports_a_placement_and_pixels` (vt-sys),
 `a_kitty_image_lands_in_the_scene` (ui) and
 `a_kitty_image_reaches_the_target_texture` (offscreen D3D11, green pixels at
 the quad's centre).
+
+M13 made the config a first-class surface. `Config::set(name, value)` replaced
+the per-line `match`, and `ConfigLoad::load` walks `config-file` includes with
+`?optional`, `~`/`%VAR%` expansion, a canonical-path stack for cycles and a
+depth cap of 16; `ConfigError` carries the file, so an error in an include
+prints `path:line: message`. Line order now matters — a `theme` line replaces
+the whole theme where it stands — and the color lines after it are kept in
+`ThemeOverrides`, so a `light:X,dark:Y` pair resolves again without re-reading
+the file. `Config::to_text` prints the effective settings and round-trips
+through `parse`, including all bindings and a quoted `command`.
+
+Themes became data: 75 Ghostty files from iTerm2-Color-Schemes (MIT, commit
+`fc1d21a`, vendored under `crates/core/themes` with its license and a README)
+are compiled into `builtin_themes.rs` by `build.rs`; a user theme is a file in
+`%APPDATA%\tking\themes` and wins over the catalog.
+`crates/app/src/system_theme.rs` reads `AppsUseLightTheme`, and the pair
+follows it.
+
+The CLI parses every key (`--name=value` through the same `Config::set`), plus
+`--config-file`, `--show-config` and `--list-themes`, in `tking_app::cli` with
+unit tests; unknown names and values exit 2 with the parser's message.
+`State::reload_config` runs from a 1 s stat poll at the top of `about_to_wait`
+and diffs the config into `Ui` (`set_font`, `set_padding`, `set_colors`), the
+caption and the session setters; `ctrl+shift+,` forces it.
+
+Evidence (2026-12-13): `cargo test --workspace` 244 tests green, clippy
+`--all-targets -D warnings` clean, `fmt --check` clean. On a live window
+(`PrintWindow`, temp `--config-file`): `font-size = 16` and `theme = dracula`
+counted 10 888 samples of `#282a36` and 0 of `#eff1f5`; rewriting the file to
+`font-size = 24` and `theme = catppuccin-latte` switched to 10 859 samples of
+`#eff1f5` and 0 dracula within ~2 s; a broken `font-size = big` kept the
+window running with the latte frame and printed
+`...\config:1: \`big\` is not a font size`. With `APPDATA` pointed at a temp
+dir, `theme = light:catppuccin-latte,dark:catppuccin-mocha` drew mocha with
+`AppsUseLightTheme=0`, latte after flipping it to 1, and the registry value
+was restored; a `my-test.conf` user theme drew its `#102030` background and
+`--list-themes` printed `my-test (user)`.

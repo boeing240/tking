@@ -18,13 +18,16 @@ pub mod update;
 
 pub use clipboard::{Access, Clipboard, ClipboardPolicy};
 pub use config::{
-    Action, Binding, Config, ConfigError, FontFeature, NotifyPolicy, SearchDirection,
+    Action, Binding, Config, ConfigError, ConfigLoad, FontFeature, NotifyPolicy, SearchDirection,
 };
 pub use input::KeyInput;
 pub use layout::{CloseEffect, PaneId, Rect, SplitAxis, SplitDirection, SplitTree, Tab, Workspace};
 pub use pty::{CommandSpec, Pty, PtySize, PtySystem};
 pub use session::{PromptMark, PromptMarkKind, SearchProgress, Session, SessionEvent};
-pub use theme::{DEFAULT_THEME, THEME_NAMES, Theme, builtin as builtin_theme, parse_color};
+pub use theme::{
+    DEFAULT_THEME, Theme, builtin as builtin_theme, builtin_names as theme_names, parse_color,
+    user_names as user_theme_names,
+};
 pub use tking_vt_sys::{
     GhosttyImageLayer, GhosttyKey, GhosttyMods, Image, ImagePlacement, KeyAction, ProgressState,
     PromptStep,

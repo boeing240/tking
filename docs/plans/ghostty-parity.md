@@ -75,13 +75,13 @@ Legend: **no** = missing, **part** = partial, **yes** = done.
 
 | Ghostty feature | tking | Notes |
 |---|---|---|
-| Hot reload (`ctrl+shift+,`) | **no** | restart only |
-| `config-file` includes, `?optional` | **no** | |
-| Every key as a CLI flag (`--theme=…`) | **no** | only `--version`, `--help`, `--check-update` |
-| Custom theme files, `+list-themes` | **no** | 8 compiled-in themes |
-| Light/dark auto theme by system setting | **no** | |
-| Full keybind action set (tabs, splits, search, reload, …) | **part** | 10 actions |
-| `+show-config`, `+list-fonts` style CLI tools | **no** | |
+| Hot reload (`ctrl+shift+,`) | **yes** | 1 s stat poll, diffed into the window |
+| `config-file` includes, `?optional` | **yes** | relative paths, `~`, `%VAR%`, cycle and depth guards |
+| Every key as a CLI flag (`--theme=…`) | **yes** | `--name=value` through the same parser |
+| Custom theme files, `+list-themes` | **yes** | 75 built-in Ghostty themes plus `%APPDATA%\tking\themes` |
+| Light/dark auto theme by system setting | **yes** | `theme = light:X,dark:Y`, live switch |
+| Full keybind action set (tabs, splits, search, reload, …) | **part** | 11 actions |
+| `+show-config`, `+list-fonts` style CLI tools | **part** | `--show-config`; no font list |
 
 Not applicable on Windows for now: AppleScript, proxy icon, Quick Look,
 secure keyboard entry, native macOS tabs.

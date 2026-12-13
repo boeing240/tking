@@ -1,6 +1,7 @@
 //! Ghostty-compatible configuration: font, padding, scrollback and key
 //! bindings.
 
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use std::fmt;
@@ -19,13 +20,20 @@ use crate::theme::{self, Theme};
 /// A configuration line that could not be understood.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ConfigError {
+    /// The file the line came from; `None` for in-memory text.
+    pub file: Option<PathBuf>,
+    /// The 1-based line; `0` when the whole file could not be read.
     pub line: usize,
     pub message: String,
 }
 
 impl fmt::Display for ConfigError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "line {}: {}", self.line, self.message)
+        match &self.file {
+            Some(file) if self.line == 0 => write!(f, "{}: {}", file.display(), self.message),
+            Some(file) => write!(f, "{}:{}: {}", file.display(), self.line, self.message),
+            None => write!(f, "line {}: {}", self.line, self.message),
+        }
     }
 }
 
@@ -56,6 +64,7 @@ pub enum Action {
     NavigateSearch(SearchDirection),
     EndSearch,
     JumpToPrompt(isize),
+    ReloadConfig,
     Quit,
 }
 
@@ -145,6 +154,56 @@ pub struct Config {
     /// The shortest command worth a notification.
     pub notify_on_command_finish_after: Duration,
     pub bindings: Vec<Binding>,
+    /// The `theme` value as written, for [`Config::to_text`]; `None` when the
+    /// default theme applies.
+    pub theme_name: Option<String>,
+    /// `light:X,dark:Y` from the config; the app resolves it against the
+    /// Windows app theme.
+    pub theme_pair: Option<(String, String)>,
+    /// Color lines that override the theme, kept so a pair can be resolved
+    /// again without re-reading the file.
+    theme_overrides: ThemeOverrides,
+}
+
+/// The color and palette lines that override the theme.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct ThemeOverrides {
+    background: Option<Rgb>,
+    foreground: Option<Rgb>,
+    cursor: Option<Rgb>,
+    selection_background: Option<Rgb>,
+    selection_foreground: Option<Rgb>,
+    palette: Vec<(usize, Rgb)>,
+}
+
+impl ThemeOverrides {
+    fn apply(&self, theme: &mut Theme) {
+        if let Some(color) = self.background {
+            theme.background = color;
+        }
+        if let Some(color) = self.foreground {
+            theme.foreground = color;
+        }
+        if let Some(color) = self.cursor {
+            theme.cursor = color;
+        }
+        if let Some(color) = self.selection_background {
+            theme.selection_background = color;
+        }
+        if let Some(color) = self.selection_foreground {
+            theme.selection_foreground = color;
+        }
+        for (index, color) in &self.palette {
+            theme.set_ansi(*index, *color);
+        }
+    }
+
+    fn set_palette(&mut self, index: usize, color: Rgb) {
+        match self.palette.iter_mut().find(|(slot, _)| *slot == index) {
+            Some((_, slot)) => *slot = color,
+            None => self.palette.push((index, color)),
+        }
+    }
 }
 
 /// The window title when the config sets none.
@@ -183,138 +242,255 @@ impl Default for Config {
             notify_on_command_finish: NotifyPolicy::Unfocused,
             notify_on_command_finish_after: Duration::from_secs(5),
             bindings: default_bindings(),
+            theme_name: None,
+            theme_pair: None,
+            theme_overrides: ThemeOverrides::default(),
         }
     }
 }
 
 impl Config {
+    /// Apply one `name = value` setting, reporting why a line is unusable.
+    pub fn set(&mut self, name: &str, value: &str) -> Result<(), String> {
+        let config = self;
+        match name {
+            "font-size" => parse_font_size(value).map(|size| config.font_size = size),
+            "font-family" => {
+                parse_font_families(value).map(|names| config.font_families.extend(names))
+            }
+            "font-family-bold" => {
+                parse_family(value).map(|name| config.font_family_bold = Some(name))
+            }
+            "font-family-italic" => {
+                parse_family(value).map(|name| config.font_family_italic = Some(name))
+            }
+            "font-family-bold-italic" => {
+                parse_family(value).map(|name| config.font_family_bold_italic = Some(name))
+            }
+            "font-feature" => {
+                parse_font_features(value).map(|features| config.font_features.extend(features))
+            }
+            "title" => parse_title(value).map(|title| config.title = title),
+            "title-from-shell" => parse_bool(value).map(|follow| config.title_from_shell = follow),
+            "command" => parse_command(value).map(|spec| config.command = Some(spec)),
+            "window-padding-x" | "window-padding-y" => {
+                parse_padding(value).map(|padding| config.padding = padding)
+            }
+            "scrollback-lines" => parse_count(value).map(|lines| config.scrollback_lines = lines),
+            "update-check" => parse_bool(value).map(|check| config.update_check = check),
+            "update-url" => parse_url(value).map(|url| config.update_url = url),
+            "theme" => config.set_theme(value),
+            "background" => color(value).map(|c| {
+                config.theme.background = c;
+                config.theme_overrides.background = Some(c);
+            }),
+            "foreground" => color(value).map(|c| {
+                config.theme.foreground = c;
+                config.theme_overrides.foreground = Some(c);
+            }),
+            "cursor-color" => color(value).map(|c| {
+                config.theme.cursor = c;
+                config.theme_overrides.cursor = Some(c);
+            }),
+            "selection-background" => color(value).map(|c| {
+                config.theme.selection_background = c;
+                config.theme_overrides.selection_background = Some(c);
+            }),
+            "selection-foreground" => color(value).map(|c| {
+                config.theme.selection_foreground = c;
+                config.theme_overrides.selection_foreground = Some(c);
+            }),
+            "palette" => parse_palette_entry(value).map(|(index, color)| {
+                config.theme.set_ansi(index, color);
+                config.theme_overrides.set_palette(index, color);
+            }),
+            "cursor-style" => parse_cursor_style(value).map(|style| config.cursor_style = style),
+            "cursor-blink" => parse_bool(value).map(|blink| config.cursor_blink = blink),
+            "confirm-close-surface" => {
+                parse_bool(value).map(|confirm| config.confirm_close_surface = confirm)
+            }
+            "clipboard-read" => parse_access(value).map(|access| config.clipboard_read = access),
+            "clipboard-write" => parse_access(value).map(|access| config.clipboard_write = access),
+            "kitty-image-protocol" => {
+                parse_kitty_image_protocol(value).map(|on| config.kitty_graphics = on)
+            }
+            "shell-integration" => {
+                parse_bool(value).map(|enabled| config.shell_integration = enabled)
+            }
+            "desktop-notifications" => {
+                parse_bool(value).map(|enabled| config.desktop_notifications = enabled)
+            }
+            "progress-style" => parse_bool(value).map(|enabled| config.progress_style = enabled),
+            "bell" => parse_bell(value).map(|audible| config.bell = audible),
+            "notify-on-command-finish" => {
+                parse_notify_policy(value).map(|policy| config.notify_on_command_finish = policy)
+            }
+            "notify-on-command-finish-after" => {
+                parse_duration(value).map(|after| config.notify_on_command_finish_after = after)
+            }
+            "keybind" => apply_keybind(config, value),
+            "config-file" => Err("`config-file` is only valid inside a config file".to_owned()),
+            _ => Err(format!("unknown setting `{name}`")),
+        }
+    }
+
     /// Parse config text, collecting one error per unusable line.
     pub fn parse(text: &str) -> (Config, Vec<ConfigError>) {
-        let text = text.strip_prefix('\u{feff}').unwrap_or(text);
-        let mut config = Config::default();
-        let mut errors = Vec::new();
-        let mut theme_name: Option<String> = None;
-        let mut colors: Vec<ColorOverride> = Vec::new();
-        let mut palette: Vec<(usize, Rgb)> = Vec::new();
-        for (index, raw) in text.lines().enumerate() {
-            let line = index + 1;
-            let raw = raw.trim();
-            if raw.is_empty() || raw.starts_with('#') {
-                continue;
-            }
-            let Some((name, value)) = raw.split_once('=') else {
-                errors.push(ConfigError {
-                    line,
-                    message: "expected key = value".to_owned(),
-                });
-                continue;
-            };
-            let name = name.trim();
-            let value = value.trim();
-            let result =
-                match name {
-                    "font-size" => parse_font_size(value).map(|size| config.font_size = size),
-                    "font-family" => {
-                        parse_font_families(value).map(|names| config.font_families.extend(names))
-                    }
-                    "font-family-bold" => {
-                        parse_family(value).map(|name| config.font_family_bold = Some(name))
-                    }
-                    "font-family-italic" => {
-                        parse_family(value).map(|name| config.font_family_italic = Some(name))
-                    }
-                    "font-family-bold-italic" => {
-                        parse_family(value).map(|name| config.font_family_bold_italic = Some(name))
-                    }
-                    "font-feature" => parse_font_features(value)
-                        .map(|features| config.font_features.extend(features)),
-                    "title" => parse_title(value).map(|title| config.title = title),
-                    "title-from-shell" => {
-                        parse_bool(value).map(|follow| config.title_from_shell = follow)
-                    }
-                    "command" => parse_command(value).map(|spec| config.command = Some(spec)),
-                    "window-padding-x" | "window-padding-y" => {
-                        parse_padding(value).map(|padding| config.padding = padding)
-                    }
-                    "scrollback-lines" => {
-                        parse_count(value).map(|lines| config.scrollback_lines = lines)
-                    }
-                    "update-check" => parse_bool(value).map(|check| config.update_check = check),
-                    "update-url" => parse_url(value).map(|url| config.update_url = url),
-                    "theme" => {
-                        if theme::builtin(value).is_some() {
-                            theme_name = Some(value.to_owned());
-                            Ok(())
-                        } else {
-                            Err(format!(
-                                "unknown theme `{value}`; one of {}",
-                                theme::THEME_NAMES.join(", ")
-                            ))
-                        }
-                    }
-                    "background" => color(value).map(|c| colors.push(ColorOverride::Background(c))),
-                    "foreground" => color(value).map(|c| colors.push(ColorOverride::Foreground(c))),
-                    "cursor-color" => color(value).map(|c| colors.push(ColorOverride::Cursor(c))),
-                    "selection-background" => {
-                        color(value).map(|c| colors.push(ColorOverride::SelectionBackground(c)))
-                    }
-                    "selection-foreground" => {
-                        color(value).map(|c| colors.push(ColorOverride::SelectionForeground(c)))
-                    }
-                    "palette" => parse_palette_entry(value).map(|entry| palette.push(entry)),
-                    "cursor-style" => {
-                        parse_cursor_style(value).map(|style| config.cursor_style = style)
-                    }
-                    "cursor-blink" => parse_bool(value).map(|blink| config.cursor_blink = blink),
-                    "confirm-close-surface" => {
-                        parse_bool(value).map(|confirm| config.confirm_close_surface = confirm)
-                    }
-                    "clipboard-read" => {
-                        parse_access(value).map(|access| config.clipboard_read = access)
-                    }
-                    "clipboard-write" => {
-                        parse_access(value).map(|access| config.clipboard_write = access)
-                    }
-                    "kitty-image-protocol" => {
-                        parse_kitty_image_protocol(value).map(|on| config.kitty_graphics = on)
-                    }
-                    "shell-integration" => {
-                        parse_bool(value).map(|enabled| config.shell_integration = enabled)
-                    }
-                    "desktop-notifications" => {
-                        parse_bool(value).map(|enabled| config.desktop_notifications = enabled)
-                    }
-                    "progress-style" => {
-                        parse_bool(value).map(|enabled| config.progress_style = enabled)
-                    }
-                    "bell" => parse_bell(value).map(|audible| config.bell = audible),
-                    "notify-on-command-finish" => parse_notify_policy(value)
-                        .map(|policy| config.notify_on_command_finish = policy),
-                    "notify-on-command-finish-after" => parse_duration(value)
-                        .map(|after| config.notify_on_command_finish_after = after),
-                    "keybind" => apply_keybind(&mut config, value),
-                    _ => Err(format!("unknown setting `{name}`")),
-                };
-            if let Err(message) = result {
-                errors.push(ConfigError { line, message });
-            }
+        let mut load = ConfigLoad::default();
+        load.feed(text, None, 0, &mut Vec::new());
+        (load.config, load.errors)
+    }
+
+    /// Resolve a `light:X,dark:Y` theme for the current system setting.
+    pub fn resolve_system_theme(&mut self, dark: bool) {
+        let Some((light, dark_name)) = self.theme_pair.clone() else {
+            return;
+        };
+        let name = if dark { dark_name } else { light };
+        let Some(mut theme) = theme::lookup(&name) else {
+            return;
+        };
+        self.theme_overrides.apply(&mut theme);
+        self.theme = theme;
+    }
+
+    /// The effective settings as `key = value` lines the parser reads back.
+    pub fn to_text(&self) -> String {
+        let mut text = String::new();
+        if let Some(name) = &self.theme_name {
+            push_line(&mut text, "theme", name);
         }
-        if let Some(name) = theme_name {
-            config.theme = theme::builtin(&name).expect("the name was validated");
+        let overrides = &self.theme_overrides;
+        if let Some(color) = overrides.background {
+            push_line(&mut text, "background", &hex(color));
         }
-        for color in colors {
-            match color {
-                ColorOverride::Background(c) => config.theme.background = c,
-                ColorOverride::Foreground(c) => config.theme.foreground = c,
-                ColorOverride::Cursor(c) => config.theme.cursor = c,
-                ColorOverride::SelectionBackground(c) => config.theme.selection_background = c,
-                ColorOverride::SelectionForeground(c) => config.theme.selection_foreground = c,
-            }
+        if let Some(color) = overrides.foreground {
+            push_line(&mut text, "foreground", &hex(color));
         }
-        for (index, color) in palette {
-            config.theme.set_ansi(index, color);
+        if let Some(color) = overrides.cursor {
+            push_line(&mut text, "cursor-color", &hex(color));
         }
-        (config, errors)
+        if let Some(color) = overrides.selection_background {
+            push_line(&mut text, "selection-background", &hex(color));
+        }
+        if let Some(color) = overrides.selection_foreground {
+            push_line(&mut text, "selection-foreground", &hex(color));
+        }
+        for (index, color) in &overrides.palette {
+            push_line(&mut text, "palette", &format!("{index} = {}", hex(*color)));
+        }
+        if !self.font_families.is_empty() {
+            push_line(&mut text, "font-family", &self.font_families.join(", "));
+        }
+        if let Some(name) = &self.font_family_bold {
+            push_line(&mut text, "font-family-bold", name);
+        }
+        if let Some(name) = &self.font_family_italic {
+            push_line(&mut text, "font-family-italic", name);
+        }
+        if let Some(name) = &self.font_family_bold_italic {
+            push_line(&mut text, "font-family-bold-italic", name);
+        }
+        if !self.font_features.is_empty() {
+            let features: Vec<String> = self.font_features.iter().map(feature_text).collect();
+            push_line(&mut text, "font-feature", &features.join(", "));
+        }
+        push_line(&mut text, "font-size", &format!("{}", self.font_size));
+        push_line(&mut text, "title", &self.title);
+        push_line(
+            &mut text,
+            "title-from-shell",
+            bool_text(self.title_from_shell),
+        );
+        if let Some(spec) = &self.command {
+            push_line(&mut text, "command", &command_text(spec));
+        }
+        push_line(&mut text, "window-padding-x", &self.padding.to_string());
+        push_line(
+            &mut text,
+            "scrollback-lines",
+            &self.scrollback_lines.to_string(),
+        );
+        push_line(&mut text, "update-check", bool_text(self.update_check));
+        push_line(&mut text, "update-url", &self.update_url);
+        push_line(
+            &mut text,
+            "cursor-style",
+            cursor_style_text(self.cursor_style),
+        );
+        push_line(&mut text, "cursor-blink", bool_text(self.cursor_blink));
+        push_line(
+            &mut text,
+            "confirm-close-surface",
+            bool_text(self.confirm_close_surface),
+        );
+        push_line(
+            &mut text,
+            "clipboard-read",
+            access_text(self.clipboard_read),
+        );
+        push_line(
+            &mut text,
+            "clipboard-write",
+            access_text(self.clipboard_write),
+        );
+        push_line(
+            &mut text,
+            "kitty-image-protocol",
+            if self.kitty_graphics {
+                "detect"
+            } else {
+                "disabled"
+            },
+        );
+        push_line(
+            &mut text,
+            "shell-integration",
+            bool_text(self.shell_integration),
+        );
+        push_line(
+            &mut text,
+            "desktop-notifications",
+            bool_text(self.desktop_notifications),
+        );
+        push_line(&mut text, "progress-style", bool_text(self.progress_style));
+        push_line(
+            &mut text,
+            "bell",
+            if self.bell { "audible" } else { "none" },
+        );
+        push_line(
+            &mut text,
+            "notify-on-command-finish",
+            notify_policy_text(self.notify_on_command_finish),
+        );
+        push_line(
+            &mut text,
+            "notify-on-command-finish-after",
+            &format!("{}ms", self.notify_on_command_finish_after.as_millis()),
+        );
+        for binding in &self.bindings {
+            push_line(&mut text, "keybind", &binding_text(binding));
+        }
+        text
+    }
+
+    fn set_theme(&mut self, value: &str) -> Result<(), String> {
+        self.theme_overrides = ThemeOverrides::default();
+        let value = value.trim();
+        if let Some((light, dark)) = parse_theme_pair(value)? {
+            let resolved = theme::resolve(&light)?;
+            theme::resolve(&dark)?;
+            self.theme = resolved;
+            self.theme_name = Some(value.to_owned());
+            self.theme_pair = Some((light, dark));
+            return Ok(());
+        }
+        let resolved = theme::resolve(value)?;
+        self.theme = resolved;
+        self.theme_name = Some(value.to_owned());
+        self.theme_pair = None;
+        Ok(())
     }
 
     /// The action bound to a key press, if any.
@@ -428,16 +604,404 @@ fn parse_count(value: &str) -> Result<usize, String> {
         .map_err(|_| format!("`{value}` is not a number"))
 }
 
-enum ColorOverride {
-    Background(Rgb),
-    Foreground(Rgb),
-    Cursor(Rgb),
-    SelectionBackground(Rgb),
-    SelectionForeground(Rgb),
+/// A config file read, with every file it included.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ConfigLoad {
+    pub config: Config,
+    pub errors: Vec<ConfigError>,
+    /// Every file the load read, in read order; empty for in-memory text.
+    pub files: Vec<PathBuf>,
+}
+
+/// How deep `config-file` may nest before it is an error.
+pub const MAX_INCLUDE_DEPTH: usize = 16;
+
+impl ConfigLoad {
+    /// Read `path` and the files it includes.
+    pub fn load(path: &Path) -> ConfigLoad {
+        let mut load = ConfigLoad::default();
+        let mut stack = Vec::new();
+        if let Err(message) = load.read_file(path, 0, &mut stack) {
+            load.errors.push(ConfigError {
+                file: Some(path.to_path_buf()),
+                line: 0,
+                message,
+            });
+        }
+        load
+    }
+
+    fn read_file(
+        &mut self,
+        path: &Path,
+        depth: usize,
+        stack: &mut Vec<PathBuf>,
+    ) -> Result<(), String> {
+        if depth > MAX_INCLUDE_DEPTH {
+            return Err(format!("config files nest deeper than {MAX_INCLUDE_DEPTH}"));
+        }
+        let canonical = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+        if stack.contains(&canonical) {
+            return Err(format!("`config-file` cycle through {}", path.display()));
+        }
+        let text = std::fs::read_to_string(path)
+            .map_err(|err| format!("cannot read {}: {err}", path.display()))?;
+        self.files.push(path.to_path_buf());
+        stack.push(canonical);
+        self.feed(&text, Some(path), depth, stack);
+        stack.pop();
+        Ok(())
+    }
+
+    fn feed(&mut self, text: &str, file: Option<&Path>, depth: usize, stack: &mut Vec<PathBuf>) {
+        let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+        for (index, raw) in text.lines().enumerate() {
+            let line = index + 1;
+            let raw = raw.trim();
+            if raw.is_empty() || raw.starts_with('#') {
+                continue;
+            }
+            let Some((name, value)) = raw.split_once('=') else {
+                self.push(file, line, "expected key = value".to_owned());
+                continue;
+            };
+            let name = name.trim();
+            let value = value.trim();
+            if name == "config-file" {
+                self.include(value, file, line, depth, stack);
+                continue;
+            }
+            if let Err(message) = self.config.set(name, value) {
+                self.push(file, line, message);
+            }
+        }
+    }
+
+    fn include(
+        &mut self,
+        value: &str,
+        file: Option<&Path>,
+        line: usize,
+        depth: usize,
+        stack: &mut Vec<PathBuf>,
+    ) {
+        let (path, optional) = match expand_config_path(value, file) {
+            Ok(result) => result,
+            Err(message) => {
+                self.push(file, line, message);
+                return;
+            }
+        };
+        if optional && !path.exists() {
+            return;
+        }
+        if let Err(message) = self.read_file(&path, depth + 1, stack) {
+            self.push(file, line, message);
+        }
+    }
+
+    fn push(&mut self, file: Option<&Path>, line: usize, message: String) {
+        self.errors.push(ConfigError {
+            file: file.map(Path::to_path_buf),
+            line,
+            message,
+        });
+    }
+}
+
+fn push_line(text: &mut String, name: &str, value: &str) {
+    text.push_str(name);
+    text.push_str(" = ");
+    text.push_str(value);
+    text.push('\n');
+}
+
+fn hex(color: Rgb) -> String {
+    format!("#{:02x}{:02x}{:02x}", color.r, color.g, color.b)
+}
+
+fn bool_text(value: bool) -> &'static str {
+    if value { "true" } else { "false" }
+}
+
+fn feature_text(feature: &FontFeature) -> String {
+    let tag = String::from_utf8_lossy(&feature.tag);
+    match feature.value {
+        0 => format!("-{tag}"),
+        1 => format!("+{tag}"),
+        value => format!("{tag}={value}"),
+    }
+}
+
+fn cursor_style_text(style: CursorStyle) -> &'static str {
+    match style {
+        CursorStyle::Block => "block",
+        CursorStyle::Bar => "bar",
+        CursorStyle::Underline => "underline",
+        CursorStyle::BlockHollow => "block_hollow",
+    }
+}
+
+fn access_text(access: Access) -> &'static str {
+    if access.is_allowed() { "allow" } else { "deny" }
+}
+
+fn notify_policy_text(policy: NotifyPolicy) -> &'static str {
+    match policy {
+        NotifyPolicy::Never => "never",
+        NotifyPolicy::Unfocused => "unfocused",
+        NotifyPolicy::Always => "always",
+    }
+}
+
+fn command_text(spec: &CommandSpec) -> String {
+    let mut text = quote_arg(&spec.program);
+    for arg in &spec.args {
+        text.push(' ');
+        text.push_str(&quote_arg(arg));
+    }
+    text
+}
+
+fn quote_arg(arg: &str) -> String {
+    if arg.is_empty() || arg.chars().any(|ch| ch.is_whitespace() || ch == '"') {
+        format!("\"{}\"", arg.replace('"', ""))
+    } else {
+        arg.to_owned()
+    }
+}
+
+fn binding_text(binding: &Binding) -> String {
+    let mut text = String::new();
+    for (mods, name) in [
+        (GHOSTTY_MODS_CTRL, "ctrl"),
+        (GHOSTTY_MODS_SHIFT, "shift"),
+        (GHOSTTY_MODS_ALT, "alt"),
+        (GHOSTTY_MODS_SUPER, "super"),
+    ] {
+        if binding.mods & mods != 0 {
+            text.push_str(name);
+            text.push('+');
+        }
+    }
+    text.push_str(key_name(binding.key));
+    text.push('=');
+    text.push_str(&action_text(binding.action));
+    text
+}
+
+fn action_text(action: Action) -> String {
+    match action {
+        Action::Paste => "paste_from_clipboard".to_owned(),
+        Action::Copy => "copy_to_clipboard".to_owned(),
+        Action::ScrollPageUp => "scroll_page_up".to_owned(),
+        Action::ScrollPageDown => "scroll_page_down".to_owned(),
+        Action::ScrollLines(lines) => format!("scroll_lines:{lines}"),
+        Action::ScrollTop => "scroll_to_top".to_owned(),
+        Action::ScrollBottom => "scroll_to_bottom".to_owned(),
+        Action::IncreaseFontSize(step) => step_action("increase_font_size", step),
+        Action::DecreaseFontSize(step) => step_action("decrease_font_size", step),
+        Action::ResetFontSize => "reset_font_size".to_owned(),
+        Action::NewTab => "new_tab".to_owned(),
+        Action::CloseSurface => "close_surface".to_owned(),
+        Action::NewSplit(axis) => format!(
+            "new_split:{}",
+            match axis {
+                SplitAxis::Horizontal => "right",
+                SplitAxis::Vertical => "down",
+            }
+        ),
+        Action::GotoSplit(direction) => format!("goto_split:{}", split_direction_text(direction)),
+        Action::ResizeSplit(direction, cells) => {
+            format!("resize_split:{},{cells}", split_direction_text(direction))
+        }
+        Action::ToggleSplitZoom => "toggle_split_zoom".to_owned(),
+        Action::GotoTab(number) => format!("goto_tab:{number}"),
+        Action::LastTab => "last_tab".to_owned(),
+        Action::NextTab => "next_tab".to_owned(),
+        Action::PreviousTab => "previous_tab".to_owned(),
+        Action::Search => "search".to_owned(),
+        Action::NavigateSearch(direction) => format!(
+            "navigate_search:{}",
+            match direction {
+                SearchDirection::Next => "next",
+                SearchDirection::Previous => "previous",
+            }
+        ),
+        Action::EndSearch => "end_search".to_owned(),
+        Action::JumpToPrompt(delta) => format!("jump_to_prompt:{delta}"),
+        Action::ReloadConfig => "reload_config".to_owned(),
+        Action::Quit => "quit".to_owned(),
+    }
+}
+
+fn step_action(name: &str, step: f32) -> String {
+    if (step - 1.0).abs() < f32::EPSILON {
+        name.to_owned()
+    } else {
+        format!("{name}:{step}")
+    }
+}
+
+fn split_direction_text(direction: SplitDirection) -> &'static str {
+    match direction {
+        SplitDirection::Left => "left",
+        SplitDirection::Right => "right",
+        SplitDirection::Up => "up",
+        SplitDirection::Down => "down",
+        SplitDirection::Previous => "previous",
+        SplitDirection::Next => "next",
+    }
+}
+
+/// The config spelling of a key; only keys `parse_key` accepts are bound.
+fn key_name(key: GhosttyKey) -> &'static str {
+    use GhosttyKey::*;
+    match key {
+        A => "a",
+        B => "b",
+        C => "c",
+        D => "d",
+        E => "e",
+        F => "f",
+        G => "g",
+        H => "h",
+        I => "i",
+        J => "j",
+        K => "k",
+        L => "l",
+        M => "m",
+        N => "n",
+        O => "o",
+        P => "p",
+        Q => "q",
+        R => "r",
+        S => "s",
+        T => "t",
+        U => "u",
+        V => "v",
+        W => "w",
+        X => "x",
+        Y => "y",
+        Z => "z",
+        Digit0 => "0",
+        Digit1 => "1",
+        Digit2 => "2",
+        Digit3 => "3",
+        Digit4 => "4",
+        Digit5 => "5",
+        Digit6 => "6",
+        Digit7 => "7",
+        Digit8 => "8",
+        Digit9 => "9",
+        Backquote => "backquote",
+        Backslash => "backslash",
+        BracketLeft => "bracket_left",
+        BracketRight => "bracket_right",
+        Comma => "comma",
+        Equal => "equal",
+        Minus => "minus",
+        Period => "period",
+        Quote => "quote",
+        Semicolon => "semicolon",
+        Slash => "slash",
+        Enter => "enter",
+        Tab => "tab",
+        Space => "space",
+        Backspace => "backspace",
+        Delete => "delete",
+        Insert => "insert",
+        Home => "home",
+        End => "end",
+        PageUp => "page_up",
+        PageDown => "page_down",
+        ArrowUp => "arrow_up",
+        ArrowDown => "arrow_down",
+        ArrowLeft => "arrow_left",
+        ArrowRight => "arrow_right",
+        Escape => "escape",
+        F1 => "f1",
+        F2 => "f2",
+        F3 => "f3",
+        F4 => "f4",
+        F5 => "f5",
+        F6 => "f6",
+        F7 => "f7",
+        F8 => "f8",
+        F9 => "f9",
+        F10 => "f10",
+        F11 => "f11",
+        F12 => "f12",
+        _ => "?",
+    }
 }
 
 fn color(value: &str) -> Result<Rgb, String> {
     theme::parse_color(value).ok_or_else(|| format!("`{value}` is not a color"))
+}
+
+/// Expand `?optional`, `~` and `%VAR%` in a `config-file` value, resolving a
+/// relative path against the including file.
+fn expand_config_path(value: &str, base: Option<&Path>) -> Result<(PathBuf, bool), String> {
+    let (value, optional) = match value.strip_prefix('?') {
+        Some(rest) => (rest.trim(), true),
+        None => (value.trim(), false),
+    };
+    if value.is_empty() {
+        return Err("`config-file` needs a path".to_owned());
+    }
+    let expanded = expand_vars(value)?;
+    let path = if expanded == "~" {
+        home_dir().ok_or_else(|| "`~` needs a home directory".to_owned())?
+    } else if let Some(rest) = expanded
+        .strip_prefix("~/")
+        .or_else(|| expanded.strip_prefix("~\\"))
+    {
+        home_dir()
+            .ok_or_else(|| "`~` needs a home directory".to_owned())?
+            .join(rest)
+    } else {
+        PathBuf::from(&expanded)
+    };
+    let path = if path.is_absolute() {
+        path
+    } else {
+        match base.and_then(Path::parent) {
+            Some(dir) => dir.join(path),
+            None => path,
+        }
+    };
+    Ok((path, optional))
+}
+
+fn expand_vars(value: &str) -> Result<String, String> {
+    let mut out = String::new();
+    let mut rest = value;
+    while let Some(start) = rest.find('%') {
+        out.push_str(&rest[..start]);
+        let after = &rest[start + 1..];
+        let Some(end) = after.find('%') else {
+            out.push_str(&rest[start..]);
+            return Ok(out);
+        };
+        let name = &after[..end];
+        if name.is_empty() {
+            out.push_str("%%");
+        } else {
+            let var =
+                std::env::var_os(name).ok_or_else(|| format!("unknown variable `%{name}%`"))?;
+            out.push_str(&var.to_string_lossy());
+        }
+        rest = &after[end + 1..];
+    }
+    out.push_str(rest);
+    Ok(out)
+}
+
+fn home_dir() -> Option<PathBuf> {
+    std::env::var_os("USERPROFILE")
+        .or_else(|| std::env::var_os("HOME"))
+        .map(PathBuf::from)
 }
 
 fn parse_palette_entry(value: &str) -> Result<(usize, Rgb), String> {
@@ -452,6 +1016,34 @@ fn parse_palette_entry(value: &str) -> Result<(usize, Rgb), String> {
         return Err(format!("palette index {index} is outside 0-15"));
     }
     Ok((index, self::color(color.trim())?))
+}
+
+/// `light:X,dark:Y`; `None` when the value names one theme.
+fn parse_theme_pair(value: &str) -> Result<Option<(String, String)>, String> {
+    let mut light = None;
+    let mut dark = None;
+    let mut seen = false;
+    for part in value.split(',') {
+        let part = part.trim();
+        if let Some(name) = part.strip_prefix("light:") {
+            light = Some(name.trim().to_owned());
+            seen = true;
+        } else if let Some(name) = part.strip_prefix("dark:") {
+            dark = Some(name.trim().to_owned());
+            seen = true;
+        } else if seen || value.contains(':') {
+            return Err(format!("`{value}` is not light:NAME,dark:NAME"));
+        }
+    }
+    if !seen {
+        return Ok(None);
+    }
+    match (light, dark) {
+        (Some(light), Some(dark)) if !light.is_empty() && !dark.is_empty() => {
+            Ok(Some((light, dark)))
+        }
+        _ => Err(format!("`{value}` needs both light:NAME and dark:NAME")),
+    }
 }
 
 fn parse_cursor_style(value: &str) -> Result<CursorStyle, String> {
@@ -607,6 +1199,7 @@ fn parse_action(action: &str) -> Result<Action, String> {
             .parse()
             .map(Action::JumpToPrompt)
             .map_err(|_| format!("`{delta}` is not a prompt count")),
+        ("reload_config", None) => Ok(Action::ReloadConfig),
         ("quit", None) => Ok(Action::Quit),
         (other, _) => Err(format!("unknown action `{other}`")),
     }
@@ -892,6 +1485,7 @@ pub fn default_bindings() -> Vec<Binding> {
         ),
         bind(ctrl | shift, ArrowUp, Action::JumpToPrompt(-1)),
         bind(ctrl | shift, ArrowDown, Action::JumpToPrompt(1)),
+        bind(ctrl | shift, Comma, Action::ReloadConfig),
     ]
 }
 
@@ -1079,7 +1673,7 @@ font-family = Cascadia Mono, Consolas\nfont-family = Courier New\nfont-family-bo
     }
 
     #[test]
-    fn theme_and_color_keys_resolve_after_the_file_is_read() {
+    fn theme_then_color_lines_override_the_theme() {
         let text = "\
 theme = Nord
 background = #000000
@@ -1426,5 +2020,234 @@ notify-on-command-finish-after = soon
             config.action_for(GhosttyKey::ArrowUp, GHOSTTY_MODS_CTRL | GHOSTTY_MODS_SHIFT),
             Some(Action::JumpToPrompt(2))
         );
+    }
+
+    #[test]
+    fn reload_config_is_bound_to_ctrl_shift_comma() {
+        let config = Config::default();
+        assert_eq!(
+            config.action_for(GhosttyKey::Comma, GHOSTTY_MODS_CTRL | GHOSTTY_MODS_SHIFT),
+            Some(Action::ReloadConfig)
+        );
+        let (config, errors) = Config::parse("keybind = ctrl+shift+comma=reload_config\n");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(
+            config.action_for(GhosttyKey::Comma, GHOSTTY_MODS_CTRL | GHOSTTY_MODS_SHIFT),
+            Some(Action::ReloadConfig)
+        );
+    }
+
+    /// A unique temp directory for the include tests.
+    struct TempDir(PathBuf);
+
+    impl TempDir {
+        fn new(name: &str) -> TempDir {
+            let dir =
+                std::env::temp_dir().join(format!("tking-config-{}-{name}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).expect("temp dir");
+            TempDir(dir)
+        }
+
+        fn write(&self, name: &str, text: &str) -> PathBuf {
+            let path = self.0.join(name);
+            std::fs::write(&path, text).expect("write config");
+            path
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn a_config_file_includes_another_relative_to_itself() {
+        let dir = TempDir::new("chain");
+        let child = dir.write("child.conf", "font-size = 21\ntheme = nord\n");
+        let root = dir.write(
+            "config",
+            "font-family = Consolas\nconfig-file = child.conf\n",
+        );
+
+        let load = ConfigLoad::load(&root);
+        assert!(load.errors.is_empty(), "{:?}", load.errors);
+        assert_eq!(load.config.font_size, 21.0);
+        assert_eq!(load.config.theme.name, "nord");
+        assert_eq!(load.config.font_families, ["Consolas"]);
+        assert_eq!(load.files.len(), 2);
+        assert_eq!(load.files[1], child);
+    }
+
+    #[test]
+    fn an_optional_include_may_be_missing() {
+        let dir = TempDir::new("optional");
+        let root = dir.write("config", "config-file = ?missing.conf\nfont-size = 12\n");
+        let load = ConfigLoad::load(&root);
+        assert!(load.errors.is_empty(), "{:?}", load.errors);
+        assert_eq!(load.config.font_size, 12.0);
+        assert_eq!(load.files.len(), 1);
+    }
+
+    #[test]
+    fn a_missing_include_is_an_error_at_its_line() {
+        let dir = TempDir::new("missing");
+        let root = dir.write("config", "font-size = 12\nconfig-file = missing.conf\n");
+        let load = ConfigLoad::load(&root);
+        assert_eq!(load.errors.len(), 1);
+        assert_eq!(load.errors[0].line, 2);
+        assert_eq!(load.errors[0].file.as_deref(), Some(root.as_path()));
+    }
+
+    #[test]
+    fn a_cycle_is_reported_and_does_not_hang() {
+        let dir = TempDir::new("cycle");
+        let a = dir.write("a.conf", "config-file = b.conf\nfont-size = 13\n");
+        dir.write("b.conf", "config-file = a.conf\n");
+        let load = ConfigLoad::load(&a);
+        assert_eq!(load.errors.len(), 1, "{:?}", load.errors);
+        assert!(
+            load.errors[0].message.contains("cycle"),
+            "{:?}",
+            load.errors
+        );
+        assert_eq!(load.config.font_size, 13.0);
+        assert_eq!(load.files.len(), 2);
+    }
+
+    #[test]
+    fn an_error_in_an_include_names_its_file() {
+        let dir = TempDir::new("named");
+        let child = dir.write("child.conf", "# ok\nwhat = 1\n");
+        let root = dir.write("config", "config-file = child.conf\n");
+        let load = ConfigLoad::load(&root);
+        assert_eq!(load.errors.len(), 1);
+        assert_eq!(load.errors[0].file.as_deref(), Some(child.as_path()));
+        assert_eq!(load.errors[0].line, 2);
+        let text = load.errors[0].to_string();
+        assert!(text.starts_with(&child.display().to_string()), "{text}");
+    }
+
+    #[test]
+    fn a_config_file_line_is_rejected_in_memory() {
+        let (_, errors) = Config::parse("config-file = other.conf\n");
+        assert_eq!(errors.len(), 1);
+    }
+
+    #[test]
+    fn a_theme_line_wins_over_colors_before_it() {
+        let (config, errors) = Config::parse("background = #000000\ntheme = nord\n");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(
+            config.theme.background,
+            theme::builtin("nord").unwrap().background
+        );
+    }
+
+    #[test]
+    fn a_color_line_wins_over_a_theme_before_it() {
+        let (config, errors) = Config::parse("theme = nord\nbackground = #000000\n");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(
+            config.theme.background,
+            theme::parse_color("#000000").unwrap()
+        );
+        assert_eq!(
+            config.theme.foreground,
+            theme::builtin("nord").unwrap().foreground
+        );
+    }
+
+    #[test]
+    fn a_theme_pair_resolves_by_system_theme() {
+        let (mut config, errors) =
+            Config::parse("theme = light:catppuccin-latte,dark:catppuccin-mocha\n");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(config.theme.name, "catppuccin-latte");
+        assert_eq!(
+            config
+                .theme_pair
+                .as_ref()
+                .map(|(light, dark)| (light.as_str(), dark.as_str())),
+            Some(("catppuccin-latte", "catppuccin-mocha"))
+        );
+        config.resolve_system_theme(true);
+        assert_eq!(config.theme.name, "catppuccin-mocha");
+        config.resolve_system_theme(false);
+        assert_eq!(config.theme.name, "catppuccin-latte");
+    }
+
+    #[test]
+    fn a_pair_keeps_the_color_lines_after_it() {
+        let (mut config, errors) = Config::parse(
+            "theme = light:catppuccin-latte,dark:catppuccin-mocha\nbackground = #010203\n",
+        );
+        assert!(errors.is_empty(), "{errors:?}");
+        config.resolve_system_theme(true);
+        assert_eq!(
+            config.theme.background,
+            theme::parse_color("#010203").unwrap()
+        );
+    }
+
+    #[test]
+    fn a_bad_theme_pair_is_reported() {
+        let (config, errors) = Config::parse("theme = light:nord\n");
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert!(config.theme_pair.is_none());
+        let (_, errors) = Config::parse("theme = light:nord,dark:neon\n");
+        assert_eq!(errors.len(), 1, "{errors:?}");
+    }
+
+    #[test]
+    fn to_text_round_trips_through_parse() {
+        let text = "\
+theme = light:catppuccin-latte,dark:catppuccin-mocha
+background = #010203
+palette = 3 = #aabbcc
+font-family = Cascadia Mono, Consolas
+font-family-bold = Cascadia Code
+font-feature = -calt, +ss01
+font-size = 17.5
+title = my shell
+title-from-shell = true
+command = pwsh -NoLogo -WorkingDirectory \"C:\\Program Files\\x\"
+window-padding-x = 3
+scrollback-lines = 4000
+update-check = false
+update-url = https://example.com/latest
+cursor-style = underline
+cursor-blink = true
+confirm-close-surface = false
+clipboard-read = allow
+clipboard-write = deny
+kitty-image-protocol = disabled
+shell-integration = false
+desktop-notifications = false
+progress-style = false
+bell = none
+notify-on-command-finish = always
+notify-on-command-finish-after = 250ms
+keybind = ctrl+shift+t=new_tab
+keybind = ctrl+shift+o=new_split:down
+keybind = alt+shift+right=resize_split:right,4
+keybind = ctrl+shift+up=jump_to_prompt:-2
+";
+        let (config, errors) = Config::parse(text);
+        assert!(errors.is_empty(), "{errors:?}");
+        let printed = config.to_text();
+        let (again, errors) = Config::parse(&printed);
+        assert!(errors.is_empty(), "{errors:?}\n{printed}");
+        assert_eq!(again, config, "{printed}");
+    }
+
+    #[test]
+    fn to_text_round_trips_the_defaults() {
+        let config = Config::default();
+        let printed = config.to_text();
+        let (again, errors) = Config::parse(&printed);
+        assert!(errors.is_empty(), "{errors:?}\n{printed}");
+        assert_eq!(again, config, "{printed}");
     }
 }

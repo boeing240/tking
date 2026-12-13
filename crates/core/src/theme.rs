@@ -1,23 +1,14 @@
-//! Built-in color themes and hex color parsing.
+//! Color themes: the built-in catalog, user theme files and hex parsing.
 
 use std::fmt;
+use std::path::PathBuf;
 
 use tking_vt_sys::Rgb;
 
 /// The theme used when the config does not name one.
 pub const DEFAULT_THEME: &str = "dracula";
 
-/// Names accepted by `theme = ...`, in menu order.
-pub const THEME_NAMES: &[&str] = &[
-    "dracula",
-    "catppuccin-mocha",
-    "catppuccin-latte",
-    "tokyo-night",
-    "nord",
-    "gruvbox-dark",
-    "solarized-dark",
-    "one-dark",
-];
+include!(concat!(env!("OUT_DIR"), "/builtin_themes.rs"));
 
 /// One complete look: base colors, selection colors and the 16 ANSI colors.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -62,128 +53,160 @@ const fn rgb(hex: u32) -> Rgb {
     }
 }
 
-fn theme(
-    name: &str,
-    background: u32,
-    foreground: u32,
-    cursor: u32,
-    selection_background: u32,
-    selection_foreground: u32,
-    ansi: [u32; 16],
-) -> Theme {
+/// The values a theme file does not set, and the theme a missing one falls
+/// back to.
+fn base(name: &str) -> Theme {
     Theme {
         name: name.to_owned(),
-        background: rgb(background),
-        foreground: rgb(foreground),
-        cursor: rgb(cursor),
-        selection_background: rgb(selection_background),
-        selection_foreground: rgb(selection_foreground),
-        ansi: ansi.map(rgb),
+        background: rgb(0x282a36),
+        foreground: rgb(0xf8f8f2),
+        cursor: rgb(0xf8f8f2),
+        selection_background: rgb(0x44475a),
+        selection_foreground: rgb(0xffffff),
+        ansi: [
+            0x21222c, 0xff5555, 0x50fa7b, 0xf1fa8c, 0xbd93f9, 0xff79c6, 0x8be9fd, 0xf8f8f2,
+            0x6272a4, 0xff6e6e, 0x69ff94, 0xffffa5, 0xd6acff, 0xff92df, 0xa4ffff, 0xffffff,
+        ]
+        .map(rgb),
     }
 }
 
-/// Look up a built-in theme by name (case-insensitive, `_` equals `-`).
+/// Every built-in theme name, sorted.
+pub fn builtin_names() -> Vec<String> {
+    FILES.iter().map(|(name, _)| (*name).to_owned()).collect()
+}
+
+/// Look up a built-in theme by name (case-insensitive, `_` and ` ` equal `-`).
 pub fn builtin(name: &str) -> Option<Theme> {
-    let key = name.trim().to_ascii_lowercase().replace('_', "-");
-    Some(match key.as_str() {
-        "catppuccin-mocha" => theme(
-            "catppuccin-mocha",
-            0x1e1e2e,
-            0xcdd6f4,
-            0xf5e0dc,
-            0x585b70,
-            0xcdd6f4,
-            [
-                0x45475a, 0xf38ba8, 0xa6e3a1, 0xf9e2af, 0x89b4fa, 0xf5c2e7, 0x94e2d5, 0xbac2de,
-                0x585b70, 0xf38ba8, 0xa6e3a1, 0xf9e2af, 0x89b4fa, 0xf5c2e7, 0x94e2d5, 0xa6adc8,
-            ],
-        ),
-        "catppuccin-latte" => theme(
-            "catppuccin-latte",
-            0xeff1f5,
-            0x4c4f69,
-            0xdc8a78,
-            0xccd0da,
-            0x4c4f69,
-            [
-                0x5c5f77, 0xd20f39, 0x40a02b, 0xdf8e1d, 0x1e66f5, 0xea76cb, 0x179299, 0xacb0be,
-                0x6c6f85, 0xd20f39, 0x40a02b, 0xdf8e1d, 0x1e66f5, 0xea76cb, 0x179299, 0xbcc0cc,
-            ],
-        ),
-        "tokyo-night" => theme(
-            "tokyo-night",
-            0x1a1b26,
-            0xc0caf5,
-            0xc0caf5,
-            0x283457,
-            0xc0caf5,
-            [
-                0x15161e, 0xf7768e, 0x9ece6a, 0xe0af68, 0x7aa2f7, 0xbb9af7, 0x7dcfff, 0xa9b1d6,
-                0x414868, 0xf7768e, 0x9ece6a, 0xe0af68, 0x7aa2f7, 0xbb9af7, 0x7dcfff, 0xc0caf5,
-            ],
-        ),
-        "dracula" => theme(
-            "dracula",
-            0x282a36,
-            0xf8f8f2,
-            0xf8f8f2,
-            0x44475a,
-            0xf8f8f2,
-            [
-                0x21222c, 0xff5555, 0x50fa7b, 0xf1fa8c, 0xbd93f9, 0xff79c6, 0x8be9fd, 0xf8f8f2,
-                0x6272a4, 0xff6e6e, 0x69ff94, 0xffffa5, 0xd6acff, 0xff92df, 0xa4ffff, 0xffffff,
-            ],
-        ),
-        "nord" => theme(
-            "nord",
-            0x2e3440,
-            0xd8dee9,
-            0xd8dee9,
-            0x4c566a,
-            0xd8dee9,
-            [
-                0x3b4252, 0xbf616a, 0xa3be8c, 0xebcb8b, 0x81a1c1, 0xb48ead, 0x88c0d0, 0xe5e9f0,
-                0x4c566a, 0xbf616a, 0xa3be8c, 0xebcb8b, 0x81a1c1, 0xb48ead, 0x8fbcbb, 0xeceff4,
-            ],
-        ),
-        "gruvbox-dark" => theme(
-            "gruvbox-dark",
-            0x282828,
-            0xebdbb2,
-            0xebdbb2,
-            0x504945,
-            0xebdbb2,
-            [
-                0x282828, 0xcc241d, 0x98971a, 0xd79921, 0x458588, 0xb16286, 0x689d6a, 0xa89984,
-                0x928374, 0xfb4934, 0xb8bb26, 0xfabd2f, 0x83a598, 0xd3869b, 0x8ec07c, 0xebdbb2,
-            ],
-        ),
-        "solarized-dark" => theme(
-            "solarized-dark",
-            0x002b36,
-            0x839496,
-            0x839496,
-            0x073642,
-            0x839496,
-            [
-                0x073642, 0xdc322f, 0x859900, 0xb58900, 0x268bd2, 0xd33682, 0x2aa198, 0xeee8d5,
-                0x002b36, 0xcb4b16, 0x586e75, 0x657b83, 0x839496, 0x6c71c4, 0x93a1a1, 0xfdf6e3,
-            ],
-        ),
-        "one-dark" => theme(
-            "one-dark",
-            0x282c34,
-            0xabb2bf,
-            0x528bff,
-            0x3e4451,
-            0xabb2bf,
-            [
-                0x282c34, 0xe06c75, 0x98c379, 0xe5c07b, 0x61afef, 0xc678dd, 0x56b6c2, 0xabb2bf,
-                0x5c6370, 0xe06c75, 0x98c379, 0xe5c07b, 0x61afef, 0xc678dd, 0x56b6c2, 0xffffff,
-            ],
-        ),
-        _ => return None,
-    })
+    let key = normalize(name);
+    let (name, text) = FILES.iter().find(|(name, _)| *name == key)?;
+    parse_theme(name, text).ok()
+}
+
+/// Parse a Ghostty theme file; keys it omits keep the Dracula values.
+pub fn parse_theme(name: &str, text: &str) -> Result<Theme, String> {
+    let mut theme = base(name);
+    for (index, raw) in text.lines().enumerate() {
+        let line = index + 1;
+        let raw = raw.trim();
+        if raw.is_empty() || raw.starts_with('#') {
+            continue;
+        }
+        let Some((key, value)) = raw.split_once('=') else {
+            return Err(format!("line {line}: expected key = value"));
+        };
+        let key = key.trim();
+        let value = value.trim();
+        let color =
+            || parse_color(value).ok_or_else(|| format!("line {line}: `{value}` is not a color"));
+        match key {
+            "background" => theme.background = color()?,
+            "foreground" => theme.foreground = color()?,
+            "cursor-color" => theme.cursor = color()?,
+            "selection-background" => theme.selection_background = color()?,
+            "selection-foreground" => theme.selection_foreground = color()?,
+            "palette" => {
+                let (index, value) = value
+                    .split_once('=')
+                    .ok_or_else(|| format!("line {line}: `{value}` is not index=color"))?;
+                let index: usize = index
+                    .trim()
+                    .parse()
+                    .map_err(|_| format!("line {line}: `{index}` is not a palette index"))?;
+                let color = parse_color(value.trim())
+                    .ok_or_else(|| format!("line {line}: `{value}` is not a color"))?;
+                theme
+                    .set_ansi(index, color)
+                    .ok_or_else(|| format!("line {line}: palette index {index} is outside 0-15"))?;
+            }
+            // Ghostty theme files carry the text color drawn inside the
+            // cursor; tking has no field for it.
+            "cursor-text" => {}
+            other => return Err(format!("line {line}: unknown theme key `{other}`")),
+        }
+    }
+    Ok(theme)
+}
+
+/// `%APPDATA%\tking\themes`.
+pub fn user_theme_dir() -> Option<PathBuf> {
+    std::env::var_os("APPDATA").map(|dir| PathBuf::from(dir).join("tking").join("themes"))
+}
+
+/// Read the user theme whose file name matches `name`.
+pub fn user_theme(name: &str) -> Result<Option<Theme>, String> {
+    let Some(dir) = user_theme_dir() else {
+        return Ok(None);
+    };
+    let Ok(entries) = std::fs::read_dir(&dir) else {
+        return Ok(None);
+    };
+    let key = normalize(name);
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let extension = path.extension().and_then(|ext| ext.to_str());
+        if extension.is_some_and(|ext| !ext.eq_ignore_ascii_case("conf")) {
+            continue;
+        }
+        let Some(stem) = path.file_stem().and_then(|stem| stem.to_str()) else {
+            continue;
+        };
+        if normalize(stem) != key {
+            continue;
+        }
+        let text = std::fs::read_to_string(&path)
+            .map_err(|err| format!("cannot read {}: {err}", path.display()))?;
+        let theme =
+            parse_theme(&key, &text).map_err(|message| format!("{}: {message}", path.display()))?;
+        return Ok(Some(theme));
+    }
+    Ok(None)
+}
+
+/// The user theme names, sorted.
+pub fn user_names() -> Vec<String> {
+    let Some(dir) = user_theme_dir() else {
+        return Vec::new();
+    };
+    let Ok(entries) = std::fs::read_dir(&dir) else {
+        return Vec::new();
+    };
+    let mut names: Vec<String> = entries
+        .flatten()
+        .filter_map(|entry| {
+            let path = entry.path();
+            let extension = path.extension().and_then(|ext| ext.to_str());
+            if extension.is_some_and(|ext| !ext.eq_ignore_ascii_case("conf")) {
+                return None;
+            }
+            path.file_stem()
+                .and_then(|stem| stem.to_str())
+                .map(normalize)
+        })
+        .collect();
+    names.sort();
+    names.dedup();
+    names
+}
+
+/// Look up a theme a config may name: a user theme first, then the catalog.
+pub fn lookup(name: &str) -> Option<Theme> {
+    match user_theme(name) {
+        Ok(Some(theme)) => Some(theme),
+        _ => builtin(name),
+    }
+}
+
+/// Resolve a theme name, naming a broken user theme file.
+pub fn resolve(name: &str) -> Result<Theme, String> {
+    match user_theme(name)? {
+        Some(theme) => Ok(theme),
+        None => builtin(name).ok_or_else(|| format!("unknown theme `{name}` (try --list-themes)")),
+    }
+}
+
+fn normalize(name: &str) -> String {
+    name.trim().to_ascii_lowercase().replace(['_', ' '], "-")
 }
 
 /// Parse `#rgb`, `#rrggbb` or the same without the leading `#`.
@@ -219,9 +242,9 @@ mod tests {
 
     #[test]
     fn every_advertised_theme_resolves() {
-        for name in THEME_NAMES {
-            let theme = builtin(name).unwrap_or_else(|| panic!("{name} is missing"));
-            assert_eq!(&theme.name, name);
+        for name in builtin_names() {
+            let theme = builtin(&name).unwrap_or_else(|| panic!("{name} is missing"));
+            assert_eq!(theme.name, name);
         }
     }
 
@@ -229,6 +252,10 @@ mod tests {
     fn theme_lookup_ignores_case_and_separator_style() {
         assert_eq!(
             builtin("Catppuccin_Mocha").map(|theme| theme.name),
+            Some("catppuccin-mocha".to_owned())
+        );
+        assert_eq!(
+            builtin("Catppuccin Mocha").map(|theme| theme.name),
             Some("catppuccin-mocha".to_owned())
         );
         assert_eq!(builtin("no-such-theme"), None);
@@ -242,6 +269,34 @@ mod tests {
         };
         assert!(luminance(theme.background) < 64.0);
         assert!(luminance(theme.foreground) > 128.0);
+    }
+
+    #[test]
+    fn the_catalog_is_the_sixty_odd_ghostty_files() {
+        let names = builtin_names();
+        assert!(names.len() >= 60, "{} themes", names.len());
+        assert!(names.contains(&"dracula".to_owned()));
+        assert!(names.contains(&"catppuccin-mocha".to_owned()));
+        assert!(names.contains(&"one-dark".to_owned()));
+        assert!(names.contains(&"tokyo-night".to_owned()));
+        assert!(names.contains(&"solarized-dark".to_owned()));
+        assert!(names.windows(2).all(|pair| pair[0] < pair[1]), "sorted");
+    }
+
+    #[test]
+    fn latte_is_light_and_dracula_is_dark() {
+        assert!(!builtin("catppuccin-latte").unwrap().is_dark());
+        assert!(builtin("dracula").unwrap().is_dark());
+        assert!(builtin("nord").unwrap().is_dark());
+    }
+
+    #[test]
+    fn ansi_overrides_stay_in_range() {
+        let mut theme = builtin(DEFAULT_THEME).unwrap();
+        let red = Rgb { r: 1, g: 2, b: 3 };
+        assert_eq!(theme.set_ansi(1, red), Some(()));
+        assert_eq!(theme.ansi[1], red);
+        assert_eq!(theme.set_ansi(16, red), None);
     }
 
     #[test]
@@ -268,22 +323,32 @@ mod tests {
     }
 
     #[test]
-    fn every_dark_theme_is_dark_and_latte_is_not() {
-        for name in THEME_NAMES
-            .iter()
-            .filter(|name| **name != "catppuccin-latte")
-        {
-            assert!(builtin(name).unwrap().is_dark(), "{name} should be dark");
-        }
-        assert!(!builtin("catppuccin-latte").unwrap().is_dark());
+    fn a_theme_file_keeps_the_base_for_keys_it_omits() {
+        let theme = parse_theme("mine", "background = #010203\n").expect("theme");
+        assert_eq!(theme.name, "mine");
+        assert_eq!(theme.background, parse_color("#010203").unwrap());
+        assert_eq!(theme.foreground, base("x").foreground);
+        assert_eq!(theme.ansi[15], base("x").ansi[15]);
     }
 
     #[test]
-    fn ansi_overrides_stay_in_range() {
-        let mut theme = builtin(DEFAULT_THEME).unwrap();
-        let red = Rgb { r: 1, g: 2, b: 3 };
-        assert_eq!(theme.set_ansi(1, red), Some(()));
-        assert_eq!(theme.ansi[1], red);
-        assert_eq!(theme.set_ansi(16, red), None);
+    fn a_theme_file_parses_palette_entries_and_ignores_cursor_text() {
+        let theme = parse_theme(
+            "mine",
+            "palette = 1=#aabbcc\ncursor-text = #ffffff\nselection-background = #123456\n",
+        )
+        .expect("theme");
+        assert_eq!(theme.ansi[1], parse_color("#aabbcc").unwrap());
+        assert_eq!(theme.selection_background, parse_color("#123456").unwrap());
+    }
+
+    #[test]
+    fn a_bad_theme_file_names_its_line() {
+        let message = parse_theme("mine", "background = nope\n").expect_err("bad color");
+        assert!(message.starts_with("line 1:"), "{message}");
+        let message = parse_theme("mine", "what = #000000\n").expect_err("bad key");
+        assert!(message.contains("unknown theme key"), "{message}");
+        let message = parse_theme("mine", "palette = 16=#000000\n").expect_err("bad index");
+        assert!(message.contains("outside 0-15"), "{message}");
     }
 }

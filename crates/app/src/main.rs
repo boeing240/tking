@@ -2,15 +2,37 @@
 
 use std::process::ExitCode;
 
+use tking_app::cli::{Cli, CliAction};
 use tking_core::Version;
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let console = !args.is_empty() && attach_console();
-    if let Some(code) = handle_args(&args) {
-        return code;
+    let cli = match Cli::parse(&args) {
+        Ok(cli) => cli,
+        Err(message) => {
+            eprintln!("tking: {message}");
+            return ExitCode::from(2);
+        }
+    };
+    match cli.action {
+        CliAction::Version => {
+            println!("tking {}", Version::current());
+            ExitCode::SUCCESS
+        }
+        CliAction::Help => {
+            print_help();
+            ExitCode::SUCCESS
+        }
+        CliAction::CheckUpdate => check_update(&cli),
+        CliAction::ShowConfig => show_config(&cli),
+        CliAction::ListThemes => list_themes(),
+        CliAction::Run => open(cli, console),
     }
-    if let Err(err) = tking_app::run() {
+}
+
+fn open(cli: Cli, console: bool) -> ExitCode {
+    if let Err(err) = tking_app::run(cli) {
         eprintln!("tking: {err}");
         if !console {
             message_box(&format!("tking could not start:\n{err}"));
@@ -20,28 +42,24 @@ fn main() -> ExitCode {
     ExitCode::SUCCESS
 }
 
-/// Handle the flags that do not open a window. `None` starts the terminal.
-fn handle_args(args: &[String]) -> Option<ExitCode> {
-    let arg = args.first()?;
-    match arg.as_str() {
-        "--version" | "-V" => {
-            println!("tking {}", Version::current());
-            Some(ExitCode::SUCCESS)
-        }
-        "--help" | "-h" => {
-            print_help();
-            Some(ExitCode::SUCCESS)
-        }
-        "--check-update" => Some(check_update()),
-        other => {
-            eprintln!("tking: unknown argument `{other}` (try --help)");
-            Some(ExitCode::from(2))
-        }
-    }
+fn show_config(cli: &Cli) -> ExitCode {
+    let load = tking_app::load_config_at(cli.config_file.as_deref(), &cli.overrides);
+    print!("{}", load.config.to_text());
+    ExitCode::SUCCESS
 }
 
-fn check_update() -> ExitCode {
-    let config = tking_app::load_config();
+fn list_themes() -> ExitCode {
+    for name in tking_core::theme_names() {
+        println!("{name}");
+    }
+    for name in tking_core::user_theme_names() {
+        println!("{name} (user)");
+    }
+    ExitCode::SUCCESS
+}
+
+fn check_update(cli: &Cli) -> ExitCode {
+    let config = tking_app::load_config_at(cli.config_file.as_deref(), &cli.overrides).config;
     if !config.update_check {
         println!("tking: update check is disabled in the config");
         return ExitCode::SUCCESS;
@@ -145,10 +163,21 @@ fn print_help() {
 tking — terminal emulator
 
 Usage:
-  tking                 open the terminal
-  tking --check-update  ask the update endpoint for a newer release
-  tking --version       print the version
-  tking --help          print this help
+  tking [--config-file=PATH] [--KEY=VALUE ...]
+  tking --check-update
+  tking --show-config
+  tking --list-themes
+  tking --version
+  tking --help
+
+Every config key is a flag: `tking --font-size=18 --theme=nord`.
+
+  --config-file=PATH  read PATH instead of %APPDATA%\\tking\\config
+  --check-update      ask the update endpoint for a newer release
+  --show-config       print the effective configuration
+  --list-themes       print the theme names a config may use
+  --version           print the version
+  --help              print this help
 
 Config: %APPDATA%\\tking\\config"
     );

@@ -123,10 +123,22 @@ impl Default for UiConfig {
     }
 }
 
+/// The font fields of [`UiConfig`], reused for a live reload.
+#[derive(Debug, Clone, PartialEq)]
+pub struct UiFont {
+    pub font_size: f32,
+    pub font_families: Vec<String>,
+    pub font_family_bold: Option<String>,
+    pub font_family_italic: Option<String>,
+    pub font_family_bold_italic: Option<String>,
+    pub font_features: Vec<FontFeature>,
+}
+
 /// Turns session snapshots into scenes and owns the font pipeline.
 pub struct Ui {
     db: FontDatabase,
     families: FamilySet,
+    features: Vec<FontFeature>,
     fonts: FontStack,
     cell: CellMetrics,
     shaper: Shaper,
@@ -189,6 +201,7 @@ impl Ui {
             atlas: GlyphAtlas::new(config.atlas_size, config.atlas_size),
             color_atlas: GlyphAtlas::new_rgba(config.atlas_size, config.atlas_size),
             atlas_generation: 0,
+            features: config.font_features.clone(),
             font_size: config.font_size,
             scale,
             padding_logical: config.padding,
@@ -280,17 +293,72 @@ impl Ui {
 
     /// Reload the font at a new logical size, discarding the atlas.
     pub fn set_font_size(&mut self, font_size: f32) -> Result<(), UiError> {
-        if !font_size.is_finite() || font_size <= 0.0 {
+        let font = UiFont {
+            font_size,
+            ..self.font_config()
+        };
+        self.set_font(font)
+    }
+
+    /// The font settings the current faces were loaded with.
+    pub fn font_config(&self) -> UiFont {
+        UiFont {
+            font_size: self.font_size,
+            font_families: self.families.regular.clone(),
+            font_family_bold: self.families.bold.clone(),
+            font_family_italic: self.families.italic.clone(),
+            font_family_bold_italic: self.families.bold_italic.clone(),
+            font_features: self.features.clone(),
+        }
+    }
+
+    /// Reload families, features and size, discarding the atlas.
+    pub fn set_font(&mut self, font: UiFont) -> Result<(), UiError> {
+        if !font.font_size.is_finite() || font.font_size <= 0.0 {
             return Ok(());
         }
-        let fonts = FontStack::load(&self.db, &self.families, font_size * self.scale)?;
+        let families = FamilySet {
+            regular: font.font_families,
+            bold: font.font_family_bold,
+            italic: font.font_family_italic,
+            bold_italic: font.font_family_bold_italic,
+        };
+        let fonts = FontStack::load(&self.db, &families, font.font_size * self.scale)?;
+        let features: Vec<FeatureOverride> = font
+            .font_features
+            .iter()
+            .map(|feature| (feature.tag, feature.value))
+            .collect();
         self.cell = fonts.cell_metrics();
         self.fonts = fonts;
-        self.font_size = font_size;
+        self.families = families;
+        self.shaper = Shaper::with_overrides(&features);
+        self.features = font.font_features;
+        self.font_size = font.font_size;
         self.atlas.clear();
         self.color_atlas.clear();
         self.atlas_generation += 1;
         Ok(())
+    }
+
+    /// Reload the grid padding for the current scale.
+    pub fn set_padding(&mut self, padding: u32) {
+        self.padding_logical = padding;
+        self.padding = physical_padding(padding, self.scale);
+    }
+
+    /// Repaint with new theme colors; the atlas is unaffected.
+    pub fn set_colors(
+        &mut self,
+        background: Rgb,
+        foreground: Rgb,
+        selection_background: Option<Rgb>,
+        selection_foreground: Option<Rgb>,
+    ) {
+        self.background = background;
+        self.foreground = foreground;
+        self.selection_background = selection_background;
+        self.selection_foreground = selection_foreground;
     }
 
     /// Font size in logical pixels at scale 1.0.
