@@ -18,8 +18,7 @@ milestones after it are in `docs/plans/ghostty-parity.md`.
 - In progress: nothing.
 - Next step: write `docs/plans/m10.md` (find bar, OSC 8 links, OSC 52
   consent policy) from the gap analysis, then implement it.
-- Last release: `v0.5.2` (2026-12-13), tag on `7fa09bb`; CI green on
-  `01c368e`.
+- Last release: `v0.5.2` (2026-12-13), tag `7fa09bb` on the remote.
 
 ## Milestones
 
