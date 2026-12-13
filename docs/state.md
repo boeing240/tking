@@ -269,6 +269,14 @@ milestones after it are in `docs/plans/ghostty-parity.md`.
     the unpacked exe reports PE subsystem 2 and `tking 0.5.1`, and the window
     capture of the released build shows the color-only active tab with even
     gaps and no separators.
+  - Released as `v0.5.2` from a tag push (run 49092448007): `sha256sum -c`
+    passes on the downloaded zip and setup exe, the unpacked exe reports PE
+    subsystem 2 and `tking 0.5.2`, and the window capture of the released
+    build shows the tab crosses 8 px across with a 2 px stroke, level with
+    the `+` button and the window `×` (ink rows 14-21, 12-23 and 13-22).
+    CI run 49092438554 failed at Format on the tag commit; `a3e713e`
+    reformats one call (whitespace only, the binaries are unchanged) and CI
+    run 49093008397 is green.
 
 ## In progress
 
@@ -454,6 +462,10 @@ from the gap analysis, then implement it.
   `None` and `Ui` clears and rebuilds the scene once.
 - The font pipeline and scene integration tests are `#![cfg(windows)]`
   because they need an installed monospaced system font and a D3D11 device.
+- `cargo fmt --check && … ; echo DONE` reports success whatever the chain
+  did: the `echo` owns the exit code, so an unformatted call shipped in the
+  `v0.5.2` tag and CI's Format step went red. Run each check on its own or
+  end the chain with `&& echo OK`.
 - `PrintWindow(hwnd, hdc, 2)` captures the D3D11 flip-model window;
   `Graphics.CopyFromScreen` fails in this non-interactive session.
 - Windows `CreateProcess` searches `System32` before `PATH`, so xtask's `tar`
