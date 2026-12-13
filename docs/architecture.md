@@ -86,7 +86,10 @@
 4. `crates/ui` groups each row's cells into style runs, shapes each run with
    `Shaper`, rasterizes new glyphs into `GlyphAtlas`, and emits a `Scene`:
    background color, solid quads (cell backgrounds, cursor, decorations) and
-   glyph quads `(x, y, u, v, w, h, color)` in physical pixels. Panes are
+   glyph quads `(x, y, u, v, w, h, color)` in physical pixels. A cell carries
+   its whole grapheme cluster (`StyledCell::cluster`) when the library joins
+   one, and the run text takes the cluster instead of the base character.
+   Panes are
    translated into their rectangles and the window header is drawn from the
    same font and atlas. The renderer paints one layer at a time — solids then
    glyphs — so the find bar calls `Scene::begin_overlay` and everything it

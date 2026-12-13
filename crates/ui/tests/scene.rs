@@ -242,6 +242,31 @@ fn a_ligature_family_joins_the_arrow_in_the_scene() {
 }
 
 #[test]
+fn a_combining_mark_shapes_inside_its_base_cell() {
+    let build = |text: &str| {
+        let mut ui = ui();
+        let mut session = Session::new(20, 4).expect("session");
+        session.feed(text.as_bytes());
+        let scene = ui.build(&mut session, 200, 100).expect("scene");
+        let xs: Vec<f32> = scene.glyphs.iter().map(|quad| quad.x).collect();
+        (xs, ui.atlas().pixels().to_vec())
+    };
+    let (two_cells, _) = build("ex");
+    let (plain, plain_atlas) = build("e");
+    let (mark, mark_atlas) = build("e\u{0301}");
+    assert_eq!(two_cells.len(), 2);
+    assert_eq!(plain.len(), 1);
+    assert!(
+        mark.iter().all(|x| *x < two_cells[1]),
+        "the mark draws over its base, not in the next cell"
+    );
+    assert_ne!(
+        plain_atlas, mark_atlas,
+        "the cluster must reach the shaper as one text run"
+    );
+}
+
+#[test]
 fn bold_text_draws_one_quad_per_glyph() {
     let mut ui = ui();
     let mut session = Session::new(20, 4).expect("session");

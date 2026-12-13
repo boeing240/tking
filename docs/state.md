@@ -16,16 +16,19 @@ and grapheme clusters, Kitty graphics. Plan: `docs/plans/m12.md`. Gap list:
 ## Now
 
 - M11 shipped as `0.7.1` (ADR 0018).
-- M12 steps 1–3 done: `FontStack` loads four styles per family plus a
+- M12 steps 1–4 done: `FontStack` loads four styles per family plus a
   fallback chain, caches codepoint to face and synthesizes a missing bold
   (embolden) or italic (12° shear) face; the atlas is keyed by
   `(face, glyph)`, colour glyphs go to an RGBA atlas with its own shader, and
   `font-family`/`font-feature` are configurable (`-calt` turns ligatures
-  off). Verified in the window: bold/italic faces, colour emoji, joined
-  arrows with Cascadia Code.
-- Next step: M12 step 4 — grapheme clusters from the row-cells API
-  (`GRAPHEMES_LEN`/`GRAPHEMES_BUF`) so a ZWJ emoji or a combining mark stays
-  in one cell.
+  off); each cell carries its grapheme cluster, so a combining mark shapes
+  with its base. Verified in the window: bold/italic faces, colour emoji,
+  joined arrows with Cascadia Code.
+- Next step: M12 step 5 — join the clusters libghostty-vt splits (emoji
+  modifier, ZWJ sequence, regional-indicator pair) in the run builder, so a
+  skin tone or a flag does not leave a stray cell.
+- Live pitfall: the vendored libghostty-vt applies GB9 only; it joins extend
+  and ZWJ leftwards but does not implement GB10/GB11/GB12.
 - Last release: `v0.7.1` (2026-12-13), release run green.
 
 ## Milestones

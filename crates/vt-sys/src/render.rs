@@ -35,11 +35,14 @@ pub enum CursorStyle {
 }
 
 /// One cell of a rendered row, with its resolved colors.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StyledCell {
     /// The cell's base character, or `None` for an empty cell (including the
     /// trailing half of a wide character).
     pub ch: Option<char>,
+    /// The whole grapheme cluster when the cell holds more than one codepoint
+    /// (a combining mark, a ZWJ sequence, a flag); the base comes first.
+    pub cluster: Option<std::sync::Arc<str>>,
     /// The cell's style: bold, italic, colors and decorations.
     pub style: Style,
     /// Resolved foreground: `None` means "use the terminal default".
@@ -286,7 +289,10 @@ impl RenderState {
             let mut text = String::new();
             for x in 0..cols {
                 let cell = read_cell(cells, x)?;
-                text.push(cell.ch.unwrap_or(' '));
+                match &cell.cluster {
+                    Some(cluster) => text.push_str(cluster),
+                    None => text.push(cell.ch.unwrap_or(' ')),
+                }
             }
             Ok(text)
         })?;
@@ -309,6 +315,9 @@ impl RenderState {
     }
 }
 
+/// Most a cell can hold before the library truncates the cluster.
+const MAX_CLUSTER: usize = 16;
+
 /// Read column `x` of the positioned row-cells cursor.
 fn read_cell(cells: GhosttyRenderStateRowCells, x: u16) -> Result<StyledCell> {
     // SAFETY: `cells` is positioned on the current row and valid for the call.
@@ -330,20 +339,31 @@ fn read_cell(cells: GhosttyRenderStateRowCells, x: u16) -> Result<StyledCell> {
             "row_cells_get(Raw)",
         )?;
 
-        let mut codepoint: u32 = 0;
-        let code = ghostty_cell_get(
-            raw,
-            GhosttyCellData::Codepoint,
-            (&mut codepoint as *mut u32).cast(),
+        let mut codepoints = [0u32; MAX_CLUSTER];
+        let mut graphemes = GhosttyCodepointBuffer {
+            ptr: codepoints.as_mut_ptr(),
+            cap: codepoints.len(),
+            len: 0,
+        };
+        let code = ghostty_render_state_row_cells_get(
+            cells,
+            GhosttyRenderStateRowCellsData::GraphemesBuf,
+            (&mut graphemes as *mut GhosttyCodepointBuffer).cast(),
         );
-        let mut has_text = false;
-        let text_code = ghostty_cell_get(
-            raw,
-            GhosttyCellData::HasText,
-            (&mut has_text as *mut bool).cast(),
-        );
-        let ch = if code == GHOSTTY_SUCCESS && text_code == GHOSTTY_SUCCESS && has_text {
-            char::from_u32(codepoint)
+        let count = if code == GHOSTTY_SUCCESS || code == GHOSTTY_OUT_OF_SPACE {
+            graphemes.len.min(codepoints.len())
+        } else {
+            0
+        };
+        let scalars: Vec<char> = codepoints[..count]
+            .iter()
+            .filter_map(|codepoint| char::from_u32(*codepoint))
+            .collect();
+        let ch = scalars.first().copied();
+        let cluster = if scalars.len() > 1 {
+            Some(std::sync::Arc::from(
+                scalars.into_iter().collect::<String>(),
+            ))
         } else {
             None
         };
@@ -360,6 +380,7 @@ fn read_cell(cells: GhosttyRenderStateRowCells, x: u16) -> Result<StyledCell> {
 
         Ok(StyledCell {
             ch,
+            cluster,
             style: Style::from_raw(style_raw),
             fg: read_optional_rgb(cells, GhosttyRenderStateRowCellsData::FgColor),
             bg: read_optional_rgb(cells, GhosttyRenderStateRowCellsData::BgColor),

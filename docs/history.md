@@ -700,3 +700,27 @@ settled it — `-` is glyph 765 and `>` is 909, while `->` gives 842 + 1437,
 because Cascadia Code implements its ligatures as a substituted glyph per
 cell. A monospaced ligature keeps the grid, so two glyphs is the correct
 result and the run builder needs no change for this case.
+
+M12 step 4 gave every cell its grapheme cluster. `read_cell` now reads
+`GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_GRAPHEMES_BUF` into a 16-codepoint stack
+buffer (one FFI call, replacing the old Codepoint + HasText pair), fills
+`StyledCell.ch` with the base scalar and `StyledCell.cluster` with the whole
+cluster as an `Arc<str>` when there is more than one codepoint. The ui run
+builder appends the cluster when the cell has one and the plain character
+otherwise, so a combining mark shapes with its base inside one cell.
+
+Measured what the library actually joins (2026-12-13): `a` + U+0301 + U+0302
+and `e` + U+0301 become one cluster; `❤` + U+FE0F (variation selector)
+becomes one cluster; but `👍` + U+1F3FD (emoji modifier), `👩` + ZWJ + `💻`
+and the regional-indicator flag `🇷🇺` split into separate cells — the vendored
+libghostty-vt applies only GB9 (extend/ZWJ attach leftwards), not GB10/GB11/GB12.
+In the window the heart renders as one colour glyph, the thumbs-up leaves a
+lone skin-tone square in the next cell and the flag renders as "R U"
+(`caps-graphemes/frame-0.png`, `zoom.png`). Joining those in the renderer is
+step 5's work, not a vt-sys change.
+
+`StyledCell` lost `Copy` with the `Arc` field; `resolve_pair` takes
+`&StyledCell`. Tests: `a_combining_mark_stays_in_one_cell`,
+`a_variation_selector_joins_the_base_cell`, and the ui-level
+`a_combining_mark_shapes_inside_its_base_cell` (no quad lands in the next
+cell, the atlas differs from a plain `e`).

@@ -415,7 +415,6 @@ impl Ui {
             let mut run: Option<Run> = None;
 
             for (x, cell) in cells.iter().enumerate() {
-                let cell = *cell;
                 let (mut fg, mut bg) = resolve_pair(cell, &palette, default_fg, default_bg);
                 if selected
                     .get(y as usize * cols as usize + x)
@@ -464,8 +463,12 @@ impl Ui {
                             fg,
                             bg,
                         };
+                        let text = cell.cluster.as_deref().unwrap_or("");
                         match run.as_mut() {
-                            Some(current) if current.key == key => current.text.push(ch),
+                            Some(current) if current.key == key => match text {
+                                "" => current.text.push(ch),
+                                text => current.text.push_str(text),
+                            },
                             _ => {
                                 self.flush_run(
                                     scene,
@@ -478,7 +481,10 @@ impl Ui {
                                 run = Some(Run {
                                     start: x as u16,
                                     key,
-                                    text: String::from(ch),
+                                    text: match text {
+                                        "" => String::from(ch),
+                                        text => text.to_owned(),
+                                    },
                                 });
                             }
                         }
@@ -1111,7 +1117,7 @@ fn selected_colors(
 }
 
 fn resolve_pair(
-    cell: StyledCell,
+    cell: &StyledCell,
     palette: &[Rgb; 256],
     default_fg: Rgb,
     default_bg: Rgb,

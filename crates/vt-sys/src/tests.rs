@@ -122,6 +122,34 @@ fn styled_cells_report_color_and_attributes() {
 }
 
 #[test]
+fn a_combining_mark_stays_in_one_cell() {
+    let mut terminal = Terminal::new(20, 2).expect("terminal");
+    terminal.vt_write("e\u{0301}x".as_bytes());
+    let mut render = RenderState::new().expect("render");
+    render.update(&terminal).expect("update");
+
+    let row = render.row_cells(0).expect("row");
+    assert_eq!(row[0].ch, Some('e'));
+    assert_eq!(row[0].cluster.as_deref(), Some("e\u{0301}"));
+    // A one-codepoint cell keeps no cluster, so the hot path allocates nothing.
+    assert_eq!(row[1].ch, Some('x'));
+    assert_eq!(row[1].cluster, None);
+    assert_eq!(render.row_text(0).expect("text"), "e\u{0301}x");
+}
+
+#[test]
+fn a_variation_selector_joins_the_base_cell() {
+    let mut terminal = Terminal::new(20, 2).expect("terminal");
+    terminal.vt_write("\u{2764}\u{FE0F}".as_bytes());
+    let mut render = RenderState::new().expect("render");
+    render.update(&terminal).expect("update");
+
+    let row = render.row_cells(0).expect("row");
+    assert_eq!(row[0].ch, Some('\u{2764}'));
+    assert_eq!(row[0].cluster.as_deref(), Some("\u{2764}\u{FE0F}"));
+}
+
+#[test]
 fn underline_and_italic_flags() {
     let mut terminal = Terminal::new(20, 2).expect("terminal");
     terminal.vt_write(b"\x1b[3;4;38;2;10;20;30mx\x1b[0m");
