@@ -549,3 +549,26 @@ M9 also closed the window chrome: the window is frameless, and the tabs, the
 new-tab button and the minimize/maximize/close controls share one 36 px
 header, with the app owning drag, edge resize and double-click gestures — see
 ADR 0015.
+
+M10 closed with the library's own search driving a find bar overlay: the
+vendored `ghostty_search_*` API is wrapped in `crates/vt-sys/src/search.rs`,
+`Session` spends at most 2 ms per frame scanning and the event loop returns
+with `WaitUntil` while the status is not complete. Matches become per-cell
+flags (`Session::search_cells`) that the scene builder paints with the
+selection colors, with the selected run boxed in the cursor color. Links come
+from OSC 8 (`HAS_HYPERLINK` + `ghostty_grid_ref_hyperlink_uri`, capped at
+2 KiB) or from a row scan in `core::links`, and only `http`, `https` and
+`mailto` reach `ShellExecuteW`. OSC 52 is `clipboard-write = allow` /
+`clipboard-read = deny` by default through a `core::clipboard::Clipboard`
+trait the app implements with Win32 — see ADR 0017.
+
+Evidence (2026-12-13): `cargo test --workspace` 129 tests green (vt-sys 23,
+core 79, ui 20, app 5), `cargo clippy --workspace --all-targets -- -D
+warnings` clean, `cargo fmt --all -- --check` clean. On the release window
+(816×508, one `Window Class` window, no console) the demo frame showed the
+bar with a caret, `0/2`, chevrons and `×`; the selection-colored pixels of
+the two matches measured 3432 px; a posted click on the next chevron moved
+the counter to `1/2` and boxed the selected match. Real chords could not be
+injected in this session (`foreground=0`; posted `WM_KEYDOWN` loses winit's
+modifier state), so `ctrl+shift+f`, `Ctrl+Click` and an OSC 52 program need a
+manual pass on an interactive desktop.

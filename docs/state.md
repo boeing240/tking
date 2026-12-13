@@ -15,11 +15,13 @@ milestones after it are in `docs/plans/ghostty-parity.md`.
 
 ## Now
 
-- M10 is implemented and verified in tests and on the real window; the
-  `0.6.0` release is the remaining step.
-- Next step: push `v0.6.0` and check the release workflow publishes the
-  assets; then pick M11 (shell integration) from `docs/ROADMAP.md`.
-- Last release: `v0.5.2` (2026-12-13), tag `7fa09bb` on the remote.
+- M10 is implemented, tested and verified on the release window; `0.6.0`
+  is tagged, pushed and published.
+- Next step: pick M11 (shell integration) from `docs/ROADMAP.md`; the manual
+  pass for `ctrl+shift+f`, `Ctrl+Click` and an OSC 52 program still needs an
+  interactive desktop.
+- Last release: `v0.6.0` (2026-12-13) with `tking-0.6.0-x86_64-pc-windows-gnu.zip`,
+  `tking-setup-0.6.0.exe` and `SHA256SUMS`.
 
 ## Milestones
 
