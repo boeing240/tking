@@ -18,13 +18,13 @@ and grapheme clusters, Kitty graphics. Plan: `docs/plans/m12.md`. Gap list:
   font stacks with synthesized bold/italic, colour atlas, ligatures and
   `font-feature`, grapheme clusters with joined emoji, and Kitty graphics
   drawn in three layers with textures keyed by `(id, generation)`.
-- Next step: tag `v0.8.0` and check the release run; then M13 (configuration
-  depth).
+- Next step: M13 (configuration depth) from `docs/plans/`.
 - Live pitfalls: the vendored libghostty-vt applies GB9 only (extend and ZWJ
   attach leftwards); Segoe UI Emoji has no flag glyph, so regional
   indicators read "R U"; ConPTY drops kitty APC/DCS on Windows 11 23H2 and
   earlier, so images only arrive on 24H2+.
-- Last release: `v0.7.1` (2026-12-13), release run green.
+- Last release: `v0.8.0` (2026-12-13), release run green, zip + installer
+  + `SHA256SUMS` uploaded.
 
 ## Milestones
 
