@@ -444,6 +444,7 @@ impl Ui {
         );
         let bright = blend(background, foreground, 0.85);
         let stroke = self.scale.round().max(1.0);
+        let cross_stroke = scaled(2.0, self.scale).max(1) as f32;
         let radius = scaled(TAB_RADIUS, self.scale);
         let text_inset = scaled(TAB_TEXT_INSET, self.scale);
         let close_space = scaled(CLOSE_INSET, self.scale) + scaled(CLOSE_SIZE, self.scale);
@@ -517,7 +518,7 @@ impl Ui {
                 } else {
                     dim
                 };
-                push_cross(scene, close, stroke, color);
+                push_cross(scene, close, cross_stroke, color);
             }
         }
 
@@ -563,7 +564,7 @@ impl Ui {
             } else {
                 foreground
             };
-            push_caption(scene, rect, button, header.maximized, stroke, color);
+            push_caption(scene, rect, button, header.maximized, stroke, cross_stroke, color);
         }
     }
 
@@ -1084,28 +1085,24 @@ fn push_line(scene: &mut Scene, x0: f32, y0: f32, x1: f32, y1: f32, stroke: f32,
 }
 
 fn push_cross(scene: &mut Scene, rect: Rect, stroke: f32, color: Rgb) {
-    let size = (rect.width as f32 * 0.42).round().max(3.0);
+    let size = (rect.width as f32 * 0.33).round().max(4.0);
+    push_cross_of(scene, rect, size, stroke, color);
+}
+
+/// A `×` with a `size` px diagonal, `stroke` px thick, centred on `rect`.
+fn push_cross_of(scene: &mut Scene, rect: Rect, size: f32, stroke: f32, color: Rgb) {
     let cx = rect.x as f32 + rect.width as f32 / 2.0;
     let cy = rect.y as f32 + rect.height as f32 / 2.0;
     let half = (size / 2.0).round();
-    push_line(
-        scene,
-        cx - half,
-        cy - half,
-        cx + half,
-        cy + half,
-        stroke,
-        color,
-    );
-    push_line(
-        scene,
-        cx - half,
-        cy + half,
-        cx + half,
-        cy - half,
-        stroke,
-        color,
-    );
+    // A quad grows from its top-left corner, so pull the diagonal back by
+    // half a stroke to keep the ink centred on the button.
+    let shift = stroke / 2.0;
+    let left = cx - half - shift;
+    let top = cy - half - shift;
+    let right = cx + half - shift;
+    let bottom = cy + half - shift;
+    push_line(scene, left, top, right, bottom, stroke, color);
+    push_line(scene, left, bottom, right, top, stroke, color);
 }
 
 fn push_plus(scene: &mut Scene, rect: Rect, stroke: f32, color: Rgb) {
@@ -1123,6 +1120,7 @@ fn push_caption(
     button: CaptionButton,
     maximized: bool,
     stroke: f32,
+    cross_stroke: f32,
     color: Rgb,
 ) {
     let size = (rect.height as f32 * 0.28).round().max(6.0);
@@ -1143,8 +1141,8 @@ fn push_caption(
         }
         CaptionButton::Maximize => push_outline(scene, left, top, size, size, stroke, color),
         CaptionButton::Close => {
-            push_line(scene, left, top, right, bottom, stroke, color);
-            push_line(scene, left, bottom, right, top, stroke, color);
+            let size = (rect.height as f32 * 0.22).round().max(4.0);
+            push_cross_of(scene, rect, size, cross_stroke, color);
         }
     }
 }

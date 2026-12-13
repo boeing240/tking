@@ -394,6 +394,18 @@ fn the_header_places_tabs_before_the_window_controls() {
 }
 
 #[test]
+fn the_tab_close_button_sits_on_the_header_middle() {
+    let layout = tking_ui::header_layout(1000, 36, 3, 1.0);
+    for (index, close) in layout.closes.iter().enumerate() {
+        assert_eq!(
+            close.y + close.height / 2,
+            layout.height / 2,
+            "the close button of tab {index} is centred on the header row"
+        );
+    }
+}
+
+#[test]
 fn many_tabs_shrink_to_fit_before_the_controls() {
     let layout = tking_ui::header_layout(800, 36, 20, 1.0);
     let last = *layout.tabs.last().expect("tabs");

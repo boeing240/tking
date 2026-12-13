@@ -138,7 +138,9 @@ pub fn header_layout(width: u32, height: u32, count: usize, scale: f32) -> Heade
             }
             Rect {
                 x: tab.x + tab.width - close_inset - close_size,
-                y: tab.y + (tab.height.saturating_sub(close_size)) / 2,
+                // Centred on the header row, so the tab crosses line up with
+                // the new-tab button and the window controls.
+                y: (height.saturating_sub(close_size)) / 2,
                 width: close_size,
                 height: close_size,
             }
