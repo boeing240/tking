@@ -16,7 +16,7 @@ Ordered milestones. Each one must leave the repository in a buildable state.
 | M9 | Tabs and splits | done | Tab strip and split tree with per-surface sessions, focus/resize/zoom, tab titles, full tab/split keybinds |
 | M10 | Search, links, clipboard | done | Scrollback search with highlights; OSC 8 links with Ctrl+Click; OSC 52 behind a consent policy |
 | M11 | Shell integration | done | PowerShell OSC 133 prompt marks, command status, click-to-move cursor, notifications, taskbar progress |
-| M12 | Typography and graphics | planned | Ligatures, font features and fallbacks, bold/italic faces, emoji and grapheme clustering, Kitty graphics |
+| M12 | Typography and graphics | in progress | Ligatures, font features and fallbacks, bold/italic faces, emoji and grapheme clustering, Kitty graphics |
 | M13 | Configuration depth | planned | Hot reload, `config-file` includes, CLI flags for every key, custom themes and a bundled catalog, light/dark auto |
 | M14 | Desktop extras | planned | Opacity/blur/background image, scrollbar, geometry persistence, session restore, quick terminal, auto-update, single instance |
 

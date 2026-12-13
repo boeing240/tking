@@ -8,25 +8,20 @@
 
 ## Goal
 
-M11 — Shell integration and notifications: PowerShell emits OSC 133 prompt
-marks with command status, prompt rows carry gutter bars, a click moves the
-shell's cursor, programs raise notifications, taskbar progress and BEL.
-Gap list: `docs/plans/ghostty-parity.md`.
+M12 — Typography and graphics (`0.8.0`): real bold/italic faces and
+synthesis, ligatures and `font-feature`, per-codepoint font fallback, emoji
+and grapheme clusters, Kitty graphics. Plan: `docs/plans/m12.md`. Gap list:
+`docs/plans/ghostty-parity.md`.
 
 ## Now
 
-- M11 is implemented, tested and published as `0.7.1`: ADR 0018, the plan in
-  `docs/plans/m11.md` with the measured pty stream, gutter bars, tray
-  notifications, `ITaskbarList3` progress, click-to-move and the
-  `-EncodedCommand` integration. `0.7.0`'s release run failed on the new
-  end-to-end test twice — it compared the shell's directory before the mark
-  arrived and against the runner's 8.3 temp path, then caught the prompt mark
-  landing a row below the prompt — so the tag stayed unpublished and the fix
-  shipped as `0.7.1`.
-- Next step: pick M12 (typography and graphics) from `docs/ROADMAP.md`; a real
-  keyboard, `ctrl+shift+up`/`down` and a toast still need an interactive
-  desktop.
-- Last release: `v0.7.1` (2026-12-13) with
+- M11 shipped as `0.7.1` (ADR 0018, `docs/plans/m11.md`); `0.7.0`'s release
+  run failed twice on the new end-to-end test, so the fix shipped as `0.7.1`.
+- M12 plan written: `docs/plans/m12.md` — `FontStack` faces and synthesis, an
+  atlas keyed by `(face, glyph)` plus an RGBA atlas, ligatures, graphemes from
+  the row-cells API, emoji fallback, Kitty images. Seven checked steps.
+- Next step: start step 1 (faces and the stack) once the plan is approved.
+- Last release: `v0.7.1` (2026-12-13), release run green, with
   `tking-0.7.1-x86_64-pc-windows-gnu.zip`, `tking-setup-0.7.1.exe` and
   `SHA256SUMS`.
 
