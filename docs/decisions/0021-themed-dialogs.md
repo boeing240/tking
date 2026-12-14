@@ -45,6 +45,13 @@ asks "Close" / "Launch tking" with Launch as the default.
 pushes the 1 px bottom rule; the 5 % header shade, the 13 % inactive tab and
 the pane-background active tab do the separation.
 
+**Buttons are antialiased and focus is keyboard-only (0.9.2).** The button
+body and the focus ring are blended straight into a 32-bit DIB by rounded-rect
+SDF coverage instead of GDI `RoundRect`, which left a hard pixel staircase on
+every corner. The focus ring is drawn only after Tab/arrow navigation (not on
+the default button at open) and always in the theme accent; hover and press
+still change the fill.
+
 ## Verification
 
 - `tking-ui` scene test asserts no full-width 1 px solid sits at the bottom

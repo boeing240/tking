@@ -200,14 +200,14 @@ mod windows_impl {
         DwmSetWindowAttribute,
     };
     use windows::Win32::Graphics::Gdi::{
-        BeginPaint, BitBlt, CLEARTYPE_QUALITY, CLIP_DEFAULT_PRECIS, CreateCompatibleBitmap,
-        CreateCompatibleDC, CreateFontW, CreatePen, CreateSolidBrush, DEFAULT_CHARSET,
-        DEFAULT_PITCH, DeleteDC, DeleteObject, EndPaint, FF_DONTCARE, FW_NORMAL, FW_SEMIBOLD,
-        FillRect, GetDC, GetMonitorInfoW, GetStockObject, GetTextExtentPoint32W, GetTextMetricsW,
-        HDC, HFONT, HGDIOBJ, LineTo, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint,
-        MonitorFromWindow, MoveToEx, NULL_BRUSH, OUT_DEFAULT_PRECIS, PAINTSTRUCT, PS_SOLID,
-        ReleaseDC, RoundRect, SRCCOPY, SelectObject, SetBkMode, SetTextColor, TEXTMETRICW,
-        TRANSPARENT, TextOutW, UpdateWindow,
+        BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BeginPaint, BitBlt, CLEARTYPE_QUALITY,
+        CLIP_DEFAULT_PRECIS, CreateCompatibleDC, CreateDIBSection, CreateFontW, CreatePen,
+        CreateSolidBrush, DEFAULT_CHARSET, DEFAULT_PITCH, DIB_RGB_COLORS, DeleteDC, DeleteObject,
+        EndPaint, FF_DONTCARE, FW_NORMAL, FW_SEMIBOLD, FillRect, GdiFlush, GetDC, GetMonitorInfoW,
+        GetTextExtentPoint32W, GetTextMetricsW, HDC, HFONT, HGDIOBJ, LineTo,
+        MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint, MonitorFromWindow, MoveToEx,
+        OUT_DEFAULT_PRECIS, PAINTSTRUCT, PS_SOLID, ReleaseDC, SRCCOPY, SelectObject, SetBkMode,
+        SetTextColor, TEXTMETRICW, TRANSPARENT, TextOutW, UpdateWindow,
     };
     use windows::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows::Win32::UI::Controls::MARGINS;
@@ -431,6 +431,7 @@ mod windows_impl {
         hover: Hit,
         pressed: Option<usize>,
         focused: usize,
+        focus_visible: bool,
         default: usize,
         cancel: usize,
         tracking: bool,
@@ -553,6 +554,7 @@ mod windows_impl {
                 hover: Hit::None,
                 pressed: None,
                 focused: dialog.default,
+                focus_visible: false,
                 default: dialog.default,
                 cancel,
                 tracking: false,
@@ -848,6 +850,7 @@ mod windows_impl {
                             } else {
                                 (state.focused + 1) % count
                             };
+                            state.focus_visible = true;
                             invalidate(hwnd);
                         }
                     }
@@ -907,7 +910,27 @@ mod windows_impl {
             let width = rect.right.max(1);
             let height = rect.bottom.max(1);
             let mem = CreateCompatibleDC(hdc);
-            let bitmap = CreateCompatibleBitmap(hdc, width, height);
+            let info = BITMAPINFO {
+                bmiHeader: BITMAPINFOHEADER {
+                    biSize: size_of::<BITMAPINFOHEADER>() as u32,
+                    biWidth: width,
+                    biHeight: -height,
+                    biPlanes: 1,
+                    biBitCount: 32,
+                    biCompression: BI_RGB.0,
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+            let mut pixels: *mut c_void = std::ptr::null_mut();
+            let bitmap = CreateDIBSection(mem, &info, DIB_RGB_COLORS, &mut pixels, None, 0)
+                .unwrap_or_default();
+            if bitmap.0.is_null() || pixels.is_null() {
+                let _ = DeleteDC(mem);
+                let _ = EndPaint(hwnd, &ps);
+                return;
+            }
+            let bits = pixels as *mut u32;
             let old_bitmap = SelectObject(mem, bitmap);
             let theme = state.theme.clone();
             let layout = &state.layout;
@@ -954,57 +977,60 @@ mod windows_impl {
                 let _ = TextOutW(mem, layout.side, y, line);
             }
 
+            // Buttons are blended straight into the DIB so their rounded
+            // corners and the focus ring stay antialiased; GDI `RoundRect`
+            // draws them as a hard pixel staircase.
+            let _ = GdiFlush();
+            let r = layout.radius as f32;
+            for (index, button) in layout.buttons.iter().enumerate() {
+                let role = state.buttons[index].role;
+                let hovered = state.hover == Hit::Button(index);
+                let pressed = state.pressed == Some(index) && hovered;
+                let (fill_color, _) = button_colors(&theme, role, hovered, pressed);
+                let rect = (
+                    button.rect.left as f32,
+                    button.rect.top as f32,
+                    button.rect.right as f32,
+                    button.rect.bottom as f32,
+                );
+                fill_rounded(bits, width, height, rect, r, fill_color);
+
+                if state.focused == index && state.focus_visible {
+                    let ring = theme.accent;
+                    let gap = layout.focus_gap as f32;
+                    let half = layout.focus_width as f32 / 2.0;
+                    let outer = (
+                        rect.0 - gap - half,
+                        rect.1 - gap - half,
+                        rect.2 + gap + half,
+                        rect.3 + gap + half,
+                    );
+                    let inner_gap = (gap - half).max(0.0);
+                    let inner = (
+                        rect.0 - inner_gap,
+                        rect.1 - inner_gap,
+                        rect.2 + inner_gap,
+                        rect.3 + inner_gap,
+                    );
+                    stroke_rounded(
+                        bits,
+                        width,
+                        height,
+                        outer,
+                        r + gap + half,
+                        inner,
+                        (r + inner_gap).max(0.0),
+                        ring,
+                    );
+                }
+            }
+
             SelectObject(mem, state.fonts.button);
             for (index, button) in layout.buttons.iter().enumerate() {
                 let role = state.buttons[index].role;
                 let hovered = state.hover == Hit::Button(index);
                 let pressed = state.pressed == Some(index) && hovered;
-                let (fill_color, text_color) = button_colors(&theme, role, hovered, pressed);
-                let brush = CreateSolidBrush(COLORREF(colorref(fill_color)));
-                let pen = CreatePen(PS_SOLID, 1, COLORREF(colorref(fill_color)));
-                let old_pen = SelectObject(mem, pen);
-                let old_brush = SelectObject(mem, brush);
-                let r = layout.radius;
-                let _ = RoundRect(
-                    mem,
-                    button.rect.left,
-                    button.rect.top,
-                    button.rect.right,
-                    button.rect.bottom,
-                    r * 2,
-                    r * 2,
-                );
-                SelectObject(mem, old_pen);
-                SelectObject(mem, old_brush);
-                let _ = DeleteObject(HGDIOBJ::from(pen));
-                let _ = DeleteObject(HGDIOBJ::from(brush));
-
-                if state.focused == index {
-                    let ring = match role {
-                        Role::Secondary => theme.accent,
-                        Role::Primary | Role::Danger => {
-                            theme.background.blend(theme.foreground, 0.85)
-                        }
-                    };
-                    let gap = layout.focus_gap;
-                    let ring_pen =
-                        CreatePen(PS_SOLID, layout.focus_width, COLORREF(colorref(ring)));
-                    let old_ring_pen = SelectObject(mem, ring_pen);
-                    let old_ring_brush = SelectObject(mem, GetStockObject(NULL_BRUSH));
-                    let _ = RoundRect(
-                        mem,
-                        button.rect.left - gap,
-                        button.rect.top - gap,
-                        button.rect.right + gap,
-                        button.rect.bottom + gap,
-                        (r + gap) * 2,
-                        (r + gap) * 2,
-                    );
-                    SelectObject(mem, old_ring_pen);
-                    SelectObject(mem, old_ring_brush);
-                    let _ = DeleteObject(HGDIOBJ::from(ring_pen));
-                }
-
+                let (_, text_color) = button_colors(&theme, role, hovered, pressed);
                 SetTextColor(mem, COLORREF(colorref(text_color)));
                 let mut size = SIZE::default();
                 if !button.label.is_empty() {
@@ -1058,6 +1084,117 @@ mod windows_impl {
                     theme.foreground
                 };
                 (fill, text)
+            }
+        }
+    }
+
+    /// Signed distance to a rounded rectangle; negative inside. Coordinates
+    /// and edges are in physical pixels.
+    fn rounded_distance(x: f32, y: f32, rect: (f32, f32, f32, f32), radius: f32) -> f32 {
+        let (left, top, right, bottom) = rect;
+        let cx = (left + right) * 0.5;
+        let cy = (top + bottom) * 0.5;
+        let hx = ((right - left) * 0.5 - radius).max(0.0);
+        let hy = ((bottom - top) * 0.5 - radius).max(0.0);
+        let dx = (x - cx).abs() - hx;
+        let dy = (y - cy).abs() - hy;
+        let outside = (dx.max(0.0).powi(2) + dy.max(0.0).powi(2)).sqrt();
+        outside + dx.max(dy).min(0.0) - radius
+    }
+
+    /// Blend one BGRA pixel of the top-down DIB at `(x, y)`.
+    fn blend_pixel(
+        bits: *mut u32,
+        width: i32,
+        height: i32,
+        x: i32,
+        y: i32,
+        color: Color,
+        alpha: f32,
+    ) {
+        if alpha <= 0.0 || x < 0 || y < 0 || x >= width || y >= height {
+            return;
+        }
+        // SAFETY: the bounds check above keeps the offset inside the DIB,
+        // which is `width * height` pixels and lives for this paint.
+        let pixel = unsafe { &mut *bits.add((y * width + x) as usize) };
+        let dst = *pixel;
+        let a = alpha.min(1.0);
+        let mix = |from: u32, to: u8| -> u32 {
+            (from as f32 + (to as f32 - from as f32) * a)
+                .round()
+                .clamp(0.0, 255.0) as u32
+        };
+        let r = mix((dst >> 16) & 0xff, color.r);
+        let g = mix((dst >> 8) & 0xff, color.g);
+        let b = mix(dst & 0xff, color.b);
+        *pixel = (r << 16) | (g << 8) | b;
+    }
+
+    fn fill_rounded(
+        bits: *mut u32,
+        width: i32,
+        height: i32,
+        rect: (f32, f32, f32, f32),
+        radius: f32,
+        color: Color,
+    ) {
+        let x0 = (rect.0.floor() as i32).max(0);
+        let y0 = (rect.1.floor() as i32).max(0);
+        let x1 = (rect.2.ceil() as i32).min(width);
+        let y1 = (rect.3.ceil() as i32).min(height);
+        for y in y0..y1 {
+            for x in x0..x1 {
+                let distance = rounded_distance(x as f32 + 0.5, y as f32 + 0.5, rect, radius);
+                blend_pixel(
+                    bits,
+                    width,
+                    height,
+                    x,
+                    y,
+                    color,
+                    (0.5 - distance).clamp(0.0, 1.0),
+                );
+            }
+        }
+    }
+
+    /// The band between `outer` and `inner` (the button plus a gap).
+    #[allow(clippy::too_many_arguments)]
+    fn stroke_rounded(
+        bits: *mut u32,
+        width: i32,
+        height: i32,
+        outer: (f32, f32, f32, f32),
+        outer_radius: f32,
+        inner: (f32, f32, f32, f32),
+        inner_radius: f32,
+        color: Color,
+    ) {
+        let x0 = (outer.0.floor() as i32).max(0);
+        let y0 = (outer.1.floor() as i32).max(0);
+        let x1 = (outer.2.ceil() as i32).min(width);
+        let y1 = (outer.3.ceil() as i32).min(height);
+        for y in y0..y1 {
+            for x in x0..x1 {
+                let px = x as f32 + 0.5;
+                let py = y as f32 + 0.5;
+                let outer_alpha =
+                    (0.5 - rounded_distance(px, py, outer, outer_radius)).clamp(0.0, 1.0);
+                if outer_alpha <= 0.0 {
+                    continue;
+                }
+                let inner_alpha =
+                    (0.5 - rounded_distance(px, py, inner, inner_radius)).clamp(0.0, 1.0);
+                blend_pixel(
+                    bits,
+                    width,
+                    height,
+                    x,
+                    y,
+                    color,
+                    outer_alpha * (1.0 - inner_alpha),
+                );
             }
         }
     }
