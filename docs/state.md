@@ -6,20 +6,16 @@
 
 ## Goal
 
-M15 — Extensions and the agent (`0.11.0`, ADR 0023, `docs/plans/m15.md`):
-native extension programs with a host bridge, catalog and manager, and the
-`agent` extension in its own repo `boeing240/tking-agent`.
+M15 — Extensions and the agent (`0.11.0`, ADR 0023) shipped; next is from
+the ROADMAP backlog.
 
 ## Now
 
-- M15 steps 1–5 done and verified: core JSON/manifest/catalog/permissions,
-  install/manager/CLI, surfaces/actions/state restore, named-pipe bridge with
-  permissions and events, echo fixture, `extensions/index.json`. Version
-  `0.10.0`; last release `v0.10.0`.
-- Next: step 6 — `boeing240/tking-agent` (Rust, one exe `agent.exe`):
-  manifest, config + Credential Manager keys, OpenAI/Anthropic SSE clients,
-  inline TUI, bridge client; then steps 7–8 (tools, permissions, sessions,
-  context, depth), step 9 release + catalog entry, step 10 docs + `0.11.0`.
+- M15 done: steps 1–10 complete, version `0.11.0`, tag `v0.11.0` with
+  release; catalog lists `agent` `0.1.1` (`min_tking 0.11.0`, sha256);
+  agent repo `boeing240/tking-agent` release `v0.1.1`, CI green.
+- Next: choose the next milestone from the backlog (macOS/Linux ports,
+  accessibility) or plan M16.
 - Live pitfalls: libghostty-vt applies GB9 only (extend/ZWJ attach
   leftwards); Segoe UI Emoji has no flag glyph; ConPTY drops kitty APC/DCS
   before Windows 11 24H2.
@@ -43,7 +39,7 @@ native extension programs with a host bridge, catalog and manager, and the
 - M13 configuration depth `0.9.0` — ADR 0020
 - Styling `0.9.1`–`0.9.2` — ADR 0021
 - M14 desktop extras `0.10.0` — ADR 0022
-- M15 extensions and the agent (in progress) — ADR 0023
+- M15 extensions and the agent `0.11.0` — ADR 0023
 
 ## Pitfalls that still bite
 
@@ -54,10 +50,9 @@ Full list in `docs/history.md`.
 - A frameless winit window answers `HTCLIENT` everywhere: the app owns
   drag, resize (5 px band) and double-click maximize; DWM shadow needs
   `DwmExtendFrameIntoClientArea` 1 px margins.
-- `Ui::header_layout` is the single geometry source and `HeaderLayout::hit`
-  the hit-test. The header shows even with one tab (drag handle) and
-  separates by shade alone: 5 % band, 13 % inactive tabs, pane background
-  for the active tab; no bottom rule.
+- `Ui::header_layout` / `HeaderLayout::hit` are the header geometry and
+  hit-test. The header shows even with one tab (drag handle) and separates
+  by shade alone (5 % band, 13 % inactive tabs, active = pane background).
 - `winit` caches `VISIBLE`: toggle the quick window via
   `Window::set_visible`, not `ShowWindow`. State is written only on a clean
   exit; post `WM_CLOSE` in tests.
@@ -75,9 +70,8 @@ Full list in `docs/history.md`.
 ### Dialogs
 
 - `crates/dialog` paints frameless GDI windows in the given palette with a
-  modal loop; `WS_EX_DLGMODALFRAME` adds a 3 px white border — keep
-  ex-style plain; set the title with `SetWindowTextW`. State lives in
-  `GWLP_USERDATA`; the chosen index returns via `Rc<Cell<Option<usize>>>`.
+  modal loop; `WS_EX_DLGMODALFRAME` adds a 3 px white border — keep it plain;
+  state in `GWLP_USERDATA`, the chosen index via `Rc<Cell<Option<usize>>>`.
 - No Win32 integration tests (user decision 2026-12-14): unit-test pure
   colors and selection math, verify with `PrintWindow` shots.
 
@@ -90,11 +84,10 @@ Full list in `docs/history.md`.
 - Keys, wheel and a new selection go to the focused pane; a press focuses
   the pane under the pointer first.
 - `close_surface` closes pane, then tab, then window; a live child asks
-  through the close dialog, a child that exits keeps its pane with
-  `(exited)` in the title.
+  through the close dialog, an exited one keeps its pane with `(exited)`.
 - Glyph atlas is shared by panes and header: overflow clears it and
-  rebuilds the frame, or earlier UVs go stale. Shelf heights round to 4 px,
-  spaces are zero-size; coordinates are valid only for their generation.
+  rebuilds the frame, or UVs go stale. Shelf heights round to 4 px, spaces
+  are zero-size; coordinates are valid only for their generation.
 - Scenes paint base solids, base glyphs, then overlays (`begin_overlay` for
   find bar/scrollbar).
 - `Search` lives on the UI thread; convert a `GhosttySelection` from
@@ -124,26 +117,25 @@ Full list in `docs/history.md`.
 ### Config and themes
 
 - `Config::set` is the only parser for file lines and `--key=value`;
-  `config-file` is intercepted by `ConfigLoad::feed` before the call.
+  `config-file` is intercepted by `ConfigLoad::feed` first.
 - Line order matters: `theme = X` replaces the theme at its line; later
   color lines live in `ThemeOverrides` so a light/dark pair re-resolves.
-  `theme_name`, `theme_pair` and overrides take part in `Config` equality.
+  `theme_name`, `theme_pair` and overrides are in `Config` equality.
 - `build.rs` generates the catalog from `crates/core/themes/*.conf`; user
   themes in `%APPDATA%\tking\themes` win over built-ins.
-- The stat poll sits at the top of `about_to_wait` and every branch must
+- The stat poll sits at the top of `about_to_wait`; every branch must
   schedule `config_check_at`; the stamp updates before a reload.
-- `--show-config` and `--list-themes` print after `attach_console`; the
-  release build is window-subsystem. A `global:` keybind may only name
+- `--show-config` and `--list-themes` print after `attach_console` (release
+  is window-subsystem). A `global:` keybind may only name
   `toggle_quick_terminal`; `action_for` skips global bindings.
 
 ### Build and dependencies
 
-- **`windows` stays 0.58** and `windows-sys` 0.60.x: 0.61+ needs
+- **`windows` stays 0.58**, `windows-sys` 0.60.x: 0.61+ needs
   `windows-link`/`dlltool` (missing here); wgpu is out (no D3D11 backend,
   DX12 needs 0.62). See ADR 0008.
-- `Session` is `!Send` (callback closures + raw userdata pointer): it lives
-  on the UI thread; a PTY reader thread only forwards bytes via
-  `EventLoopProxy`. `UiConfig` is not `Copy`; build it once.
+- `Session` is `!Send`: it lives on the UI thread; a PTY reader thread only
+  forwards bytes via `EventLoopProxy`. `UiConfig` is not `Copy`.
 - Release builds need `ghostty-vt.dll` next to `tking.exe`; `vt-sys` copies
   it. Any new CLI flag must run after `attach_console`.
 
@@ -171,12 +163,21 @@ Full list in `docs/history.md`.
   `known_method` + `allows` (missing permission -> `permission denied`).
 - `workspace.close` only closes panes opened by that extension via
   `workspace.open`; restored extension panes have `linked: None`.
-- Fixture `examples/extensions/echo` accepts `TKING_ECHO_SCRIPT` (script
-  mode) and `TKING_ECHO_LOG` (append results/events); otherwise it runs the
-  interactive `echo>` loop.
+- Fixture `examples/extensions/echo` takes `TKING_ECHO_SCRIPT` (script
+  mode) and `TKING_ECHO_LOG`; otherwise it runs the `echo>` loop.
 - PowerShell 5.1 `Set-Content -Encoding UTF8` writes a BOM; `manifest.json`
-  and `index.json` must be UTF-8 without BOM (parse fails at byte 0).
-  `Config::parse` strips a BOM, the JSON parser does not.
+  and `index.json` must have none (parse fails at byte 0); `Config::parse`
+  strips a BOM, the JSON parser does not.
+- Windows synchronous named pipes serialize I/O per file object: reading on
+  one thread and writing on another (even a duplicated handle) deadlocks;
+  keep all pipe I/O in one thread (the agent does).
+- crossterm on Windows sends Press and Release key events; ignore
+  `KeyEventKind::Release` or every character doubles.
+- The agent's permission prompt is a separate `tking` window titled
+  `Agent permission` (modal); keys typed at the main window while it is open
+  queue for after the turn. `ctrl+shift+g` is `navigate_search:next`, so the
+  agent binds `ctrl+shift+a`; `min_tking` is `0.11.0`; `TKING_AGENT_DEBUG=<path>`
+  logs startup steps.
 - From git-bash `taskkill /IM` is MSYS-path-mangled; use PowerShell
   `Stop-Process -Name tking -Force`. `computer.press` fails on a Cyrillic
   layout; use Win32 `keybd_event` with VK codes. Background window drag
@@ -189,8 +190,8 @@ Full list in `docs/history.md`.
 - Synthetic input does not reach the window here and `CopyFromScreen`
   fails: post `WM_*` messages and capture with `PrintWindow(hwnd, hdc, 2)`;
   chords, the taskbar and toasts stay manual.
-- CI (GNU host + MinGW on `windows-latest`) cannot be exercised locally;
-  the first real run is a push. Release assets are immutable per tag: a
-  changed build needs a new version and tag; check the run before tagging.
+- CI (GNU host + MinGW) cannot be exercised locally; the first real run is
+  a push. Release assets are immutable per tag: a changed build needs a new
+  version and tag; check the run before tagging.
 - The repository is public: `releases/latest` and asset downloads work
   anonymously; the update check treats 404 as "no release".

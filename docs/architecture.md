@@ -6,7 +6,7 @@
 +-----------------------------------------------------------+
 | crates/app      platform adapters (Win32 now, macOS/Linux) |
 |   winit window, D3D11 renderer, clipboard, IME, config,    |
-|   WinHTTP update check                                     |
+|   WinHTTP update/catalog, extension manager and bridge     |
 +-----------------------------------------------------------+
 | crates/dialog   themed modal dialogs (Win32 GDI)           |
 +-----------------------------------------------------------+
@@ -15,7 +15,8 @@
 +-----------------------------------------------------------+
 | crates/core     session logic, no OS APIs                  |
 |   terminal session, input encoding, selection, scrollback, |
-|   split tree and tab workspace, version comparison         |
+|   split tree and tab workspace, version comparison,        |
+|   JSON and the pure extension model                        |
 +-----------------------------------------------------------+
 | crates/font     discovery, shaping, glyph atlas            |
 | crates/vt-sys   FFI to libghostty-vt (C ABI)               |
@@ -144,7 +145,60 @@ the close mark pick cancel, Tab/arrows move the focus and Space activates.
 The app maps its active theme (`background`, `foreground`, `ansi[4]`,
 `ansi[1]`); the installer uses Dracula. The app asks through the same dialog
 before closing a live terminal and before installing a downloaded update.
+`ListDialog` adds a scrollable list with title/subtitle/status rows and
+role buttons (the extension manager's Install/Remove/Update/Close); its
+selection and scroll math is pure and unit-tested.
 The header separates from the panes by shade alone — there is no bottom rule.
+
+## Extensions and the bridge
+
+`crates/core/src/json.rs` is a strict JSON value/parser used by manifests,
+the catalog and the bridge; `crates/core/src/extension.rs` holds the pure
+extension model (`Manifest`, `Surface`, `Permission`, `Catalog`, `Entry`,
+`SurfaceRef`, `allows`, `known_method`, `parse_surface_name`, validation).
+`crates/core` keeps no AI or OS code.
+
+`crates/app/src/extensions.rs` scans `%APPDATA%\tking\extensions\<id>`,
+fetches the catalog (`extension-catalog`, default the GitHub raw
+`extensions/index.json`), downloads a zip with the WinHTTP helpers in
+`crates/app/src/http.rs`, checks SHA-256, extracts it safely into
+`%LOCALAPPDATA%\tking\extensions\tmp` and validates the manifest against
+the entry before moving it into place. The CLI (`tking extension ...`) and
+the manager (`show_extensions`, `ctrl+shift+x`) share those functions;
+catalog fetches and downloads run on background threads and report through
+the proxy (`UserEvent::Catalog`, `ExtensionOp`).
+
+An extension surface is a pane whose kind is `SurfaceRef::Extension { id,
+surface }`: `spawn_surface` resolves the program inside the extension folder,
+skips shell integration and passes `TKING_SURFACE`, `TKING_PANE`,
+`TKING_BRIDGE`, `TKING_BRIDGE_TOKEN` and `TKING_THEME_*`. The
+`extension:<id>[.<surface>]` action focuses an existing pane, returns to its
+linked pane when focused, or splits the focused pane to the right and links
+the new pane to it; manifest `default_keybind`s form a binding layer after
+the config's. The saved state adds `ext "<id>.<surface>"` to a pane and
+restore spawns the extension or falls back to the shell when it is missing.
+
+`crates/app/src/bridge.rs` gives each surface a private named pipe
+`\\.\pipe\tking-ext-<pid>-<n>` with a 32-hex token: line-delimited JSON
+requests `{"id":N,"method":"...","params":{...}}`, replies
+`{"id":N,"result":{...}}` / `{"id":N,"error":"..."}` and events
+`{"event":"...","params":{...}}`. The first request must be
+`hello { token, api }`; `authorize` checks `known_method` and `allows`
+against the manifest permissions. A reader thread frames lines and posts
+`UserEvent::Bridge` to the UI thread (the owner of `Session`), which answers
+and sends the reply back; a writer thread sends queued events. Methods:
+`context.pane`, `pane.type`, `pane.run`, `pane.keys`, `workspace.list`,
+`workspace.open`, `workspace.focus`, `workspace.close`, `dialog.confirm`,
+`dialog.message`, `notify`, `events.subscribe` (`command_finished`,
+`focus_changed`, `pane_closed`, `theme_changed`). `workspace.close` only
+closes panes the extension opened.
+
+The agent (`boeing240/tking-agent`) is a separate Rust crate installed as
+an extension: inline TUI, OpenAI/Anthropic SSE providers over WinHTTP, tools,
+permissions through `dialog.confirm`, JSONL sessions, MCP and LSP stdio
+clients, subagents, skills and memory. Its bridge client keeps all pipe I/O
+in one thread because a synchronous Windows named pipe serializes reads and
+writes per file object.
 
 ## State, scrollbar and translucency
 
@@ -386,6 +440,9 @@ alpha DirectComposition swap chain so the window can be translucent.
   `WM_APP` when a reload changes the chord.
 - Update thread: the startup check and installer download (WinHTTP) run off
   the UI thread and report through the proxy.
+- Extension threads: one bridge reader and one writer per extension surface,
+  plus catalog fetch and install/remove workers; all requests reach the
+  sessions only through `UserEvent` on the UI thread.
 - A render thread can be added later; the render-state snapshot is the seam.
 
 ## Vendor strategy

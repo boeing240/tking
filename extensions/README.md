@@ -10,15 +10,15 @@ manager show. The catalog is read only when the user asks for it.
     {
       "id": "agent",
       "name": "AI Agent",
-      "version": "0.1.0",
+      "version": "0.1.1",
       "api": 1,
       "min_tking": "0.11.0",
-      "summary": "An AI agent in a tking pane",
+      "summary": "AI agent in the terminal with tools, permissions and tking pane context",
       "author": "boeing240",
       "homepage": "https://github.com/boeing240/tking-agent",
       "permissions": ["terminal.read", "terminal.input", "workspace", "dialogs", "notify"],
-      "url": "https://github.com/boeing240/tking-agent/releases/download/v0.1.0/agent-0.1.0.zip",
-      "sha256": "<64 hex characters>"
+      "url": "https://github.com/boeing240/tking-agent/releases/download/v0.1.1/agent-0.1.1.zip",
+      "sha256": "eb05764f337022f5b661071f3a1c86ccd213b3c80b6b69703eb6d5016d8df5db"
     }
   ]
 }

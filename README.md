@@ -6,15 +6,17 @@ Ghostty). Windows first, with macOS and Linux planned.
 
 ## Status
 
-M0–M14 are complete: a usable Windows terminal with an installer, an
+M0–M15 are complete: a usable Windows terminal with an installer, an
 update check with silent auto-update, themes, a window icon, tabs and splits,
 scrollback search with links and clipboard policy, PowerShell shell
 integration (prompt marks, command status, notifications, taskbar progress),
 the typography work — real and synthesized bold/italic faces, a font fallback
 chain, programming ligatures with `font-feature`, colour emoji with grapheme
-clusters, and Kitty graphics images — and the desktop extras: scrollbar,
+clusters, and Kitty graphics images — the desktop extras: scrollbar,
 translucency/blur/background picture, saved geometry and session restore,
-single instance and a quick terminal. See
+single instance and a quick terminal — and extensions: native extension
+programs with a host bridge and permissions, a catalog, manager and CLI, and
+the optional `agent` extension in its own repository. See
 [`docs/ROADMAP.md`](docs/ROADMAP.md),
 [`docs/state.md`](docs/state.md) and the per-milestone evidence in
 [`docs/history.md`](docs/history.md).
@@ -47,6 +49,11 @@ tking --new-tab         open a tab in the running window
 tking --check-update    ask the update endpoint for a newer release
 tking --show-config     print the effective configuration
 tking --list-themes     print the theme names a config may use
+  tking extension list [--installed]      list catalog entries or installed extensions
+  tking extension search <text>           search the catalog
+  tking extension install <id> [--yes]    install from the catalog
+  tking extension remove <id>             remove an installed extension
+  tking extension update [<id>]           update installed extensions
 tking --version         print the version
 tking --help            print usage
 ```
@@ -302,6 +309,54 @@ so the program knows.
 clipboard-write = allow   # or deny
 clipboard-read = deny     # or allow
 ```
+
+## Extensions
+
+Extensions are native programs installed under
+`%APPDATA%\tking\extensions\<id>\` with a `manifest.json` and one or more
+surfaces; nothing is installed by default. `ctrl+shift+x` opens the manager,
+which fetches the catalog `extensions/index.json` from the tking repository
+and lists every entry with its installed state and `Install`, `Remove`,
+`Update` and `Close` actions. Installing asks for consent to the extension's
+documented permissions (`terminal.read`, `terminal.input`, `workspace`,
+`dialogs`, `notify`), downloads the zip, checks its SHA-256, validates the
+manifest and unpacks it into place. The same operations are available from
+the command line:
+
+```
+tking extension list [--installed]
+tking extension search <text>
+tking extension install <id> [--yes]
+tking extension remove <id>
+tking extension update [<id>]
+```
+
+An extension surface is an ordinary pane with a kind: the action
+`extension:<id>[.<surface>]` focuses a matching pane in the active tab or
+splits the focused pane to the right and links the new pane to it. The
+surface program receives `TKING_SURFACE`, `TKING_PANE`, `TKING_BRIDGE`,
+`TKING_BRIDGE_TOKEN` and the theme colors, and talks to tking over a private
+named pipe (context of the linked pane, typing into it, opening panes, themed
+dialogs, notifications and events). A manifest's `default_keybind` adds a
+second binding layer when the action and chord are free, and extension panes
+survive a restart through an `ext "<id>.<surface>"` token in the saved state;
+if the extension is removed the pane falls back to the shell. Point tking at
+another catalog with `extension-catalog = URL` in the config or
+`--extension-catalog=URL`.
+
+### Agent extension
+
+The `agent` extension ([`boeing240/tking-agent`](https://github.com/boeing240/tking-agent))
+is an AI agent in a tking pane: install it from the manager or with
+`tking extension install agent --yes`, then press `ctrl+shift+a` to open it
+split beside the focused pane. It reads the linked pane's working directory,
+viewport and selection, calls OpenAI-compatible or Anthropic endpoints, and
+works through tools — files, search, shell, subagents, skills, memory, MCP
+servers and LSP diagnostics — with a permission dialog in tking for
+mutating tools. Configure providers, permissions, MCP and LSP servers in
+`%APPDATA%\tking-agent\config.json` and store API keys in Windows Credential
+Manager with `agent --set-key openai` (or `TKING_AGENT_KEY_<PROVIDER>`). The
+agent is optional and never installed automatically.
 
 ## Layout
 

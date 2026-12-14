@@ -1,7 +1,7 @@
 # 0023 — Extensions and the agent
 
 Date: 2026-12-14
-Status: accepted (implementation in M15, `docs/plans/m15.md`)
+Status: accepted (implemented in M15, `docs/plans/m15.md`)
 
 ## Context
 
@@ -91,35 +91,46 @@ writer thread own the pipe.
 **The agent (`boeing240/tking-agent`, Rust, one exe).** Config
 `%APPDATA%\tking-agent\config.json` (providers, default model, permission
 overrides, MCP and LSP servers, cost table); API keys in Windows Credential
-Manager (`keyring`). Inline scrolling TUI (no alternate screen, crossterm
-input, theme from `TKING_THEME_*`). Providers: OpenAI-compatible
-`/chat/completions` and Anthropic `/v1/messages`, both SSE streaming with
-tool calls. Tools: `read`, `write`, `edit`, `glob`, `grep`, `shell` (child
-process with captured output, timeout, cancel; `visible: true` through
-`pane.run`), `todo`, `task` (subagents), `skill`, `memory`, MCP tools, LSP
-diagnostics, background tasks (`shell` background, `bash_output`,
-`bash_kill`). Permissions `ask`/`allow`/`deny`, `ask` through bridge
-`dialog.confirm`. Sessions as JSONL under
+Manager through `CredWriteW`/`CredReadW`/`CredFree` from the `windows`
+crate under `tking-agent:<provider>` (no `keyring` dependency), with
+`TKING_AGENT_KEY_<PROVIDER>` as an environment override. Inline scrolling
+TUI (no alternate screen, crossterm input, theme from `TKING_THEME_*`).
+Providers: OpenAI-compatible `/chat/completions` and Anthropic
+`/v1/messages`, both SSE streaming with tool calls over WinHTTP directly
+(no HTTP client crate). Tools: `read`, `write`, `edit`, `glob`, `grep`,
+`shell` (child process with captured output, timeout, cancel; `visible: true`
+through `pane.run`), `todo`, `task` (subagents), `skill`, `memory`, MCP
+tools, LSP diagnostics, background tasks (`shell` background,
+`bash_output`, `bash_kill`). Permissions `ask`/`allow`/`deny`, `ask` through
+bridge `dialog.confirm`. Sessions as JSONL under
 `%APPDATA%\tking-agent\sessions\<project-hash>\`, `/resume`, `--continue`.
-Context from the linked pane on start and on `focus_changed`; `/plan`; `/model`,
-`/clear`, `/resume`, `/attach`, `/plan`, `/remember`, `/usage`, `/help`.
-Release: a `v*` tag builds the exe, zips manifest + exe + README, publishes
-a GitHub release; `extensions/index.json` in tking points at it with
-SHA-256.
+Context from the linked pane on start and on `focus_changed`; `/plan`;
+`/model`, `/clear`, `/resume`, `/attach`, `/plan`, `/remember`, `/usage`,
+`/help`. The manifest's surface keybind is `ctrl+shift+a` (the first choice
+`ctrl+shift+g` collides with tking's `navigate_search:next`). The bridge
+client owns its pipe in one I/O thread: on Windows a synchronous named pipe
+shares one file-object lock, so a pending `ReadFile` on a duplicated handle
+blocks a concurrent `WriteFile`. Release: a `v*` tag builds the exe, zips
+manifest + exe + README, publishes a GitHub release; `extensions/index.json`
+in tking points at it with SHA-256.
 
 **Versioning.** tking stays `0.10.0` until the last M15 step, then `0.11.0`
-with a tag and release; the agent starts at `0.1.0`.
+with a tag and release; the agent starts at `0.1.0` (a `0.1.1` patch corrects
+its `min_tking` to `0.11.0`; release assets are never replaced under an
+existing tag).
 
 ## Verification
 
-Planned (evidence lands in `docs/history.md` when M15 ships):
-`cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D
-warnings`, `cargo test --workspace` in tking and `cargo test` in
-`tking-agent`; unit tests for JSON, manifests, the catalog, permissions,
-state `ext`, unzip path safety, the list dialog and the bridge framing; real
-windows with a PowerShell fixture extension and a local HTTP catalog
-fixture; `tking extension` CLI checks; agent provider tests against SSE
-fixtures. Real LLM calls need API keys and stay a manual check.
+Evidence lands in `docs/history.md`. `cargo fmt --all --check`, `cargo
+clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`
+in tking and `cargo test --workspace` in `tking-agent`; unit tests for JSON,
+manifests, the catalog, permissions, state `ext`, unzip path safety, the
+list dialog and the bridge framing; real windows with a PowerShell fixture
+extension and a local HTTP catalog fixture; `tking extension` CLI checks;
+agent provider tests against SSE fixtures; real-window agent run against
+the fixture provider (context, read/write with bridge dialog, subagent,
+skill, LSP, MCP, plan mode, `/usage`, `/help`). Real LLM calls need API keys
+and stay a manual check.
 
 ## Pitfalls to watch
 
@@ -133,3 +144,8 @@ fixtures. Real LLM calls need API keys and stay a manual check.
   cwd falls back to the linked pane's, then home.
 - `winit`/`Session` stay on the UI thread; catalog and downloads run on
   background threads and post events.
+- On Windows a synchronous named pipe allows only one I/O operation per file
+  object: a client that reads in one thread must not write from another on
+  the same or a duplicated handle; use one I/O thread or overlapped handles.
+- crossterm on Windows reports both Press and Release key events; ignore
+  `KeyEventKind::Release` or every character doubles.

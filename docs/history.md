@@ -966,3 +966,55 @@ Remove consent -> folder gone, status not installed; toggle ctrl+shift+a
 split -> linked shell focus -> Echo focus (tab title changed); state
 file `ext "echo.echo"` restored on relaunch, and after removing the
 extension the same state fell back to a shell pane with no bridge log.
+
+M15 — Extensions and the agent (steps 6–9, 2026-12-14). Agent repo
+`boeing240/tking-agent` (Rust, edition 2024, package `agent`): `manifest.json`
+(surface `agent`, keybind `ctrl+shift+a`, five permissions, `min_tking`
+`0.11.0`), config with Windows Credential Manager keys
+(`CredWriteW`/`CredReadW`, env override), OpenAI/Anthropic SSE providers
+over WinHTTP, tools (read/write/edit/glob/grep/shell visible|background|
+captured/todo/task/skill/memory/bash_output/bash_kill/lsp_diagnostics/MCP),
+permission engine with bridge `dialog.confirm` and TUI fallback, JSONL
+sessions (`/resume`, `--continue`, `/clear`), linked-pane context and
+selection quoting, plan mode, subagents, MCP and LSP stdio clients,
+usage/cost, slash commands and the inline crossterm TUI. Fixes found by the
+real-window run: the bridge client keeps all pipe I/O in one thread (a
+synchronous Windows named pipe deadlocks on `WriteFile` while another
+handle has a pending `ReadFile`), key events ignore
+`KeyEventKind::Release` (Windows sends Press and Release, every typed
+character doubled), LSP relative paths are canonicalized and matched by
+language, `display_relative` strips the `\\?\` prefix, Ctrl+C cancels a
+stream and quits. CI and release workflows (GNU host + MinGW) are green on
+`main` and on tags.
+
+Evidence (agent): `cargo fmt --all --check`, `cargo clippy --workspace
+--all-targets -- -D warnings`, `cargo test --workspace` green (34 tests).
+Standalone `--once` against the local SSE fixture: hello/bridge, READFILE,
+WRITEASK approve/deny, SUBAGENT, SKILLDEMO, LSPFX, BGFX, MCPTOOL, PLANWRITE,
+`/help`, `/remember`, `/usage`, `/model`, `--set-key`/`--delete-key`
+(cmdkey), `--version`. Real tking window (debug build, temp `APPDATA`,
+fixture provider + fixture MCP/LSP, `TKING_AGENT_DEBUG`): `ctrl+shift+a`
+opened the Agent split linked to pane 1; welcome showed provider/model, root,
+linked pane (bridge on), permissions and key hints; `CONTEXT` returned the
+linked pane cwd/title/viewport; `WRITEASK` showed the themed `Agent
+permission` dialog and after OK wrote `agent-note.txt`; `/clear` started a
+new session; `READFILE` showed the tool block and file contents; `SUBAGENT`
+returned the subagent answer; `SKILLDEMO` loaded the skill; `LSPFX` showed
+`main.rs:1:1: warning: fixture diagnostic`; `BGFX` asked permission for
+`shell` and started background task 1 (`bash_output` returned running);
+`MCPTOOL` asked permission for `mcp_fixture_echo` and returned `echo: hi`;
+`/usage` printed `in 500 / out 250 tokens, $0.0010`; `/plan` switched to
+read-only and `PLANWRITE` got `plan mode is read-only; write is disabled
+until the plan is accepted`, then the accept prompt declined with `n`;
+`/help` listed the commands. Not verified: a real LLM turn (no API keys).
+
+Release and catalog: agent `v0.1.0` (run 49394033074, CI 49393956997 green)
+published `agent-0.1.0.zip` + `SHA256SUMS`; the manifest still said
+`min_tking 0.10.0`, so `0.1.1` (`91b98e4`, tag `v0.1.1`, CI + release green)
+sets `min_tking 0.11.0` and publishes `agent-0.1.1.zip` (498534 bytes,
+sha256 `eb05764f337022f5b661071f3a1c86ccd213b3c80b6b69703eb6d5016d8df5db`).
+`extensions/index.json` lists `agent` `0.1.1` with that URL, sha256,
+`min_tking 0.11.0` and the five permissions; `extensions/README.md` shows
+the same entry. tking bumped to `0.11.0` (workspace `Cargo.toml`); fmt,
+clippy and `cargo test --workspace` green (core 143, app lib 43, dialog 4,
+integration/offscreen/update/clipboard, font, pty, ui, vt-sys, setup).
