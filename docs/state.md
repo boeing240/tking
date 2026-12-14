@@ -6,19 +6,19 @@
 
 ## Goal
 
-M14 — Desktop extras is complete (`0.10.0`, ADR 0022): state/session
-restore, scrollbar, opacity/blur/background image, single instance, quick
-terminal and silent auto-update. Next milestone not picked; choose from the
-Backlog in `docs/ROADMAP.md` when asked.
+M15 — Extensions and the agent (`0.11.0`, ADR 0023, `docs/plans/m15.md`):
+native extension programs with a host bridge, catalog and manager, and the
+`agent` extension in its own repo. Plan written; awaiting approval, then
+step 1 (core extension model and JSON).
 
 ## Now
 
-- M14 code, docs and release `v0.10.0` done; evidence in `docs/history.md`.
+- M15 plan written, awaiting approval; last release `v0.10.0` (2026-12-14,
+  release 49358026558, CI 49358019830), `SHA256SUMS` ok, exe `tking 0.10.0`,
+  subsystem 2.
 - Live pitfalls: libghostty-vt applies GB9 only (extend/ZWJ attach
   leftwards); Segoe UI Emoji has no flag glyph; ConPTY drops kitty APC/DCS
   before Windows 11 24H2.
-- Last release: `v0.10.0` (2026-12-14, release 49358026558, CI 49358019830),
-  `SHA256SUMS` ok, exe `tking 0.10.0`, subsystem 2.
 
 ## Milestones
 
@@ -41,6 +41,7 @@ One line each; the ADR holds the decision.
 - M13 configuration depth `0.9.0` — ADR 0020
 - Styling `0.9.1`–`0.9.2` — ADR 0021
 - M14 desktop extras `0.10.0` — ADR 0022
+- M15 extensions and the agent (planned) — ADR 0023
 
 ## Pitfalls that still bite
 
