@@ -18,8 +18,9 @@ M13 shipped as `0.9.0` (ADR 0020); `0.9.1` styling release (ADR 0021).
 - Live pitfalls: libghostty-vt applies GB9 only (extend/ZWJ attach
   leftwards); Segoe UI Emoji has no flag glyph (regional indicators read
   "R U"); ConPTY drops kitty APC/DCS before Windows 11 24H2.
-- Last release: `v0.9.0` (2026-12-13, run 49160806964), green; zip +
-  installer + `SHA256SUMS` checked, exe `tking 0.9.0`, subsystem 2, one window.
+- Last release: `v0.9.1` (2026-12-14, release 49322437110, CI
+  49322428494), both green; `SHA256SUMS` ok, exe `tking 0.9.1`, subsystem 2,
+  one window.
 
 ## Milestones
 

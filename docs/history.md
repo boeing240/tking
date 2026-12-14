@@ -825,3 +825,29 @@ the unpacked exe reports `tking 0.9.0`, `--list-themes` prints 75 names and
 `--show-config` 61 lines, PE subsystem is 2, and the window report shows one
 `Window Class` window (816×508), the winit event target, no visible
 `PseudoConsoleWindow` and `conhost.exe`/`powershell.exe` as children.
+
+`0.9.1` is the styling release (ADR 0021). `Ui::fill_header` dropped its 1 px
+bottom rule, so the header and panes are separated only by the 5 % header
+band, the 13 % inactive tabs and the pane-background active tab; a scene test
+asserts no full-width 1 px solid sits at the header bottom. The close
+confirmation and the installer's launch/error prompts no longer use
+`MessageBoxW`: `crates/dialog` (`tking-dialog`) paints a frameless GDI dialog
+in the theme palette (caption strip, wrapped message, rounded Secondary /
+Primary / Danger buttons with a focus ring, hover, Enter/Escape/Tab/Space,
+caption drag, DWM rounded corners and shadow, DPI scaling) and runs its own
+modal loop. The app maps its active theme (`background`, `foreground`,
+`ansi[4]`, `ansi[1]`); the installer uses Dracula.
+
+Evidence (2026-12-14): `cargo fmt --check`, `cargo clippy --workspace
+--all-targets -- -D warnings` and `cargo test --workspace` green (dialog
+unit tests cover blend/contrast/dark detection; no Win32 window-driving
+tests — user asked to keep GUI tests simple). `PrintWindow` captures: close
+dialog 440×143 and launch prompt 440×218 with Dracula colors, a dark header
+strip, purple primary / red danger buttons and a `tking` / `tking setup`
+title; removing `WS_EX_DLGMODALFRAME` removed a 3 px white border (edge
+pixels now 50,52,63 and 40,42,54). Release window capture at x=400: y=33..35
+header `#32343f`, y=36..38 pane `#282a36` — no rule. `v0.9.1` shipped
+(release run 49322437110, CI 49322428494, both green); `sha256sum -c
+SHA256SUMS` ok on zip + installer; unpacked exe prints `tking 0.9.1`,
+subsystem 2, one `Window Class` window 816×508 and no visible
+`PseudoConsoleWindow`.
