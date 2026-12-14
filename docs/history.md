@@ -1018,3 +1018,23 @@ sha256 `eb05764f337022f5b661071f3a1c86ccd213b3c80b6b69703eb6d5016d8df5db`).
 the same entry. tking bumped to `0.11.0` (workspace `Cargo.toml`); fmt,
 clippy and `cargo test --workspace` green (core 143, app lib 43, dialog 4,
 integration/offscreen/update/clipboard, font, pty, ui, vt-sys, setup).
+
+Real-catalog install (2026-12-14, debug `tking 0.11.0`, clean temp
+profile, fixture provider on 8766): manager (`ctrl+shift+x`) fetched
+`https://raw.githubusercontent.com/boeing240/tking/main/extensions/index.json`
+and listed `AI Agent — agent` `not installed`; Install opened the themed
+`tking extensions` consent dialog `Install AI Agent 0.1.1?` with the five
+permissions; after Install the manager showed `installed 0.1.1`, and
+`%APPDATA%\tking\extensions\agent\` held `agent.exe`, `manifest.json`,
+`README.md`. `ctrl+shift+a` opened a tab `Agent` whose welcome showed
+`Agent 0.1.1 · fixture/fixture-model`, root, `linked pane: 1 (bridge on)`,
+permissions and key hints; a `hello` turn replied `hello from fixture` and
+the fixture request log recorded the request with the linked-pane tool set.
+CI `49396577122` on `f2c67c3` green. Tag `v0.11.0` pushed; release run
+`49397491695` success published `v0.11.0` (`releases/latest` points at it):
+`tking-0.11.0-x86_64-pc-windows-gnu.zip` (2510416 bytes, sha256
+`204b90a833114a24e16503edf7c73b487ae783dc8423668f149beb6d8ca9adea`),
+`tking-setup-0.11.0.exe` (6432768 bytes, sha256
+`2681778e9083932e8d96233c44c08ef8ef4764723fadeab74c01e5e32ba480e0`), and
+`SHA256SUMS` (both checked with `sha256sum -c` OK); the zipped `tking.exe`
+prints `tking 0.11.0`, PE machine `0x20b`, subsystem 2 (GUI).
