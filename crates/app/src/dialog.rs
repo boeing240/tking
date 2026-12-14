@@ -21,6 +21,20 @@ pub fn confirm_close(owner: isize, theme: &CoreTheme) -> bool {
         == 1
 }
 
+/// Ask whether the verified update should be installed now.
+pub fn confirm_update(owner: isize, theme: &CoreTheme, version: tking_core::Version) -> bool {
+    let palette = palette(theme);
+    let text = format!("tking {version} is ready to install.\n\nInstall now and restart?");
+    Dialog::new("tking update", &text, &palette)
+        .owner(owner)
+        .button("Later", Role::Secondary)
+        .button("Install update", Role::Primary)
+        .default_button(1)
+        .cancel_button(0)
+        .show()
+        == 1
+}
+
 /// Report a startup error when no window exists yet.
 pub fn error(message: &str) {
     let palette = Theme::dracula();

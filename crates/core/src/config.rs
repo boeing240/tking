@@ -65,6 +65,7 @@ pub enum Action {
     EndSearch,
     JumpToPrompt(isize),
     ReloadConfig,
+    ToggleQuickTerminal,
     Quit,
 }
 
@@ -103,6 +104,8 @@ pub struct Binding {
     pub mods: GhosttyMods,
     pub key: GhosttyKey,
     pub action: Action,
+    /// The chord is registered with Windows and fires while any app is focused.
+    pub global: bool,
 }
 
 /// Settings read from the config file.
@@ -128,7 +131,25 @@ pub struct Config {
     pub command: Option<CommandSpec>,
     pub padding: u32,
     pub scrollback_lines: usize,
+    /// Show a scrollbar in panes with scrollback.
+    pub scrollbar: bool,
+    /// Alpha of the window background, 0.0..=1.0.
+    pub background_opacity: f32,
+    /// Blur what is behind the window.
+    pub background_blur: bool,
+    /// Picture drawn behind the terminal grid.
+    pub background_image: Option<PathBuf>,
+    /// Alpha of the background picture, 0.0..=1.0.
+    pub background_image_opacity: f32,
+    /// Save window geometry and the session layout on a clean exit.
+    pub save_window_state: bool,
+    /// Restore tabs, splits and working directories on start.
+    pub session_restore: bool,
+    /// Hide the quick terminal when it loses focus.
+    pub quick_terminal_autohide: bool,
     pub update_check: bool,
+    /// Download and install a newer release without asking on the site.
+    pub auto_update: bool,
     pub update_url: String,
     pub theme: Theme,
     pub cursor_style: CursorStyle,
@@ -226,7 +247,16 @@ impl Default for Config {
             command: None,
             padding: 8,
             scrollback_lines: DEFAULT_SCROLLBACK_LINES,
+            scrollbar: true,
+            background_opacity: 1.0,
+            background_blur: false,
+            background_image: None,
+            background_image_opacity: 1.0,
+            save_window_state: true,
+            session_restore: true,
+            quick_terminal_autohide: true,
             update_check: true,
+            auto_update: false,
             update_url: DEFAULT_UPDATE_URL.to_owned(),
             theme: theme::builtin(theme::DEFAULT_THEME).expect("the default theme exists"),
             cursor_style: CursorStyle::Bar,
@@ -277,7 +307,26 @@ impl Config {
                 parse_padding(value).map(|padding| config.padding = padding)
             }
             "scrollback-lines" => parse_count(value).map(|lines| config.scrollback_lines = lines),
+            "scrollbar" => parse_bool(value).map(|show| config.scrollbar = show),
+            "background-opacity" => {
+                parse_opacity(value).map(|opacity| config.background_opacity = opacity)
+            }
+            "background-blur" => parse_bool(value).map(|blur| config.background_blur = blur),
+            "background-image" => {
+                parse_background_image(value).map(|path| config.background_image = Some(path))
+            }
+            "background-image-opacity" => {
+                parse_opacity(value).map(|opacity| config.background_image_opacity = opacity)
+            }
+            "window-save-state" => {
+                parse_save_state(value).map(|save| config.save_window_state = save)
+            }
+            "session-restore" => parse_bool(value).map(|restore| config.session_restore = restore),
+            "quick-terminal-autohide" => {
+                parse_bool(value).map(|hide| config.quick_terminal_autohide = hide)
+            }
             "update-check" => parse_bool(value).map(|check| config.update_check = check),
+            "auto-update" => parse_bool(value).map(|update| config.auto_update = update),
             "update-url" => parse_url(value).map(|url| config.update_url = url),
             "theme" => config.set_theme(value),
             "background" => color(value).map(|c| {
@@ -411,7 +460,46 @@ impl Config {
             "scrollback-lines",
             &self.scrollback_lines.to_string(),
         );
+        push_line(&mut text, "scrollbar", bool_text(self.scrollbar));
+        push_line(
+            &mut text,
+            "background-opacity",
+            &format!("{}", self.background_opacity),
+        );
+        push_line(
+            &mut text,
+            "background-blur",
+            bool_text(self.background_blur),
+        );
+        if let Some(path) = &self.background_image {
+            push_line(&mut text, "background-image", &path.display().to_string());
+        }
+        push_line(
+            &mut text,
+            "background-image-opacity",
+            &format!("{}", self.background_image_opacity),
+        );
+        push_line(
+            &mut text,
+            "window-save-state",
+            if self.save_window_state {
+                "always"
+            } else {
+                "never"
+            },
+        );
+        push_line(
+            &mut text,
+            "session-restore",
+            bool_text(self.session_restore),
+        );
+        push_line(
+            &mut text,
+            "quick-terminal-autohide",
+            bool_text(self.quick_terminal_autohide),
+        );
         push_line(&mut text, "update-check", bool_text(self.update_check));
+        push_line(&mut text, "auto-update", bool_text(self.auto_update));
         push_line(&mut text, "update-url", &self.update_url);
         push_line(
             &mut text,
@@ -499,7 +587,7 @@ impl Config {
             mods & (GHOSTTY_MODS_SHIFT | GHOSTTY_MODS_CTRL | GHOSTTY_MODS_ALT | GHOSTTY_MODS_SUPER);
         self.bindings
             .iter()
-            .find(|binding| binding.key == key && binding.mods == mods)
+            .find(|binding| !binding.global && binding.key == key && binding.mods == mods)
             .map(|binding| binding.action)
     }
 }
@@ -773,6 +861,9 @@ fn quote_arg(arg: &str) -> String {
 
 fn binding_text(binding: &Binding) -> String {
     let mut text = String::new();
+    if binding.global {
+        text.push_str("global:");
+    }
     for (mods, name) in [
         (GHOSTTY_MODS_CTRL, "ctrl"),
         (GHOSTTY_MODS_SHIFT, "shift"),
@@ -831,6 +922,7 @@ fn action_text(action: Action) -> String {
         Action::EndSearch => "end_search".to_owned(),
         Action::JumpToPrompt(delta) => format!("jump_to_prompt:{delta}"),
         Action::ReloadConfig => "reload_config".to_owned(),
+        Action::ToggleQuickTerminal => "toggle_quick_terminal".to_owned(),
         Action::Quit => "quit".to_owned(),
     }
 }
@@ -1066,6 +1158,37 @@ fn parse_bool(value: &str) -> Result<bool, String> {
     }
 }
 
+fn parse_save_state(value: &str) -> Result<bool, String> {
+    match value {
+        "always" => Ok(true),
+        "never" => Ok(false),
+        _ => Err(format!("`{value}` is not `always` or `never`")),
+    }
+}
+
+fn parse_opacity(value: &str) -> Result<f32, String> {
+    let number: f32 = value
+        .parse()
+        .map_err(|_| format!("`{value}` is not a number"))?;
+    if number.is_finite() && (0.0..=1.0).contains(&number) {
+        Ok(number)
+    } else {
+        Err(format!("`{value}` is not between 0 and 1"))
+    }
+}
+
+fn parse_background_image(value: &str) -> Result<PathBuf, String> {
+    let trimmed = value.trim();
+    let unquoted = trimmed
+        .strip_prefix('"')
+        .and_then(|rest| rest.strip_suffix('"'))
+        .unwrap_or(trimmed);
+    if unquoted.is_empty() {
+        return Err("`background-image` needs a path".to_owned());
+    }
+    Ok(PathBuf::from(unquoted))
+}
+
 fn parse_url(value: &str) -> Result<String, String> {
     if value.starts_with("https://") || value.starts_with("http://") {
         Ok(value.to_owned())
@@ -1130,12 +1253,29 @@ fn apply_keybind(config: &mut Config, value: &str) -> Result<(), String> {
     let (trigger, action) = value
         .split_once('=')
         .ok_or_else(|| format!("`{value}` is not trigger=action"))?;
-    let (mods, key) = parse_trigger(trigger.trim())?;
+    let (global, trigger) = match trigger.trim().strip_prefix("global:") {
+        Some(rest) => (true, rest.trim()),
+        None => (false, trigger.trim()),
+    };
+    let (mods, key) = parse_trigger(trigger)?;
     let action = parse_action(action.trim())?;
+    if global && action != Action::ToggleQuickTerminal {
+        return Err("only `toggle_quick_terminal` can be bound globally".to_owned());
+    }
     config
         .bindings
-        .retain(|binding| binding.key != key || binding.mods != mods);
-    config.bindings.push(Binding { mods, key, action });
+        .retain(|binding| binding.key != key || binding.mods != mods || binding.global != global);
+    if global {
+        config
+            .bindings
+            .retain(|binding| binding.action != Action::ToggleQuickTerminal);
+    }
+    config.bindings.push(Binding {
+        mods,
+        key,
+        action,
+        global,
+    });
     Ok(())
 }
 
@@ -1200,6 +1340,7 @@ fn parse_action(action: &str) -> Result<Action, String> {
             .map(Action::JumpToPrompt)
             .map_err(|_| format!("`{delta}` is not a prompt count")),
         ("reload_config", None) => Ok(Action::ReloadConfig),
+        ("toggle_quick_terminal", None) => Ok(Action::ToggleQuickTerminal),
         ("quit", None) => Ok(Action::Quit),
         (other, _) => Err(format!("unknown action `{other}`")),
     }
@@ -1358,7 +1499,7 @@ fn parse_key(name: &str) -> Option<GhosttyKey> {
         "7" => GhosttyKey::Digit7,
         "8" => GhosttyKey::Digit8,
         "9" => GhosttyKey::Digit9,
-        "backquote" => GhosttyKey::Backquote,
+        "backquote" | "grave" => GhosttyKey::Backquote,
         "backslash" => GhosttyKey::Backslash,
         "bracket_left" => GhosttyKey::BracketLeft,
         "bracket_right" => GhosttyKey::BracketRight,
@@ -1486,11 +1627,22 @@ pub fn default_bindings() -> Vec<Binding> {
         bind(ctrl | shift, ArrowUp, Action::JumpToPrompt(-1)),
         bind(ctrl | shift, ArrowDown, Action::JumpToPrompt(1)),
         bind(ctrl | shift, Comma, Action::ReloadConfig),
+        Binding {
+            mods: ctrl,
+            key: Backquote,
+            action: Action::ToggleQuickTerminal,
+            global: true,
+        },
     ]
 }
 
 fn bind(mods: GhosttyMods, key: GhosttyKey, action: Action) -> Binding {
-    Binding { mods, key, action }
+    Binding {
+        mods,
+        key,
+        action,
+        global: false,
+    }
 }
 
 #[cfg(test)]
@@ -1501,21 +1653,26 @@ mod tests {
     fn update_check_defaults_and_overrides() {
         let config = Config::default();
         assert!(config.update_check);
+        assert!(!config.auto_update);
         assert_eq!(config.update_url, DEFAULT_UPDATE_URL);
 
-        let (config, errors) =
-            Config::parse("update-check = false\nupdate-url = https://example.com/latest\n");
+        let (config, errors) = Config::parse(
+            "update-check = false\nauto-update = true\nupdate-url = https://example.com/latest\n",
+        );
         assert!(errors.is_empty(), "{errors:?}");
         assert!(!config.update_check);
+        assert!(config.auto_update);
         assert_eq!(config.update_url, "https://example.com/latest");
     }
 
     #[test]
     fn bad_update_settings_are_reported() {
-        let (config, errors) = Config::parse("update-check = sometimes\nupdate-url = ftp://x\n");
+        let (config, errors) =
+            Config::parse("update-check = sometimes\nauto-update = maybe\nupdate-url = ftp://x\n");
         assert!(config.update_check);
+        assert!(!config.auto_update);
         assert_eq!(config.update_url, DEFAULT_UPDATE_URL);
-        assert_eq!(errors.len(), 2, "{errors:?}");
+        assert_eq!(errors.len(), 3, "{errors:?}");
     }
 
     #[test]
@@ -2201,6 +2358,91 @@ notify-on-command-finish-after = soon
     }
 
     #[test]
+    fn window_state_and_session_restore_default_on_and_parse() {
+        let config = Config::default();
+        assert!(config.save_window_state);
+        assert!(config.session_restore);
+        let (config, errors) =
+            Config::parse("window-save-state = never\nsession-restore = false\n");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert!(!config.save_window_state);
+        assert!(!config.session_restore);
+        assert!(config.scrollbar);
+        let (config, errors) = Config::parse("scrollbar = false\n");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert!(!config.scrollbar);
+        let (_, errors) = Config::parse("window-save-state = sometimes\nsession-restore = maybe\n");
+        assert_eq!(errors.len(), 2, "{errors:?}");
+    }
+
+    #[test]
+    fn global_quick_terminal_binding_defaults_and_parses() {
+        let config = Config::default();
+        assert!(config.quick_terminal_autohide);
+        assert!(
+            config
+                .bindings
+                .iter()
+                .any(|binding| binding.global && binding.action == Action::ToggleQuickTerminal)
+        );
+        assert_eq!(
+            config.action_for(GhosttyKey::Backquote, GHOSTTY_MODS_CTRL),
+            None
+        );
+        let (config, errors) = Config::parse(
+            "quick-terminal-autohide = false\nkeybind = global:alt+grave=toggle_quick_terminal\n",
+        );
+        assert!(errors.is_empty(), "{errors:?}");
+        assert!(!config.quick_terminal_autohide);
+        let global: Vec<_> = config
+            .bindings
+            .iter()
+            .filter(|binding| binding.global)
+            .collect();
+        assert_eq!(global.len(), 1);
+        assert_eq!(global[0].key, GhosttyKey::Backquote);
+        assert_eq!(global[0].mods, GHOSTTY_MODS_ALT);
+        assert_eq!(
+            config.action_for(GhosttyKey::Backquote, GHOSTTY_MODS_ALT),
+            None
+        );
+        let text = config.to_text();
+        assert!(
+            text.contains("keybind = global:alt+backquote=toggle_quick_terminal"),
+            "{text}"
+        );
+        assert!(text.contains("quick-terminal-autohide = false"), "{text}");
+        let (_, errors) = Config::parse("keybind = global:ctrl+t=new_tab\n");
+        assert_eq!(errors.len(), 1, "{errors:?}");
+    }
+
+    #[test]
+    fn background_settings_parse_and_reject_bad_values() {
+        let config = Config::default();
+        assert_eq!(config.background_opacity, 1.0);
+        assert!(!config.background_blur);
+        assert!(config.background_image.is_none());
+        assert_eq!(config.background_image_opacity, 1.0);
+
+        let (config, errors) = Config::parse(
+            "background-opacity = 0.75\nbackground-blur = true\nbackground-image = \"C:\\Pictures\\bg.png\"\nbackground-image-opacity = 0.4\n",
+        );
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(config.background_opacity, 0.75);
+        assert!(config.background_blur);
+        assert_eq!(
+            config.background_image.as_deref(),
+            Some(std::path::Path::new("C:\\Pictures\\bg.png"))
+        );
+        assert_eq!(config.background_image_opacity, 0.4);
+
+        let (_, errors) = Config::parse(
+            "background-opacity = 1.5\nbackground-blur = maybe\nbackground-image = \"\"\nbackground-image-opacity = -0.1\n",
+        );
+        assert_eq!(errors.len(), 4, "{errors:?}");
+    }
+
+    #[test]
     fn to_text_round_trips_through_parse() {
         let text = "\
 theme = light:catppuccin-latte,dark:catppuccin-mocha
@@ -2215,7 +2457,15 @@ title-from-shell = true
 command = pwsh -NoLogo -WorkingDirectory \"C:\\Program Files\\x\"
 window-padding-x = 3
 scrollback-lines = 4000
+scrollbar = false
+background-opacity = 0.5
+background-blur = true
+background-image = C:\\bg.png
+background-image-opacity = 0.3
+window-save-state = never
+session-restore = false
 update-check = false
+auto-update = true
 update-url = https://example.com/latest
 cursor-style = underline
 cursor-blink = true

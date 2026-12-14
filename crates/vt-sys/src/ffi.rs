@@ -1209,6 +1209,13 @@ impl GhosttyTerminalScrollViewport {
         }
     }
 
+    pub fn row(row: usize) -> GhosttyTerminalScrollViewport {
+        GhosttyTerminalScrollViewport {
+            tag: GhosttyTerminalScrollViewportTag::Row,
+            value: GhosttyTerminalScrollViewportValue { row },
+        }
+    }
+
     pub fn delta_prompt(delta: isize) -> GhosttyTerminalScrollViewport {
         GhosttyTerminalScrollViewport {
             tag: GhosttyTerminalScrollViewportTag::DeltaPrompt,

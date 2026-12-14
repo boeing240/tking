@@ -142,8 +142,56 @@ disables the owner, centres the window, runs its own modal message loop and
 returns the chosen button index; Enter picks the default button, Escape and
 the close mark pick cancel, Tab/arrows move the focus and Space activates.
 The app maps its active theme (`background`, `foreground`, `ansi[4]`,
-`ansi[1]`); the installer uses Dracula. The header separates from the panes
-by shade alone — there is no bottom rule.
+`ansi[1]`); the installer uses Dracula. The app asks through the same dialog
+before closing a live terminal and before installing a downloaded update.
+The header separates from the panes by shade alone — there is no bottom rule.
+
+## State, scrollbar and translucency
+
+- `crates/core/src/state.rs` owns the `%APPDATA%\tking\state` format
+  (version 1, line-based `key = value`, atomic write): window geometry and
+  the workspace snapshot (`active-tab`, `tab = <focused> <tree>` with
+  `leaf "cwd"` and `[H|V ratio first second]`). `fit_to_work_area` validates
+  a saved rectangle against the monitor's work area on restore. The app
+  saves on a clean exit (`State::save_state`) and restores geometry,
+  workspace and per-pane cwds in `State::new`; `window-save-state` and
+  `session-restore` gate the two halves.
+- `SplitTree::shape`/`from_shape` and `Workspace::snapshot`/`restore`
+  (`TreeShape`, `TabSnapshot`, `WorkspaceSnapshot`, `RestoredWorkspace`)
+  keep `crates/core` OS-free.
+- The scrollbar is a pure layout in `crates/ui/src/frame.rs`
+  (`scrollbar_layout`, `ScrollbarLayout::hit` with `Thumb` and
+  `Track(fraction)`), drawn in the overlay layer; the app turns drags into
+  `Session::scroll_to(row)` (a `vt-sys` wrapper over
+  `ghostty_terminal_scroll_viewport`).
+- The window is `with_transparent(true)` and presents through
+  DirectComposition (`CreateSwapChainForComposition`, premultiplied alpha,
+  `FLIP_SEQUENTIAL`). The clear color carries `background-opacity`; shaders
+  output premultiplied colors and the blend is `ONE / INV_SRC_ALPHA`; base
+  solids scale by opacity, overlay solids stay opaque. `background-image` is
+  decoded by WIC (`crates/app/src/background.rs`) and cover-fitted into a
+  quad with `background-image-opacity`; `background-blur` enables
+  `DwmEnableBlurBehindWindow` with a full-window region re-applied on
+  resize. `apply_config` diffs opacity, image and blur for hot reload.
+
+## Quick terminal and single instance
+
+- `App` keeps `HashMap<WindowId, State>` with `Role::Main` and `Role::Quick`;
+  output events are routed by pane, instance and update events to the main
+  window, and `about_to_wait` takes the earliest deadline of every window.
+  The quick window is a skip-taskbar, undecorated window hidden at creation,
+  placed in the top half of the work area of the monitor under the pointer,
+  with `Ui::set_header_height(0)` and `Frame.header = None`. It never saves
+  or restores state, ignores `new_tab`, hides on close and hides on focus
+  loss when `quick-terminal-autohide` is on.
+- `crates/app/src/hotkey.rs` registers the `global:` binding with
+  `RegisterHotKey(None, …)` on its own message-loop thread and turns
+  `WM_HOTKEY` into `UserEvent::ToggleQuickTerminal`; a config reload sends
+  the new chord and wakes the thread with `PostThreadMessageW(WM_APP)`.
+- `crates/app/src/instance.rs` claims a `Local\boeing240-tking` mutex; the
+  loser writes `Activate` or `NewTab` to `\\.\pipe\boeing240-tking` and
+  exits 0. The first instance listens on a thread and forwards the command
+  through the event-loop proxy.
 
 ## Input
 
@@ -298,10 +346,19 @@ only. `ctrl+shift+,` forces the reload.
   `UpdateResourceW` from `assets/tking.ico`; `package` runs it on the staged
   binary, so the zip, the installer and the shortcut carry the icon. The
   runtime window icon is embedded separately (`crates/app/src/icon.rs`).
-- The update check is split: `tking_core::Version` and `release_tag` parse
-  and compare the release; `crates/app::update` performs the WinHTTP GET on a
-  background thread. The result only changes the window title; errors are
-  silent. `tking --check-update` runs the same code synchronously.
+- The update check is split: `tking_core::Version`, `parse_release`,
+  `Release::installer`/`checksums` and `checksum_for` parse and compare the
+  release; `crates/app::update` performs the WinHTTP GET on a background
+  thread. The result changes the window title; errors are silent.
+  `tking --check-update` runs the same code synchronously.
+- With `auto-update = true`, `update::prepare` downloads `SHA256SUMS` and the
+  `tking-setup-<version>.exe` asset with WinHTTP streaming (redirects
+  enabled, 128 MB cap) into `%LOCALAPPDATA%\tking\updates`, checks SHA-256
+  with `sha2` and reuses a cached file whose hash already matches. The app
+  asks through `dialog::confirm_update`; accepting spawns the installer with
+  `/S --wait-pid=<pid> --launch` and quits. `crates/setup` waits up to 30 s
+  for `--wait-pid` before copying and `--launch` starts the installed
+  `tking.exe` without the interactive prompt.
 - CI mirrors the local flow on `windows-latest` with the GNU host and
   MinGW, installing `libghostty-vt` through `cargo xtask dist` (no Zig), and
   publishes the zip, the installer and the checksums on a `v*` tag.
@@ -312,8 +369,10 @@ Windows draws with Direct3D 11 through the `windows` 0.58 bindings (ADR 0008);
 wgpu is not used because it has no D3D11 backend and its DX12 path needs
 `windows-link`, which cannot link on this GNU host. The renderer keeps two
 pipelines — solid quads and atlas-sampled glyph quads — plus a WARP fallback
-for machines without a hardware device. `crates/ui` stays OS-free, so a
-macOS/Linux backend (M7/M8) consumes the same `Scene`.
+for machines without a hardware device, and presents a premultiplied
+alpha DirectComposition swap chain so the window can be translucent.
+`crates/ui` stays OS-free, so a macOS/Linux backend (M7/M8) consumes the same
+`Scene`.
 
 ## Threading
 
@@ -321,6 +380,12 @@ macOS/Linux backend (M7/M8) consumes the same `Scene`.
   scene building and the D3D11 device.
 - PTY reader thread: one per surface; it forwards output chunks tagged with
   the pane id to the UI thread through the winit event-loop proxy.
+- Single-instance listener thread: reads pipe commands and sends them through
+  the proxy.
+- Hotkey thread: owns the `RegisterHotKey` message loop and wakes on
+  `WM_APP` when a reload changes the chord.
+- Update thread: the startup check and installer download (WinHTTP) run off
+  the UI thread and report through the proxy.
 - A render thread can be added later; the render-state snapshot is the seam.
 
 ## Vendor strategy

@@ -156,6 +156,7 @@ tking — terminal emulator
 
 Usage:
   tking [--config-file=PATH] [--KEY=VALUE ...]
+  tking --new-tab
   tking --check-update
   tking --show-config
   tking --list-themes
@@ -165,6 +166,7 @@ Usage:
 Every config key is a flag: `tking --font-size=18 --theme=nord`.
 
   --config-file=PATH  read PATH instead of %APPDATA%\\tking\\config
+  --new-tab           open a tab in the running window
   --check-update      ask the update endpoint for a newer release
   --show-config       print the effective configuration
   --list-themes       print the theme names a config may use

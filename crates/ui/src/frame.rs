@@ -11,6 +11,8 @@ pub struct PaneView<'a> {
     pub session: &'a mut Session,
     /// Only the focused pane draws a cursor.
     pub focused: bool,
+    /// Draw the scrollbar overlay when the pane has scrollback.
+    pub scrollbar: bool,
 }
 
 /// The window header: one tab per surface, the new-tab button and the window
@@ -102,6 +104,9 @@ pub(crate) const FIND_BAR_INSET: f32 = 8.0;
 pub(crate) const FIND_BAR_RADIUS: f32 = 6.0;
 pub(crate) const FIND_BUTTON: f32 = 22.0;
 pub(crate) const FIND_COUNTER_WIDTH: f32 = 56.0;
+pub(crate) const SCROLLBAR_WIDTH: f32 = 6.0;
+pub(crate) const SCROLLBAR_INSET: f32 = 2.0;
+pub(crate) const SCROLLBAR_MIN_THUMB: f32 = 16.0;
 
 /// A logical pixel count at `scale`, rounded to whole physical pixels.
 pub(crate) fn scaled(value: f32, scale: f32) -> u32 {
@@ -329,5 +334,149 @@ impl HeaderLayout {
             return Some(HeaderHit::NewTab);
         }
         Some(HeaderHit::Drag)
+    }
+}
+
+/// Where a pane's scrollbar draws, in physical pixels.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ScrollbarLayout {
+    pub track: Rect,
+    pub thumb: Rect,
+}
+
+/// What a pointer position on a scrollbar lands on.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum ScrollbarHit {
+    /// The thumb; dragging moves the viewport by the pointer delta.
+    Thumb,
+    /// The track; the value is the scroll range fraction (0 = top, 1 = bottom).
+    Track(f64),
+}
+
+impl ScrollbarLayout {
+    /// What `(x, y)` lands on; `None` outside the track.
+    pub fn hit(&self, x: f64, y: f64) -> Option<ScrollbarHit> {
+        if !self.track.contains(x, y) {
+            return None;
+        }
+        if self.thumb.contains(x, y) {
+            return Some(ScrollbarHit::Thumb);
+        }
+        let travel = self.track.height.saturating_sub(self.thumb.height) as f64;
+        if travel <= 0.0 {
+            return None;
+        }
+        let center = y - self.thumb.height as f64 / 2.0;
+        let offset = (center - self.track.y as f64).clamp(0.0, travel);
+        Some(ScrollbarHit::Track(offset / travel))
+    }
+}
+
+/// Lay out a pane's scrollbar from its scrollback geometry.
+///
+/// `None` when there is nothing to scroll (`total <= len`).
+pub fn scrollbar_layout(
+    pane: Rect,
+    total: usize,
+    offset: usize,
+    len: usize,
+    scale: f32,
+) -> Option<ScrollbarLayout> {
+    if total <= len || len == 0 || pane.width == 0 || pane.height == 0 {
+        return None;
+    }
+    let width = scaled(SCROLLBAR_WIDTH, scale).max(2);
+    let inset = scaled(SCROLLBAR_INSET, scale);
+    if pane.width <= width + inset * 2 || pane.height <= inset * 2 {
+        return None;
+    }
+    let track = Rect {
+        x: pane.x + pane.width - width - inset,
+        y: pane.y + inset,
+        width,
+        height: pane.height - inset * 2,
+    };
+    let range = total - len;
+    let min_thumb = scaled(SCROLLBAR_MIN_THUMB, scale).max(width);
+    let thumb_height = ((len as f64 / total as f64) * track.height as f64)
+        .round()
+        .max(min_thumb as f64)
+        .min(track.height as f64) as u32;
+    let travel = track.height.saturating_sub(thumb_height);
+    let fraction = if range == 0 {
+        0.0
+    } else {
+        (offset.min(range) as f64 / range as f64).clamp(0.0, 1.0)
+    };
+    let thumb_y = track.y + (travel as f64 * fraction).round() as u32;
+    Some(ScrollbarLayout {
+        track,
+        thumb: Rect {
+            x: track.x,
+            y: thumb_y,
+            width: track.width,
+            height: thumb_height,
+        },
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const PANE: Rect = Rect {
+        x: 10,
+        y: 40,
+        width: 400,
+        height: 210,
+    };
+
+    #[test]
+    fn a_scrollbar_hides_without_scrollback() {
+        assert!(scrollbar_layout(PANE, 24, 0, 24, 1.0).is_none());
+        assert!(scrollbar_layout(PANE, 0, 0, 0, 1.0).is_none());
+    }
+
+    #[test]
+    fn the_thumb_moves_with_the_offset() {
+        let top = scrollbar_layout(PANE, 124, 0, 24, 1.0).expect("bar");
+        let bottom = scrollbar_layout(PANE, 124, 100, 24, 1.0).expect("bar");
+        let middle = scrollbar_layout(PANE, 124, 50, 24, 1.0).expect("bar");
+        assert_eq!(top.track.x + top.track.width, PANE.x + PANE.width - 2);
+        assert_eq!(top.thumb.y, top.track.y);
+        assert_eq!(
+            bottom.thumb.y + bottom.thumb.height,
+            bottom.track.y + bottom.track.height
+        );
+        assert!(top.thumb.y < middle.thumb.y && middle.thumb.y < bottom.thumb.y);
+        assert_eq!(top.thumb.height, bottom.thumb.height);
+    }
+
+    #[test]
+    fn a_short_thumb_stays_draggable() {
+        let bar = scrollbar_layout(PANE, 10_000, 0, 24, 1.0).expect("bar");
+        assert_eq!(bar.thumb.height, 16);
+        let scaled = scrollbar_layout(PANE, 10_000, 0, 24, 2.0).expect("bar");
+        assert_eq!(scaled.thumb.height, 32);
+    }
+
+    #[test]
+    fn the_hit_test_separates_thumb_and_track() {
+        let bar = scrollbar_layout(PANE, 124, 50, 24, 1.0).expect("bar");
+        let cx = bar.thumb.x as f64 + 1.0;
+        let thumb_y = bar.thumb.y as f64 + 1.0;
+        assert_eq!(bar.hit(cx, thumb_y), Some(ScrollbarHit::Thumb));
+        let top = bar.hit(cx, bar.track.y as f64 + 1.0);
+        assert!(
+            matches!(top, Some(ScrollbarHit::Track(f)) if f < 0.2),
+            "{top:?}"
+        );
+        let bottom = bar.hit(cx, (bar.track.y + bar.track.height - 1) as f64);
+        assert!(
+            matches!(bottom, Some(ScrollbarHit::Track(f)) if f > 0.8),
+            "{bottom:?}"
+        );
+        assert!(bar.hit(bar.track.x as f64 - 1.0, thumb_y).is_none());
+        assert!(bar.hit(cx, bar.track.y as f64 - 1.0).is_none());
     }
 }

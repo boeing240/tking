@@ -28,9 +28,12 @@ PsIn VSMain(VsIn input) {
 
 float4 PSMain(PsIn input) : SV_Target {
     float coverage = atlas.Sample(glyph_sampler, input.uv);
-    return float4(input.color.rgb, input.color.a * coverage);
+    float alpha = input.color.a * coverage;
+    return float4(input.color.rgb * alpha, alpha);
 }
 
 float4 PSColor(PsIn input) : SV_Target {
-    return color_atlas.Sample(glyph_sampler, input.uv);
+    float4 c = color_atlas.Sample(glyph_sampler, input.uv);
+    float alpha = c.a * input.color.a;
+    return float4(c.rgb * alpha, alpha);
 }

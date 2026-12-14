@@ -8,14 +8,14 @@ use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
 use tking_core::{
-    Action, ClipboardPolicy, CommandSpec, Config, ConfigError, ConfigLoad, PaneId, ProgressState,
-    Pty, PtySize, PtySystem, Rect, SearchDirection, Session, SessionEvent, SplitAxis,
-    SplitDirection, Version, Workspace,
+    Action, AppState, ClipboardPolicy, CommandSpec, Config, ConfigError, ConfigLoad, PaneId,
+    ProgressState, Pty, PtySize, PtySystem, Rect, SearchDirection, Session, SessionEvent,
+    SplitAxis, SplitDirection, Version, WindowGeometry, WorkArea, Workspace,
 };
 use tking_pty::WinPtySystem;
 use tking_ui::{
-    CaptionButton, FindBar, FindBarHit, Frame, Header, HeaderHit, HeaderLayout, PaneView, Ui,
-    UiConfig, UiFont,
+    CaptionButton, FindBar, FindBarHit, Frame, Header, HeaderHit, HeaderLayout, PaneView,
+    ScrollbarHit, ScrollbarLayout, Ui, UiConfig, UiFont, scrollbar_layout,
 };
 use tking_vt_sys::{PasteOutcome, SearchStatus};
 use windows::Win32::UI::WindowsAndMessaging::HICON;
@@ -24,12 +24,15 @@ use winit::dpi::{PhysicalPosition, PhysicalSize};
 use winit::event::{ElementState, Ime, Modifiers, MouseButton, MouseScrollDelta, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
 use winit::keyboard::ModifiersState;
+use winit::platform::windows::WindowAttributesExtWindows;
 use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use winit::window::{CursorIcon, ResizeDirection, Window, WindowId};
 
 use crate::cli::Cli;
 use crate::d3d11::SwapChain;
-use crate::{clipboard, dialog, icon, input, notify, shell, taskbar, titlebar, update};
+use crate::hotkey::{self, Hotkey};
+use crate::instance::{self, InstanceCommand};
+use crate::{background, clipboard, dialog, icon, input, notify, shell, taskbar, titlebar, update};
 
 const INITIAL_COLS: u16 = 80;
 const INITIAL_ROWS: u16 = 24;
@@ -50,11 +53,29 @@ enum UserEvent {
     Exited(PaneId),
     /// A newer release is available.
     Update(update::Update),
+    /// A verified installer is downloaded and ready to run.
+    UpdateReady(update::ReadyUpdate),
+    /// Another launch asked the running window to do something.
+    Instance(InstanceCommand),
+    /// The global quick terminal hotkey was pressed.
+    ToggleQuickTerminal,
 }
 
 /// Run the terminal until the window closes.
 pub fn run(cli: Cli) -> Result<(), Box<dyn Error>> {
     set_app_user_model_id();
+    let command = if cli.new_tab {
+        InstanceCommand::NewTab
+    } else {
+        InstanceCommand::Activate
+    };
+    let guard = match instance::claim() {
+        Some(guard) => guard,
+        None => {
+            instance::send(command)?;
+            return Ok(());
+        }
+    };
     // ITaskbarList3 is a COM object created on this thread. A mode mismatch
     // means something already initialized COM here, which is fine.
     // SAFETY: no COM object is in use yet and the thread outlives the call.
@@ -65,28 +86,53 @@ pub fn run(cli: Cli) -> Result<(), Box<dyn Error>> {
     let event_loop = EventLoop::<UserEvent>::with_user_event().build()?;
     event_loop.set_control_flow(ControlFlow::Wait);
     let proxy = event_loop.create_proxy();
+    instance::listen({
+        let proxy = proxy.clone();
+        move |command| {
+            let _ = proxy.send_event(UserEvent::Instance(command));
+        }
+    });
     let mut app = App {
         proxy,
-        state: None,
+        windows: HashMap::new(),
+        main: None,
+        quick: None,
         cli,
+        hotkey: None,
+        hotkey_spec: None,
     };
     event_loop.run_app(&mut app)?;
+    drop(guard);
     Ok(())
 }
 
 struct App {
     proxy: EventLoopProxy<UserEvent>,
-    state: Option<State>,
+    windows: HashMap<WindowId, State>,
+    main: Option<WindowId>,
+    quick: Option<WindowId>,
     cli: Cli,
+    hotkey: Option<Hotkey>,
+    hotkey_spec: Option<hotkey::Spec>,
 }
 
 impl ApplicationHandler<UserEvent> for App {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
-        if self.state.is_some() {
+        if self.main.is_some() {
             return;
         }
-        match State::new(event_loop, self.proxy.clone(), self.cli.clone()) {
-            Ok(state) => self.state = Some(state),
+        match State::new(event_loop, self.proxy.clone(), self.cli.clone(), Role::Main) {
+            Ok(state) => {
+                let id = state.window.id();
+                let spec = hotkey::spec_for(&state.config);
+                let proxy = self.proxy.clone();
+                self.hotkey = Hotkey::spawn(spec, move || {
+                    let _ = proxy.send_event(UserEvent::ToggleQuickTerminal);
+                });
+                self.hotkey_spec = spec;
+                self.windows.insert(id, state);
+                self.main = Some(id);
+            }
             Err(err) => {
                 eprintln!("tking: {err}");
                 event_loop.exit();
@@ -94,63 +140,188 @@ impl ApplicationHandler<UserEvent> for App {
         }
     }
 
-    fn user_event(&mut self, _event_loop: &ActiveEventLoop, event: UserEvent) {
-        if let Some(state) = &mut self.state {
-            state.user_event(event);
+    fn user_event(&mut self, event_loop: &ActiveEventLoop, event: UserEvent) {
+        match event {
+            UserEvent::Output(pane, bytes) => {
+                if let Some(state) = self
+                    .windows
+                    .values_mut()
+                    .find(|state| state.surfaces.contains_key(&pane))
+                {
+                    state.user_event(UserEvent::Output(pane, bytes));
+                }
+            }
+            UserEvent::Exited(pane) => {
+                if let Some(state) = self
+                    .windows
+                    .values_mut()
+                    .find(|state| state.surfaces.contains_key(&pane))
+                {
+                    state.user_event(UserEvent::Exited(pane));
+                }
+            }
+            UserEvent::Update(update) => {
+                if let Some(state) = self.main_state() {
+                    state.user_event(UserEvent::Update(update));
+                }
+            }
+            UserEvent::UpdateReady(ready) => {
+                if let Some(state) = self.main_state() {
+                    state.user_event(UserEvent::UpdateReady(ready));
+                }
+            }
+            UserEvent::Instance(command) => {
+                if let Some(state) = self.main_state() {
+                    state.user_event(UserEvent::Instance(command));
+                }
+            }
+            UserEvent::ToggleQuickTerminal => self.toggle_quick(event_loop),
         }
     }
 
-    fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
+    fn window_event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
         if matches!(event, WindowEvent::CloseRequested) {
-            if let Some(state) = &mut self.state {
+            if self.quick == Some(id) {
+                if let Some(state) = self.windows.get_mut(&id) {
+                    state.hide_quick();
+                }
+                return;
+            }
+            if let Some(state) = self.windows.get_mut(&id) {
                 if !state.request_close() {
                     return;
                 }
                 state.shutdown();
             }
-            self.state = None;
+            self.windows.remove(&id);
+            self.shutdown_quick();
+            self.main = None;
             event_loop.exit();
             return;
         }
-        let Some(state) = &mut self.state else {
-            return;
-        };
-        match event {
-            WindowEvent::Resized(size) => state.resized(size),
-            WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
-                state.scale_changed(scale_factor);
+        let (quit, role) = {
+            let Some(state) = self.windows.get_mut(&id) else {
+                return;
+            };
+            match event {
+                WindowEvent::Resized(size) => state.resized(size),
+                WindowEvent::Moved(position) => state.moved(position),
+                WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
+                    state.scale_changed(scale_factor);
+                }
+                WindowEvent::ModifiersChanged(modifiers) => state.modifiers_changed(modifiers),
+                WindowEvent::KeyboardInput { event, .. } => state.key(event),
+                WindowEvent::CursorMoved { position, .. } => state.cursor_moved(position),
+                WindowEvent::MouseInput {
+                    state: press,
+                    button: MouseButton::Left,
+                    ..
+                } => state.mouse_left(press),
+                WindowEvent::MouseInput {
+                    state: press,
+                    button: MouseButton::Middle,
+                    ..
+                } => state.mouse_middle(press),
+                WindowEvent::MouseWheel { delta, .. } => state.mouse_wheel(delta),
+                WindowEvent::Ime(Ime::Commit(text)) => state.ime_commit(&text),
+                WindowEvent::Focused(focused) => {
+                    state.focused(focused);
+                    if !focused && state.role == Role::Quick && state.config.quick_terminal_autohide
+                    {
+                        state.hide_quick();
+                    }
+                }
+                WindowEvent::RedrawRequested => state.redraw(),
+                _ => {}
             }
-            WindowEvent::ModifiersChanged(modifiers) => state.modifiers_changed(modifiers),
-            WindowEvent::KeyboardInput { event, .. } => state.key(event),
-            WindowEvent::CursorMoved { position, .. } => state.cursor_moved(position),
-            WindowEvent::MouseInput {
-                state: press,
-                button: MouseButton::Left,
-                ..
-            } => state.mouse_left(press),
-            WindowEvent::MouseInput {
-                state: press,
-                button: MouseButton::Middle,
-                ..
-            } => state.mouse_middle(press),
-            WindowEvent::MouseWheel { delta, .. } => state.mouse_wheel(delta),
-            WindowEvent::Ime(Ime::Commit(text)) => state.ime_commit(&text),
-            WindowEvent::Focused(focused) => state.focused(focused),
-            WindowEvent::RedrawRequested => state.redraw(),
-            _ => {}
+            (state.quit, state.role)
+        };
+        if !quit {
+            return;
         }
-        if self.state.as_ref().is_some_and(|state| state.quit) {
-            if let Some(state) = &mut self.state {
+        if role == Role::Main {
+            if let Some(state) = self.windows.get_mut(&id) {
                 state.shutdown();
             }
-            self.state = None;
+            self.windows.remove(&id);
+            self.shutdown_quick();
+            self.main = None;
             event_loop.exit();
+        } else if let Some(mut state) = self.windows.remove(&id) {
+            state.shutdown();
+            self.quick = None;
         }
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
-        if let Some(state) = &mut self.state {
-            state.about_to_wait(event_loop);
+        self.sync_hotkey();
+        let mut deadline: Option<Instant> = None;
+        for state in self.windows.values_mut() {
+            if let Some(at) = state.about_to_wait() {
+                deadline = Some(deadline.map_or(at, |current| current.min(at)));
+            }
+        }
+        match deadline {
+            Some(at) => event_loop.set_control_flow(ControlFlow::WaitUntil(at)),
+            None => event_loop.set_control_flow(ControlFlow::Wait),
+        }
+    }
+}
+
+impl App {
+    fn main_state(&mut self) -> Option<&mut State> {
+        let id = self.main?;
+        self.windows.get_mut(&id)
+    }
+
+    fn sync_hotkey(&mut self) {
+        let spec = self
+            .main_state()
+            .and_then(|state| hotkey::spec_for(&state.config));
+        if spec == self.hotkey_spec {
+            return;
+        }
+        if let Some(hotkey) = &self.hotkey {
+            hotkey.set(spec);
+            self.hotkey_spec = spec;
+        }
+    }
+
+    fn toggle_quick(&mut self, event_loop: &ActiveEventLoop) {
+        if let Some(id) = self.quick
+            && let Some(state) = self.windows.get_mut(&id)
+        {
+            if state.window.is_visible().unwrap_or(false) {
+                state.hide_quick();
+                return;
+            }
+            state.place_quick(quick_placement());
+            state.activate_window();
+            state.refresh();
+            return;
+        }
+        match State::new(
+            event_loop,
+            self.proxy.clone(),
+            self.cli.clone(),
+            Role::Quick,
+        ) {
+            Ok(mut state) => {
+                let id = state.window.id();
+                state.activate_window();
+                state.refresh();
+                self.windows.insert(id, state);
+                self.quick = Some(id);
+            }
+            Err(err) => eprintln!("tking: {err}"),
+        }
+    }
+
+    fn shutdown_quick(&mut self) {
+        if let Some(id) = self.quick.take()
+            && let Some(mut state) = self.windows.remove(&id)
+        {
+            state.shutdown();
         }
     }
 }
@@ -175,8 +346,33 @@ struct Find {
     selected: Option<usize>,
 }
 
+/// A scrollbar thumb being dragged.
+#[derive(Debug, Clone, Copy)]
+struct ScrollbarDrag {
+    pane: PaneId,
+    /// Pointer y minus the thumb's top, in physical pixels.
+    grab: f64,
+}
+
+/// Whether a window is the main one or the quick terminal.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Role {
+    Main,
+    Quick,
+}
+
+/// Where the quick terminal docks, in physical pixels.
+#[derive(Debug, Clone, Copy)]
+struct QuickPlacement {
+    x: i32,
+    y: i32,
+    width: u32,
+    height: u32,
+}
+
 struct State {
     proxy: EventLoopProxy<UserEvent>,
+    role: Role,
     window: Arc<Window>,
     gpu: SwapChain,
     ui: Ui,
@@ -234,6 +430,12 @@ struct State {
     config_check_at: Instant,
     /// Whether Windows is in dark app mode.
     system_dark: bool,
+    /// The last normal (non-maximized) window geometry, saved on exit.
+    geometry: WindowGeometry,
+    /// Saved working directories waiting for their restored pane to spawn.
+    restore_cwds: HashMap<PaneId, String>,
+    /// The scrollbar thumb being dragged, when any.
+    scroll_drag: Option<ScrollbarDrag>,
 }
 
 impl State {
@@ -241,7 +443,9 @@ impl State {
         event_loop: &ActiveEventLoop,
         proxy: EventLoopProxy<UserEvent>,
         cli: Cli,
+        role: Role,
     ) -> Result<State, Box<dyn Error>> {
+        let quick = role == Role::Quick;
         let load = load_config_at(cli.config_file.as_deref(), &cli.overrides);
         let system_dark = crate::system_theme::is_dark();
         let mut config = load.config;
@@ -254,16 +458,35 @@ impl State {
             config_files.push(path);
         }
         let config_stamp = config_stamp(&config_files);
-        let window = Arc::new(
-            event_loop.create_window(
-                Window::default_attributes()
-                    .with_title(&config.title)
-                    .with_decorations(false),
-            )?,
-        );
+        let saved_state = if !quick && (config.save_window_state || config.session_restore) {
+            state_path().and_then(|path| tking_core::state::load(&path))
+        } else {
+            None
+        };
+        let saved_window = config
+            .save_window_state
+            .then(|| saved_state.as_ref().and_then(|state| state.window))
+            .flatten();
+        let placement = quick.then(quick_placement);
+        let mut attributes = Window::default_attributes()
+            .with_title(&config.title)
+            .with_decorations(false)
+            .with_transparent(true);
+        if let Some(placement) = placement {
+            attributes = attributes
+                .with_inner_size(PhysicalSize::new(placement.width, placement.height))
+                .with_position(PhysicalPosition::new(placement.x, placement.y))
+                .with_visible(false)
+                .with_skip_taskbar(true);
+        } else if let Some(saved) = saved_window {
+            attributes = attributes
+                .with_inner_size(PhysicalSize::new(saved.width, saved.height))
+                .with_position(PhysicalPosition::new(saved.x, saved.y));
+        }
+        let window = Arc::new(event_loop.create_window(attributes)?);
         window.set_ime_allowed(true);
         let scale = window.scale_factor() as f32;
-        let ui = Ui::new(UiConfig {
+        let mut ui = Ui::new(UiConfig {
             scale,
             font_size: config.font_size,
             padding: config.padding,
@@ -276,31 +499,112 @@ impl State {
             selection_foreground: Some(config.theme.selection_foreground),
             background: config.theme.background,
             foreground: config.theme.foreground,
+            background_opacity: config.background_opacity,
+            background_image_opacity: config.background_image_opacity,
             ..Default::default()
         })?;
+        if quick {
+            ui.set_header_height(0);
+        }
+        ui.set_background_image(load_background(config.background_image.as_deref()));
 
         let cell = ui.cell_metrics();
-        let width = INITIAL_COLS as u32 * cell.cell_width + ui.padding() * 2;
-        let height = INITIAL_ROWS as u32 * cell.cell_height + ui.padding() * 2 + ui.header_height();
-        let _ = window.request_inner_size(PhysicalSize::new(width, height));
+        let default_width = INITIAL_COLS as u32 * cell.cell_width + ui.padding() * 2;
+        let default_height =
+            INITIAL_ROWS as u32 * cell.cell_height + ui.padding() * 2 + ui.header_height();
 
         let hwnd = match window.window_handle()?.as_raw() {
             RawWindowHandle::Win32(handle) => handle.hwnd.get(),
             _ => return Err("the window has no Win32 handle".into()),
         };
+        let fitted = saved_window.and_then(|saved| {
+            let work = monitor_work_area(
+                saved.x,
+                saved.y,
+                saved.x.saturating_add(saved.width as i32),
+                saved.y.saturating_add(saved.height as i32),
+            )?;
+            tking_core::state::fit_to_work_area(
+                &saved,
+                work,
+                cell.cell_width * 2 + ui.padding() * 2,
+                cell.cell_height * 2 + ui.padding() * 2 + ui.header_height(),
+            )
+        });
+        let (width, height) = match placement {
+            Some(placement) => (placement.width, placement.height),
+            None => match fitted {
+                Some(fitted) => {
+                    let _ =
+                        window.request_inner_size(PhysicalSize::new(fitted.width, fitted.height));
+                    window.set_outer_position(PhysicalPosition::new(fitted.x, fitted.y));
+                    if fitted.maximized {
+                        window.set_maximized(true);
+                    }
+                    (fitted.width, fitted.height)
+                }
+                None => {
+                    let _ =
+                        window.request_inner_size(PhysicalSize::new(default_width, default_height));
+                    (default_width, default_height)
+                }
+            },
+        };
+        let position = match placement {
+            Some(placement) => PhysicalPosition::new(placement.x, placement.y),
+            None => window
+                .outer_position()
+                .unwrap_or(PhysicalPosition::new(0, 0)),
+        };
+        let geometry = WindowGeometry {
+            x: position.x,
+            y: position.y,
+            width,
+            height,
+            maximized: false,
+        };
         titlebar::set_dark(hwnd, config.theme.is_dark());
         titlebar::set_colors(hwnd, config.theme.background, config.theme.foreground);
-        titlebar::set_rounded(hwnd);
-        titlebar::set_shadow(hwnd);
+        if !quick {
+            titlebar::set_rounded(hwnd);
+            titlebar::set_shadow(hwnd);
+        }
+        titlebar::set_blur(hwnd, config.background_blur, width, height);
         let icons = icon::apply(hwnd);
         let notifier = notify::Notifier::new(hwnd, icons.1);
         let taskbar = taskbar::Taskbar::new(hwnd);
         let gpu = SwapChain::new(hwnd, width, height)?;
         let header_layout = ui.header_layout(width, 1);
 
-        let (workspace, _first) = Workspace::new();
+        let (mut workspace, restore_cwds) = if quick {
+            (Workspace::new().0, HashMap::new())
+        } else {
+            match saved_state
+                .as_ref()
+                .and_then(|state| state.workspace.as_ref())
+                .filter(|_| config.session_restore)
+                .and_then(Workspace::restore)
+            {
+                Some(restored) => (
+                    restored.workspace,
+                    restored
+                        .cwds
+                        .into_iter()
+                        .filter_map(|(pane, cwd)| cwd.map(|cwd| (pane, cwd)))
+                        .collect(),
+                ),
+                None => {
+                    let (workspace, _) = Workspace::new();
+                    (workspace, HashMap::new())
+                }
+            }
+        };
+        if cli.new_tab && !quick {
+            workspace.new_tab();
+        }
         let mut state = State {
             proxy,
+            role,
             window,
             gpu,
             ui,
@@ -340,13 +644,16 @@ impl State {
             config_stamp,
             config_check_at: Instant::now() + CONFIG_POLL,
             system_dark,
+            geometry,
+            restore_cwds,
+            scroll_drag: None,
         };
         state.apply_layout();
         if state.surfaces.is_empty() {
             return Err("no terminal could be started".into());
         }
 
-        if state.config.update_check {
+        if !quick && state.config.update_check {
             let url = state.config.update_url.clone();
             let update_proxy = state.proxy.clone();
             std::thread::spawn(move || {
@@ -380,7 +687,27 @@ impl State {
             UserEvent::Update(update) => {
                 self.update = Some(update.latest);
                 self.update_title();
+                if self.config.auto_update && self.role == Role::Main {
+                    let url = self.config.update_url.clone();
+                    let proxy = self.proxy.clone();
+                    std::thread::spawn(move || match update::prepare(&url) {
+                        Ok(Some(ready)) => {
+                            let _ = proxy.send_event(UserEvent::UpdateReady(ready));
+                        }
+                        Ok(None) => {}
+                        Err(err) => eprintln!("tking: update download failed: {err}"),
+                    });
+                }
             }
+            UserEvent::UpdateReady(ready) => self.prompt_update(ready),
+            UserEvent::Instance(command) => match command {
+                InstanceCommand::Activate => self.activate_window(),
+                InstanceCommand::NewTab => {
+                    self.new_tab();
+                    self.activate_window();
+                }
+            },
+            UserEvent::ToggleQuickTerminal => {}
         }
         self.dirty = true;
         self.window.request_redraw();
@@ -496,28 +823,22 @@ impl State {
             .is_some_and(|cursor| cursor.visible && cursor.blinking && cursor.in_viewport)
     }
 
-    fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+    fn about_to_wait(&mut self) -> Option<Instant> {
         self.poll_config();
         if self.search_pending {
             self.window.request_redraw();
-            event_loop.set_control_flow(ControlFlow::WaitUntil(
-                Instant::now() + Duration::from_millis(1),
-            ));
-            return;
+            return Some(Instant::now() + Duration::from_millis(1));
         }
         if !self.focused || !self.cursor_blinks() {
             self.show_cursor(true);
-            event_loop.set_control_flow(ControlFlow::WaitUntil(self.config_check_at));
-            return;
+            return Some(self.config_check_at);
         }
         let now = Instant::now();
         if now >= self.blink_at {
             self.blink_at = now + BLINK_INTERVAL;
             self.show_cursor(!self.blink_visible);
         }
-        event_loop.set_control_flow(ControlFlow::WaitUntil(
-            self.blink_at.min(self.config_check_at),
-        ));
+        Some(self.blink_at.min(self.config_check_at))
     }
 
     /// Re-read the config files and the system theme once a second.
@@ -639,6 +960,21 @@ impl State {
         }
         if old.title_from_shell != new.title_from_shell {
             self.title = None;
+        }
+        if old.background_opacity != new.background_opacity {
+            self.ui.set_background_opacity(new.background_opacity);
+        }
+        if old.background_image_opacity != new.background_image_opacity {
+            self.ui
+                .set_background_image_opacity(new.background_image_opacity);
+        }
+        if old.background_image != new.background_image {
+            self.ui
+                .set_background_image(load_background(new.background_image.as_deref()));
+        }
+        if old.background_blur != new.background_blur {
+            let size = self.window.inner_size();
+            titlebar::set_blur(self.hwnd, new.background_blur, size.width, size.height);
         }
         self.apply_layout();
         self.refresh();
@@ -775,6 +1111,7 @@ impl State {
             Action::EndSearch => self.close_find(),
             Action::JumpToPrompt(delta) => self.jump_prompt(delta),
             Action::ReloadConfig => self.reload_config(),
+            Action::ToggleQuickTerminal => {}
             Action::Quit => self.quit = true,
         }
     }
@@ -951,7 +1288,59 @@ impl State {
             && !self.mods.super_key()
     }
 
+    fn prompt_update(&mut self, ready: update::ReadyUpdate) {
+        if !dialog::confirm_update(self.hwnd, &self.config.theme, ready.version) {
+            return;
+        }
+        let mut command = std::process::Command::new(&ready.path);
+        command
+            .arg("/S")
+            .arg(format!("--wait-pid={}", std::process::id()))
+            .arg("--launch");
+        match command.spawn() {
+            Ok(_) => self.quit = true,
+            Err(err) => eprintln!("tking: cannot start {}: {err}", ready.path.display()),
+        }
+    }
+
+    fn activate_window(&mut self) {
+        use windows::Win32::UI::WindowsAndMessaging::{
+            SW_RESTORE, SW_SHOW, SetForegroundWindow, ShowWindow,
+        };
+        let hwnd = windows::Win32::Foundation::HWND(self.hwnd as *mut core::ffi::c_void);
+        if self.role == Role::Quick {
+            self.window.set_visible(true);
+        }
+        // SAFETY: `hwnd` is the live window handle of this process.
+        unsafe {
+            if self.role == Role::Main {
+                if self.window.is_minimized().unwrap_or(false) {
+                    let _ = ShowWindow(hwnd, SW_RESTORE);
+                } else {
+                    let _ = ShowWindow(hwnd, SW_SHOW);
+                }
+            }
+            let _ = SetForegroundWindow(hwnd);
+        }
+        self.window.focus_window();
+    }
+
+    fn place_quick(&mut self, placement: QuickPlacement) {
+        self.window
+            .set_outer_position(PhysicalPosition::new(placement.x, placement.y));
+        let _ = self
+            .window
+            .request_inner_size(PhysicalSize::new(placement.width, placement.height));
+    }
+
+    fn hide_quick(&mut self) {
+        self.window.set_visible(false);
+    }
+
     fn new_tab(&mut self) {
+        if self.role == Role::Quick {
+            return;
+        }
         self.workspace.new_tab();
         self.apply_layout();
         if self.workspace.tab_count() == 0 {
@@ -1086,8 +1475,41 @@ impl State {
     }
 
     fn shutdown(&mut self) {
+        self.save_state();
         for (_, mut surface) in self.surfaces.drain() {
             let _ = surface.pty.kill();
+        }
+    }
+
+    fn save_state(&self) {
+        if self.role != Role::Main {
+            return;
+        }
+        if !self.config.save_window_state && !self.config.session_restore {
+            return;
+        }
+        let Some(path) = state_path() else {
+            return;
+        };
+        let window = self.config.save_window_state.then(|| WindowGeometry {
+            maximized: self.window.is_maximized(),
+            ..self.geometry
+        });
+        let workspace = self
+            .config
+            .session_restore
+            .then(|| {
+                self.workspace.snapshot(|pane| {
+                    self.surfaces
+                        .get(&pane)
+                        .and_then(|surface| surface.session.working_dir())
+                        .or_else(|| self.restore_cwds.get(&pane).cloned())
+                })
+            })
+            .filter(|snapshot| !snapshot.tabs.is_empty());
+        let state = AppState { window, workspace };
+        if let Err(err) = tking_core::state::save(&path, &state) {
+            eprintln!("tking: {}: {err}", path.display());
         }
     }
 
@@ -1101,6 +1523,12 @@ impl State {
         let system = WinPtySystem;
         let size = PtySize { cols, rows };
         let mut command = shell_command(&self.config);
+        if let Some(cwd) = self.restore_cwds.remove(&pane) {
+            let path = PathBuf::from(cwd);
+            if path.is_dir() {
+                command.cwd = Some(path);
+            }
+        }
         if self.config.shell_integration {
             shell::inject(&mut command);
         }
@@ -1341,6 +1769,10 @@ impl State {
 
     fn cursor_moved(&mut self, position: PhysicalPosition<f64>) {
         self.cursor = position;
+        if let Some(drag) = self.scroll_drag {
+            self.scrollbar_drag_to(drag, position.y);
+            return;
+        }
         let hover = if self.resize_direction(position).is_some() {
             None
         } else {
@@ -1418,6 +1850,29 @@ impl State {
                     self.find_bar_click(hit);
                     return;
                 }
+                if let Some((bar_pane, layout, hit)) = self.scrollbar_hit(self.cursor) {
+                    if self.workspace.focus_pane(bar_pane) {
+                        self.update_title();
+                        self.sync_taskbar();
+                    }
+                    match hit {
+                        ScrollbarHit::Thumb => {
+                            self.scroll_drag = Some(ScrollbarDrag {
+                                pane: bar_pane,
+                                grab: self.cursor.y - layout.thumb.y as f64,
+                            });
+                        }
+                        ScrollbarHit::Track(fraction) => {
+                            self.scroll_drag = Some(ScrollbarDrag {
+                                pane: bar_pane,
+                                grab: layout.thumb.height as f64 / 2.0,
+                            });
+                            self.scroll_to_fraction(bar_pane, fraction);
+                        }
+                    }
+                    self.refresh();
+                    return;
+                }
                 if self.mods.control_key()
                     && let Some(url) = self
                         .surfaces
@@ -1460,6 +1915,7 @@ impl State {
                 self.press_pane = Some(pane);
             }
             ElementState::Released => {
+                self.scroll_drag = None;
                 let plain_click = self.dragging && !self.drag_moved;
                 self.dragging = false;
                 if let Some(pane) = self.press_pane.take()
@@ -1501,6 +1957,72 @@ impl State {
         };
         self.click = Some((now, self.cursor, count));
         count
+    }
+
+    fn scrollbar_hit(
+        &self,
+        position: PhysicalPosition<f64>,
+    ) -> Option<(PaneId, ScrollbarLayout, ScrollbarHit)> {
+        let (pane, rect) = self
+            .pane_rects
+            .iter()
+            .find(|(_, rect)| rect.contains(position.x, position.y))?;
+        let surface = self.surfaces.get(pane)?;
+        let bar = surface.session.scrollbar().ok()?;
+        let layout = scrollbar_layout(*rect, bar.total, bar.offset, bar.len, self.ui.scale())?;
+        let hit = layout.hit(position.x, position.y)?;
+        Some((*pane, layout, hit))
+    }
+
+    fn scrollbar_drag_to(&mut self, drag: ScrollbarDrag, y: f64) {
+        let scale = self.ui.scale();
+        let Some((_, rect)) = self
+            .pane_rects
+            .iter()
+            .find(|(pane, _)| *pane == drag.pane)
+            .copied()
+        else {
+            return;
+        };
+        let fraction = {
+            let Some(surface) = self.surfaces.get(&drag.pane) else {
+                return;
+            };
+            let Ok(bar) = surface.session.scrollbar() else {
+                return;
+            };
+            let Some(layout) = scrollbar_layout(rect, bar.total, bar.offset, bar.len, scale) else {
+                return;
+            };
+            let travel = layout.track.height.saturating_sub(layout.thumb.height) as f64;
+            if travel <= 0.0 {
+                return;
+            }
+            ((y - drag.grab - layout.track.y as f64) / travel).clamp(0.0, 1.0)
+        };
+        self.scroll_to_fraction(drag.pane, fraction);
+    }
+
+    fn scroll_to_fraction(&mut self, pane: PaneId, fraction: f64) {
+        let Some(surface) = self.surfaces.get_mut(&pane) else {
+            return;
+        };
+        let Ok(bar) = surface.session.scrollbar() else {
+            return;
+        };
+        let range = bar.total.saturating_sub(bar.len);
+        if range == 0 {
+            return;
+        }
+        let row = (fraction.clamp(0.0, 1.0) * range as f64).round() as usize;
+        if row == bar.offset {
+            return;
+        }
+        if let Err(err) = surface.session.scroll_to(row) {
+            eprintln!("tking: {err}");
+            return;
+        }
+        self.refresh();
     }
 
     fn mouse_wheel(&mut self, delta: MouseScrollDelta) {
@@ -1594,11 +2116,25 @@ impl State {
     }
 
     fn resized(&mut self, size: PhysicalSize<u32>) {
+        if !self.window.is_maximized() && size.width > 0 && size.height > 0 {
+            self.geometry.width = size.width;
+            self.geometry.height = size.height;
+        }
+        if self.config.background_blur && size.width > 0 && size.height > 0 {
+            titlebar::set_blur(self.hwnd, true, size.width, size.height);
+        }
         if let Err(err) = self.gpu.resize(size.width, size.height) {
             eprintln!("tking: {err}");
         }
         self.apply_layout();
         self.refresh();
+    }
+
+    fn moved(&mut self, position: PhysicalPosition<i32>) {
+        if !self.window.is_maximized() {
+            self.geometry.x = position.x;
+            self.geometry.y = position.y;
+        }
     }
 
     fn scale_changed(&mut self, scale_factor: f64) {
@@ -1665,6 +2201,7 @@ impl State {
                         rect: *rect,
                         session: &mut surface.session,
                         focused: *pane == focused,
+                        scrollbar: self.config.scrollbar,
                     });
                 }
             }
@@ -1683,7 +2220,7 @@ impl State {
                 width: size.width,
                 height: size.height,
                 panes,
-                header: Some(header),
+                header: (self.role != Role::Quick).then_some(header),
                 find: bar,
             };
             match self.ui.build_frame(&mut frame) {
@@ -1945,6 +2482,17 @@ fn home_dir() -> Option<PathBuf> {
     std::env::var_os("USERPROFILE").map(PathBuf::from)
 }
 
+fn load_background(path: Option<&Path>) -> Option<tking_core::Image> {
+    let path = path?;
+    match background::load(path) {
+        Ok(image) => Some(image),
+        Err(err) => {
+            eprintln!("tking: background image: {err}");
+            None
+        }
+    }
+}
+
 /// Give the process one taskbar identity.
 fn set_app_user_model_id() {
     use windows::Win32::UI::Shell::SetCurrentProcessExplicitAppUserModelID;
@@ -2007,6 +2555,75 @@ fn config_stamp(files: &[PathBuf]) -> Vec<ConfigStamp> {
 /// `%APPDATA%\tking\config`.
 pub fn config_path() -> Option<PathBuf> {
     std::env::var_os("APPDATA").map(|dir| PathBuf::from(dir).join("tking").join("config"))
+}
+
+/// `%APPDATA%\tking\state`.
+pub fn state_path() -> Option<PathBuf> {
+    std::env::var_os("APPDATA").map(|dir| PathBuf::from(dir).join("tking").join("state"))
+}
+
+fn quick_placement() -> QuickPlacement {
+    use windows::Win32::Foundation::POINT;
+    use windows::Win32::Graphics::Gdi::{
+        GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint,
+    };
+    use windows::Win32::UI::WindowsAndMessaging::GetCursorPos;
+    let mut point = POINT { x: 0, y: 0 };
+    // SAFETY: `point` is a valid out pointer.
+    let _ = unsafe { GetCursorPos(&mut point) };
+    // SAFETY: MonitorFromPoint takes its point by value.
+    let monitor = unsafe { MonitorFromPoint(point, MONITOR_DEFAULTTONEAREST) };
+    let mut info = MONITORINFO {
+        cbSize: size_of::<MONITORINFO>() as u32,
+        ..Default::default()
+    };
+    // SAFETY: `info` is initialized with its size.
+    if unsafe { GetMonitorInfoW(monitor, &mut info) }.as_bool() {
+        let work = info.rcWork;
+        QuickPlacement {
+            x: work.left,
+            y: work.top,
+            width: (work.right - work.left).max(0) as u32,
+            height: ((work.bottom - work.top) / 2).max(1) as u32,
+        }
+    } else {
+        QuickPlacement {
+            x: 0,
+            y: 0,
+            width: 800,
+            height: 400,
+        }
+    }
+}
+
+fn monitor_work_area(left: i32, top: i32, right: i32, bottom: i32) -> Option<WorkArea> {
+    use windows::Win32::Foundation::RECT;
+    use windows::Win32::Graphics::Gdi::{
+        GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromRect,
+    };
+    let rect = RECT {
+        left,
+        top,
+        right,
+        bottom,
+    };
+    // SAFETY: `rect` is valid for the call and `info` is initialized with its size.
+    let monitor = unsafe { MonitorFromRect(&rect, MONITOR_DEFAULTTONEAREST) };
+    let mut info = MONITORINFO {
+        cbSize: size_of::<MONITORINFO>() as u32,
+        ..Default::default()
+    };
+    if unsafe { GetMonitorInfoW(monitor, &mut info) }.as_bool() {
+        let work = info.rcWork;
+        Some(WorkArea {
+            x: work.left,
+            y: work.top,
+            width: (work.right - work.left).max(0) as u32,
+            height: (work.bottom - work.top).max(0) as u32,
+        })
+    } else {
+        None
+    }
 }
 
 #[cfg(test)]

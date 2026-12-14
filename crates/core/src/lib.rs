@@ -13,6 +13,7 @@ pub mod layout;
 pub mod links;
 pub mod pty;
 pub mod session;
+pub mod state;
 pub mod theme;
 pub mod update;
 
@@ -21,9 +22,13 @@ pub use config::{
     Action, Binding, Config, ConfigError, ConfigLoad, FontFeature, NotifyPolicy, SearchDirection,
 };
 pub use input::KeyInput;
-pub use layout::{CloseEffect, PaneId, Rect, SplitAxis, SplitDirection, SplitTree, Tab, Workspace};
+pub use layout::{
+    CloseEffect, PaneId, Rect, RestoredWorkspace, SplitAxis, SplitDirection, SplitTree, Tab,
+    TabSnapshot, TreeShape, Workspace, WorkspaceSnapshot,
+};
 pub use pty::{CommandSpec, Pty, PtySize, PtySystem};
 pub use session::{PromptMark, PromptMarkKind, SearchProgress, Session, SessionEvent};
+pub use state::{AppState, WindowGeometry, WorkArea};
 pub use theme::{
     DEFAULT_THEME, Theme, builtin as builtin_theme, builtin_names as theme_names, parse_color,
     user_names as user_theme_names,
@@ -32,4 +37,4 @@ pub use tking_vt_sys::{
     GhosttyImageLayer, GhosttyKey, GhosttyMods, Image, ImagePlacement, KeyAction, ProgressState,
     PromptStep,
 };
-pub use update::{Version, release_tag};
+pub use update::{Asset, Release, Version, checksum_for, parse_release, release_tag};

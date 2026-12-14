@@ -13,9 +13,9 @@ use std::sync::Arc;
 
 pub use frame::{
     CaptionButton, FindBar, FindBarHit, FindBarLayout, Frame, Header, HeaderHit, HeaderLayout,
-    PaneView, find_bar_layout, header_layout,
+    PaneView, ScrollbarHit, ScrollbarLayout, find_bar_layout, header_layout, scrollbar_layout,
 };
-pub use scene::{GlyphQuad, ImageQuad, Scene, SolidQuad};
+pub use scene::{BackgroundQuad, GlyphQuad, ImageQuad, Scene, SolidQuad};
 
 use frame::{CLOSE_INSET, CLOSE_SIZE, TAB_RADIUS, TAB_TEXT_INSET, scaled};
 
@@ -25,8 +25,12 @@ use tking_font::{
     FontStyle, GlyphAtlas, GlyphContent, GlyphImage, GlyphKey, Rasterizer, Shaper,
 };
 use tking_vt_sys::{
-    CursorStyle, Error as VtError, GhosttySgrUnderline, Image, Rgb, Style, StyleColor, StyledCell,
+    CursorStyle, Error as VtError, GhosttySgrUnderline, Image, Rgb, Scrollbar, Style, StyleColor,
+    StyledCell,
 };
+
+/// Reserved texture id of the window background picture.
+const BACKGROUND_IMAGE_ID: u32 = u32::MAX;
 
 /// Why a scene could not be built.
 #[derive(Debug)]
@@ -96,6 +100,10 @@ pub struct UiConfig {
     pub foreground: Rgb,
     /// Window header (title bar) height in logical pixels.
     pub header_height: u32,
+    /// Alpha of the window background, 0.0..=1.0.
+    pub background_opacity: f32,
+    /// Alpha of the background picture, 0.0..=1.0.
+    pub background_image_opacity: f32,
 }
 
 impl Default for UiConfig {
@@ -119,6 +127,8 @@ impl Default for UiConfig {
                 b: 255,
             },
             header_height: 36,
+            background_opacity: 1.0,
+            background_image_opacity: 1.0,
         }
     }
 }
@@ -156,6 +166,11 @@ pub struct Ui {
     foreground: Rgb,
     header_height_logical: u32,
     header_height: u32,
+    background_opacity: f32,
+    background_image_opacity: f32,
+    /// Texture key of the background picture, when one is set.
+    background_image: Option<(u32, u64)>,
+    background_generation: u64,
     cursor_visible: bool,
     /// Pixels of every image the last frame referenced, keyed by
     /// `(image_id, generation)`.
@@ -212,6 +227,10 @@ impl Ui {
             foreground: config.foreground,
             header_height_logical: config.header_height,
             header_height: physical_padding(config.header_height, scale),
+            background_opacity: config.background_opacity.clamp(0.0, 1.0),
+            background_image_opacity: config.background_image_opacity.clamp(0.0, 1.0),
+            background_image: None,
+            background_generation: 0,
             cursor_visible: true,
             images: HashMap::new(),
         })
@@ -230,6 +249,12 @@ impl Ui {
     /// Header height in physical pixels.
     pub fn header_height(&self) -> u32 {
         self.header_height
+    }
+
+    /// Change the header height in logical pixels; 0 removes the header band.
+    pub fn set_header_height(&mut self, logical: u32) {
+        self.header_height_logical = logical;
+        self.header_height = physical_padding(logical, self.scale);
     }
 
     /// Where the header draws its parts for `count` tabs.
@@ -265,6 +290,29 @@ impl Ui {
     /// Show or hide the cursor; the app hides it while blinking.
     pub fn set_cursor_visible(&mut self, visible: bool) {
         self.cursor_visible = visible;
+    }
+
+    /// Change the window background opacity, 0.0..=1.0.
+    pub fn set_background_opacity(&mut self, opacity: f32) {
+        self.background_opacity = opacity.clamp(0.0, 1.0);
+    }
+
+    /// Change the background picture opacity, 0.0..=1.0.
+    pub fn set_background_image_opacity(&mut self, opacity: f32) {
+        self.background_image_opacity = opacity.clamp(0.0, 1.0);
+    }
+
+    /// Set or clear the window background picture.
+    pub fn set_background_image(&mut self, image: Option<Image>) {
+        match image {
+            Some(image) => {
+                self.background_generation += 1;
+                let key = (BACKGROUND_IMAGE_ID, self.background_generation);
+                self.images.insert(key, Arc::new(image));
+                self.background_image = Some(key);
+            }
+            None => self.background_image = None,
+        }
     }
 
     /// Pixels of an image the last scene referenced.
@@ -411,6 +459,7 @@ impl Ui {
                 },
                 session,
                 focused: true,
+                scrollbar: false,
             }],
             header: None,
             find: None,
@@ -429,19 +478,33 @@ impl Ui {
                 width: frame.width,
                 height: frame.height,
                 background: self.background,
+                opacity: self.background_opacity,
                 solids: Vec::new(),
                 glyphs: Vec::new(),
                 color_glyphs: Vec::new(),
                 images: Vec::new(),
+                background_image: self.background_quad(frame.width, frame.height),
                 overlay: None,
                 atlas_generation: self.atlas_generation,
             };
             let mut overflow = false;
+            let mut scrollbars = Vec::new();
             if let Some(header) = &frame.header {
                 self.fill_header(&mut scene, header, &mut overflow);
             }
             for pane in &mut frame.panes {
+                if pane.scrollbar
+                    && let Ok(bar) = pane.session.scrollbar()
+                {
+                    scrollbars.push((pane.rect, bar, pane.focused));
+                }
                 self.fill_pane(&mut scene, pane, &mut overflow)?;
+            }
+            if !scrollbars.is_empty() {
+                scene.begin_overlay();
+                for (rect, bar, focused) in scrollbars {
+                    self.fill_scrollbar(&mut scene, rect, bar, focused);
+                }
             }
             if let Some(find) = &frame.find {
                 // The bar covers grid text, so it needs its own layer: glyphs
@@ -455,7 +518,8 @@ impl Ui {
                 .iter()
                 .map(|quad| (quad.image_id, quad.generation))
                 .collect();
-            self.images.retain(|key, _| shown.contains(key));
+            self.images
+                .retain(|key, _| shown.contains(key) || self.background_image == Some(*key));
             if !overflow || attempt == 1 {
                 return Ok(scene);
             }
@@ -464,6 +528,27 @@ impl Ui {
             self.atlas_generation += 1;
         }
         unreachable!("the second attempt returns the scene")
+    }
+
+    fn background_quad(&self, width: u32, height: u32) -> Option<BackgroundQuad> {
+        let key = self.background_image?;
+        let image = self.images.get(&key)?;
+        if image.width == 0 || image.height == 0 || width == 0 || height == 0 {
+            return None;
+        }
+        let scale = (width as f32 / image.width as f32).max(height as f32 / image.height as f32);
+        let draw_width = image.width as f32 * scale;
+        let draw_height = image.height as f32 * scale;
+        Some(BackgroundQuad {
+            x: (width as f32 - draw_width) / 2.0,
+            y: (height as f32 - draw_height) / 2.0,
+            width: draw_width,
+            height: draw_height,
+            source: [0, 0, image.width, image.height],
+            image_id: key.0,
+            generation: key.1,
+            opacity: self.background_image_opacity,
+        })
     }
 
     fn fill_pane(
@@ -705,6 +790,28 @@ impl Ui {
     }
 
     /// Draw the find bar over the grid, after every pane so it stays on top.
+    fn fill_scrollbar(&self, scene: &mut Scene, pane: Rect, bar: Scrollbar, focused: bool) {
+        let Some(layout) =
+            frame::scrollbar_layout(pane, bar.total, bar.offset, bar.len, self.scale)
+        else {
+            return;
+        };
+        let track = blend(self.background, self.foreground, 0.08);
+        let thumb = blend(
+            self.background,
+            self.foreground,
+            if focused { 0.38 } else { 0.22 },
+        );
+        scene.solids.push(SolidQuad {
+            x: layout.track.x as f32,
+            y: layout.track.y as f32,
+            width: layout.track.width as f32,
+            height: layout.track.height as f32,
+            color: track,
+        });
+        push_rounded(scene, layout.thumb, layout.thumb.width / 2, thumb);
+    }
+
     fn fill_find(&mut self, scene: &mut Scene, find: &FindBar<'_>, overflow: &mut bool) {
         let layout = frame::find_bar_layout(find.pane, self.scale);
         let background = self.background;

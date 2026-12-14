@@ -27,6 +27,8 @@ pub struct Cli {
     pub config_file: Option<PathBuf>,
     /// `--name=value` settings in argv order; they win over the file.
     pub overrides: Vec<(String, String)>,
+    /// `--new-tab`: open a tab in the running window instead of focusing it.
+    pub new_tab: bool,
     pub action: CliAction,
 }
 
@@ -40,6 +42,10 @@ impl Cli {
                     return Err(format!("`{arg}` cannot be combined with another action"));
                 }
                 cli.action = action;
+                continue;
+            }
+            if arg == "--new-tab" {
+                cli.new_tab = true;
                 continue;
             }
             if let Some(path) = arg.strip_prefix("--config-file=") {
@@ -64,6 +70,9 @@ impl Cli {
                 .set(name, value)
                 .map_err(|message| format!("--{name}: {message}"))?;
             cli.overrides.push((name.to_owned(), value.to_owned()));
+        }
+        if cli.new_tab && cli.action != CliAction::Run {
+            return Err("`--new-tab` only applies when opening a window".to_owned());
         }
         Ok(cli)
     }
@@ -156,6 +165,15 @@ mod tests {
     #[test]
     fn two_actions_cannot_be_combined() {
         assert!(parse(&["--version", "--show-config"]).is_err());
+        assert!(parse(&["--version", "--new-tab"]).is_err());
+    }
+
+    #[test]
+    fn new_tab_is_a_flag() {
+        let cli = parse(&["--new-tab"]).expect("flag");
+        assert!(cli.new_tab);
+        assert_eq!(cli.action, CliAction::Run);
+        assert!(!parse(&[]).expect("empty").new_tab);
     }
 
     #[test]

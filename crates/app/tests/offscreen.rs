@@ -20,6 +20,7 @@ fn solid_quads_reach_the_target_texture() {
         width: WIDTH,
         height: HEIGHT,
         background: Rgb { r: 0, g: 0, b: 0 },
+        opacity: 1.0,
         solids: vec![SolidQuad {
             x: 0.0,
             y: 0.0,
@@ -30,6 +31,7 @@ fn solid_quads_reach_the_target_texture() {
         glyphs: Vec::new(),
         color_glyphs: Vec::new(),
         images: Vec::new(),
+        background_image: None,
         overlay: None,
         atlas_generation: ui.atlas_generation(),
     };
@@ -47,6 +49,67 @@ fn solid_quads_reach_the_target_texture() {
     .expect("read back");
     let center = ((HEIGHT / 2 * WIDTH + WIDTH / 2) * 4) as usize;
     assert_eq!(&pixels[center..center + 4], &[255, 0, 0, 255]);
+}
+
+#[test]
+fn background_opacity_reaches_the_target_alpha() {
+    let mut renderer = Renderer::new().expect("a D3D11 device");
+    let texture = create_target_texture(renderer.device(), WIDTH, HEIGHT).expect("texture");
+    let view = create_target_view(renderer.device(), &texture).expect("view");
+    let ui = Ui::new(UiConfig::default()).expect("ui");
+    let scene = Scene {
+        width: WIDTH,
+        height: HEIGHT,
+        background: Rgb { r: 255, g: 0, b: 0 },
+        opacity: 0.5,
+        ..Scene::default()
+    };
+    renderer
+        .draw(&view, WIDTH, HEIGHT, &ui, &scene)
+        .expect("draw");
+    let pixels = read_pixels(
+        renderer.device(),
+        renderer.context(),
+        &texture,
+        WIDTH,
+        HEIGHT,
+    )
+    .expect("read back");
+    let center = ((HEIGHT / 2 * WIDTH + WIDTH / 2) * 4) as usize;
+    let [r, g, b, a] = [
+        pixels[center],
+        pixels[center + 1],
+        pixels[center + 2],
+        pixels[center + 3],
+    ];
+    assert!((r as i32 - 128).abs() <= 1, "premultiplied red: {r}");
+    assert_eq!((g, b), (0, 0));
+    assert!((a as i32 - 128).abs() <= 1, "alpha: {a}");
+}
+
+#[test]
+fn a_background_image_fills_the_window_behind_the_grid() {
+    let mut renderer = Renderer::new().expect("a D3D11 device");
+    let mut ui = Ui::new(UiConfig::default()).expect("ui");
+    ui.set_background_image(Some(tking_vt_sys::Image {
+        width: 1,
+        height: 1,
+        rgba: vec![0, 255, 0, 255],
+    }));
+    let mut session = Session::new(20, 4).expect("session");
+    session.feed(b"\x1b[?25l");
+    let scene = ui.build(&mut session, 200, 100).expect("scene");
+    assert!(
+        scene.background_image.is_some(),
+        "the picture is in the scene"
+    );
+    let texture = create_target_texture(renderer.device(), 200, 100).expect("texture");
+    let view = create_target_view(renderer.device(), &texture).expect("view");
+    renderer.draw(&view, 200, 100, &ui, &scene).expect("draw");
+    let pixels =
+        read_pixels(renderer.device(), renderer.context(), &texture, 200, 100).expect("read back");
+    let at = ((50 * 200 + 10) * 4) as usize;
+    assert_eq!(&pixels[at..at + 4], &[0, 255, 0, 255]);
 }
 
 #[test]

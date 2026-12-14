@@ -6,7 +6,7 @@ use std::process::{Command, ExitCode};
 use std::time::{Duration, Instant};
 
 use tking_dialog::{Dialog, Role, Theme};
-use windows::Win32::Foundation::{ERROR_SUCCESS, LPARAM, WPARAM};
+use windows::Win32::Foundation::{CloseHandle, ERROR_SUCCESS, LPARAM, WPARAM};
 use windows::Win32::System::Com::{
     CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx, IPersistFile,
 };
@@ -15,6 +15,7 @@ use windows::Win32::System::Registry::{
     HKEY, KEY_READ, KEY_WRITE, REG_EXPAND_SZ, REG_OPTION_NON_VOLATILE, REG_SZ, RegCloseKey,
     RegCreateKeyExW, RegDeleteTreeW, RegOpenKeyExW, RegQueryValueExW, RegSetValueExW,
 };
+use windows::Win32::System::Threading::{OpenProcess, PROCESS_SYNCHRONIZE, WaitForSingleObject};
 use windows::Win32::UI::Shell::{IShellLinkW, ShellLink};
 use windows::Win32::UI::WindowsAndMessaging::{
     HWND_BROADCAST, SMTO_ABORTIFHUNG, SW_HIDE, SendMessageTimeoutW, ShowWindow, WM_SETTINGCHANGE,
@@ -73,7 +74,15 @@ fn run() -> Result<Option<PathBuf>, String> {
     if options.uninstall {
         uninstall(&options).map(|()| None)
     } else {
-        install(&options).map(Some)
+        let dir = install(&options)?;
+        if options.launch {
+            Command::new(dir.join("tking.exe"))
+                .spawn()
+                .map_err(|err| format!("cannot start tking: {err}"))?;
+            Ok(None)
+        } else {
+            Ok(Some(dir))
+        }
     }
 }
 
@@ -82,6 +91,8 @@ struct Options {
     silent: bool,
     uninstall: bool,
     shortcut: bool,
+    wait_pid: Option<u32>,
+    launch: bool,
 }
 
 impl Options {
@@ -91,6 +102,8 @@ impl Options {
             silent: false,
             uninstall: false,
             shortcut: true,
+            wait_pid: None,
+            launch: false,
         };
         let mut args = args.peekable();
         while let Some(arg) = args.next() {
@@ -98,6 +111,7 @@ impl Options {
                 "/S" | "--silent" => options.silent = true,
                 "--uninstall" => options.uninstall = true,
                 "--no-shortcut" => options.shortcut = false,
+                "--launch" => options.launch = true,
                 "--help" | "-h" => return Ok(None),
                 "--dir" => {
                     let value = args
@@ -105,9 +119,17 @@ impl Options {
                         .ok_or_else(|| "`--dir` needs a path".to_owned())?;
                     options.dir = Some(PathBuf::from(value));
                 }
+                "--wait-pid" => {
+                    let value = args
+                        .next()
+                        .ok_or_else(|| "`--wait-pid` needs a process id".to_owned())?;
+                    options.wait_pid = Some(parse_pid(&value)?);
+                }
                 other => {
                     if let Some(value) = other.strip_prefix("--dir=") {
                         options.dir = Some(PathBuf::from(value));
+                    } else if let Some(value) = other.strip_prefix("--wait-pid=") {
+                        options.wait_pid = Some(parse_pid(value)?);
                     } else {
                         return Err(format!("unknown argument `{other}` (try --help)"));
                     }
@@ -118,7 +140,26 @@ impl Options {
     }
 }
 
+fn parse_pid(value: &str) -> Result<u32, String> {
+    value
+        .parse()
+        .map_err(|_| format!("`{value}` is not a process id"))
+}
+
+fn wait_for_pid(pid: u32) {
+    // SAFETY: the handle is checked and closed before returning.
+    unsafe {
+        if let Ok(handle) = OpenProcess(PROCESS_SYNCHRONIZE, false, pid) {
+            let _ = WaitForSingleObject(handle, 30_000);
+            let _ = CloseHandle(handle);
+        }
+    }
+}
+
 fn install(options: &Options) -> Result<PathBuf, String> {
+    if let Some(pid) = options.wait_pid {
+        wait_for_pid(pid);
+    }
     if payload::FILES.is_empty() {
         return Err(
             "this installer was built without a payload; run `cargo xtask setup`".to_owned(),
@@ -566,6 +607,8 @@ Usage:
   tking-setup /S               install without output
   tking-setup --dir=PATH       install to PATH
   tking-setup --no-shortcut    skip the Start Menu shortcut
+  tking-setup --wait-pid=N    wait for process N to exit before copying
+  tking-setup --launch         start tking after installing
   tking-setup --uninstall      remove the installation
   tking-setup --help           print this help
 
@@ -574,4 +617,34 @@ uninstall removes that entry again. No administrator rights are needed: files,
 the shortcut, the uninstall entry and the PATH entry all live in the current
 user's profile."
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parse(args: &[&str]) -> Result<Option<Options>, String> {
+        Options::parse(args.iter().map(|arg| arg.to_string()))
+    }
+
+    #[test]
+    fn parses_the_update_flags() {
+        let options = parse(&["/S", "--wait-pid=4321", "--launch"])
+            .unwrap()
+            .expect("options");
+        assert!(options.silent);
+        assert!(options.launch);
+        assert_eq!(options.wait_pid, Some(4321));
+        let options = parse(&["--wait-pid", "99"]).unwrap().expect("options");
+        assert_eq!(options.wait_pid, Some(99));
+        assert!(!options.launch);
+    }
+
+    #[test]
+    fn rejects_bad_wait_pids() {
+        assert!(parse(&["--wait-pid=abc"]).is_err());
+        assert!(parse(&["--wait-pid"]).is_err());
+        assert!(parse(&["--unknown"]).is_err());
+        assert!(parse(&["--help"]).unwrap().is_none());
+    }
 }

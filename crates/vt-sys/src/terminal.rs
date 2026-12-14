@@ -1063,6 +1063,20 @@ impl Terminal {
         )
     }
 
+    /// Scroll the viewport so scrollback row `row` is at its top.
+    pub fn scroll_to(&mut self, row: usize) -> Result<()> {
+        check(
+            // SAFETY: the terminal is valid and the behavior is a plain value.
+            unsafe {
+                ghostty_terminal_scroll_viewport(
+                    self.handle,
+                    GhosttyTerminalScrollViewport::row(row),
+                )
+            },
+            "ghostty_terminal_scroll_viewport",
+        )
+    }
+
     /// Scrollbar geometry of the scrollable area.
     pub fn scrollbar(&self) -> Result<Scrollbar> {
         let raw: GhosttyTerminalScrollbar = self.get(

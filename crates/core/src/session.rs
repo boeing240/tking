@@ -746,6 +746,12 @@ impl Session {
         self.render.update(&self.terminal)
     }
 
+    /// Move the viewport so scrollback row `row` is at its top.
+    pub fn scroll_to(&mut self, row: usize) -> Result<()> {
+        self.terminal.scroll_to(row)?;
+        self.render.update(&self.terminal)
+    }
+
     /// Scrollbar geometry of the scrollable area.
     pub fn scrollbar(&self) -> Result<tking_vt_sys::Scrollbar> {
         self.terminal.scrollbar()
@@ -1267,6 +1273,13 @@ mod tests {
 
         session.scroll_to_bottom().expect("scroll to bottom");
         assert_eq!(session.text().expect("bottom text"), bottom);
+
+        let bar = session.scrollbar().expect("scrollbar");
+        let range = bar.total - bar.len;
+        session.scroll_to(range / 2).expect("scroll to row");
+        let middle = session.scrollbar().expect("scrollbar");
+        assert_eq!(middle.offset, range / 2);
+        assert_ne!(session.text().expect("middle text"), bottom);
     }
 
     #[test]

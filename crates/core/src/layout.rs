@@ -80,6 +80,44 @@ enum Node {
     },
 }
 
+/// The shape of a split tree without pane ids, for saving and restoring.
+#[derive(Debug, Clone, PartialEq)]
+pub enum TreeShape {
+    Leaf,
+    Split {
+        axis: SplitAxis,
+        ratio: f32,
+        first: Box<TreeShape>,
+        second: Box<TreeShape>,
+    },
+}
+
+impl TreeShape {
+    /// Number of panes (leaves) the shape describes.
+    pub fn leaves(&self) -> usize {
+        match self {
+            TreeShape::Leaf => 1,
+            TreeShape::Split { first, second, .. } => first.leaves() + second.leaves(),
+        }
+    }
+}
+
+/// One tab's saved layout: the split shape, the focused leaf in tree order
+/// and each leaf's working directory.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TabSnapshot {
+    pub shape: TreeShape,
+    pub focused: usize,
+    pub cwds: Vec<Option<String>>,
+}
+
+/// Every tab of a window, for session restore.
+#[derive(Debug, Clone, PartialEq)]
+pub struct WorkspaceSnapshot {
+    pub tabs: Vec<TabSnapshot>,
+    pub active: usize,
+}
+
 /// Which child of a split contains the pane we are looking at.
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Step {
@@ -132,6 +170,19 @@ impl SplitTree {
         let mut panes = Vec::new();
         self.root.panes(&mut panes);
         panes
+    }
+
+    /// The tree's shape without pane ids.
+    pub fn shape(&self) -> TreeShape {
+        self.root.shape()
+    }
+
+    /// Rebuild a tree from `shape`; `pane` is called once per leaf in tree
+    /// order.
+    pub fn from_shape(shape: &TreeShape, mut pane: impl FnMut() -> PaneId) -> SplitTree {
+        SplitTree {
+            root: Node::from_shape(shape, &mut pane),
+        }
     }
 
     /// The area of every pane, row-major in tree order.
@@ -283,6 +334,44 @@ impl Node {
                 first.panes(panes);
                 second.panes(panes);
             }
+        }
+    }
+
+    fn shape(&self) -> TreeShape {
+        match self {
+            Node::Leaf(_) => TreeShape::Leaf,
+            Node::Split {
+                axis,
+                ratio,
+                first,
+                second,
+            } => TreeShape::Split {
+                axis: *axis,
+                ratio: *ratio,
+                first: Box::new(first.shape()),
+                second: Box::new(second.shape()),
+            },
+        }
+    }
+
+    fn from_shape(shape: &TreeShape, pane: &mut impl FnMut() -> PaneId) -> Node {
+        match shape {
+            TreeShape::Leaf => Node::Leaf(pane()),
+            TreeShape::Split {
+                axis,
+                ratio,
+                first,
+                second,
+            } => Node::Split {
+                axis: *axis,
+                ratio: if ratio.is_finite() {
+                    ratio.clamp(0.05, 0.95)
+                } else {
+                    0.5
+                },
+                first: Box::new(Node::from_shape(first, pane)),
+                second: Box::new(Node::from_shape(second, pane)),
+            },
         }
     }
 
@@ -773,6 +862,82 @@ impl Workspace {
             self.active_tab().layout.rects(area, min_width, min_height)
         }
     }
+
+    /// Capture every tab's split shape, focused leaf and each pane's working
+    /// directory.
+    pub fn snapshot(&self, mut cwd: impl FnMut(PaneId) -> Option<String>) -> WorkspaceSnapshot {
+        let tabs = self
+            .tabs
+            .iter()
+            .map(|tab| {
+                let panes = tab.layout.panes();
+                let focused = panes
+                    .iter()
+                    .position(|pane| *pane == tab.focused)
+                    .unwrap_or(0);
+                TabSnapshot {
+                    shape: tab.layout.shape(),
+                    focused,
+                    cwds: panes.into_iter().map(&mut cwd).collect(),
+                }
+            })
+            .collect();
+        WorkspaceSnapshot {
+            tabs,
+            active: self.active,
+        }
+    }
+
+    /// Rebuild a workspace from a snapshot with fresh pane ids.
+    ///
+    /// Returns the workspace and each pane's saved working directory; `None`
+    /// when the snapshot has no tabs or its leaf count does not match.
+    pub fn restore(snapshot: &WorkspaceSnapshot) -> Option<RestoredWorkspace> {
+        if snapshot.tabs.is_empty() {
+            return None;
+        }
+        let mut next_pane = 1u32;
+        let mut tabs = Vec::with_capacity(snapshot.tabs.len());
+        let mut restored = Vec::new();
+        for saved in &snapshot.tabs {
+            let leaves = saved.shape.leaves();
+            if saved.cwds.len() != leaves || saved.focused >= leaves {
+                return None;
+            }
+            let mut panes = Vec::with_capacity(leaves);
+            let layout = SplitTree::from_shape(&saved.shape, || {
+                let pane = PaneId(next_pane);
+                next_pane += 1;
+                panes.push(pane);
+                pane
+            });
+            for (index, pane) in panes.iter().enumerate() {
+                restored.push((*pane, saved.cwds[index].clone()));
+            }
+            tabs.push(Tab {
+                layout,
+                focused: panes[saved.focused],
+            });
+        }
+        let active = snapshot.active.min(tabs.len() - 1);
+        Some(RestoredWorkspace {
+            workspace: Workspace {
+                tabs,
+                active,
+                last_active: None,
+                next_pane,
+                zoomed: false,
+            },
+            cwds: restored,
+        })
+    }
+}
+
+/// A rebuilt workspace and the saved working directory of each pane.
+#[derive(Debug, Clone)]
+pub struct RestoredWorkspace {
+    pub workspace: Workspace,
+    pub cwds: Vec<(PaneId, Option<String>)>,
 }
 
 #[cfg(test)]

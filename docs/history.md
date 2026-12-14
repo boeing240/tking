@@ -864,3 +864,46 @@ open, and a posted `WM_KEYDOWN VK_TAB` shows the smooth purple ring on the
 next button. `v0.9.2` shipped (release run 49337428861, CI 49337421576,
 both green); `sha256sum -c SHA256SUMS` ok on zip + installer; unpacked exe
 prints `tking 0.9.2`, subsystem 2.
+
+M14 — Desktop extras (ADR 0022, `docs/plans/m14.md`). `crates/core/src/state.rs`
+adds the `%APPDATA%\tking\state` format (version 1, line-based, atomic
+write) with `WindowGeometry`/`WorkArea`/`fit_to_work_area`; `SplitTree` gains
+`shape`/`from_shape` and `Workspace` `snapshot`/`restore`
+(`TreeShape`, `TabSnapshot`, `WorkspaceSnapshot`, `RestoredWorkspace`). The
+app saves geometry and the workspace on a clean exit and restores both with
+`window-save-state`/`session-restore`, validating the window against the
+monitor work area and spawning panes in their saved cwd. The scrollbar is a
+pure layout in `crates/ui/src/frame.rs` (`scrollbar_layout`,
+`ScrollbarHit`), drawn in the overlay layer, dragging through
+`Session::scroll_to` (new `vt-sys` wrapper). The swap chain moved to
+DirectComposition with premultiplied alpha, transparent window, premultiplied
+shaders and a base/overlay opacity split; `background-opacity`,
+`background-blur` (DWM blur-behind), `background-image` (WIC decoder in
+`crates/app/src/background.rs`, cover fit) and `background-image-opacity`
+apply live. Single instance uses a `Local\boeing240-tking` mutex and a named
+pipe (`Activate`/`NewTab`), plus `tking --new-tab`. Quick terminal: `global:`
+keybinds, `toggle_quick_terminal`, `RegisterHotKey` on a message-loop thread
+(`crates/app/src/hotkey.rs`), `App` on `HashMap<WindowId, State>` with
+`Role::Main`/`Role::Quick`, a top-docked, skip-taskbar, headerless quick
+window with `quick-terminal-autohide`. Auto-update: `parse_release`,
+`Release::installer`/`checksums`, `checksum_for` in core; `update::prepare`
+downloads `SHA256SUMS` and `tking-setup-<ver>.exe` over WinHTTP (redirects,
+128 MB cap), checks SHA-256 with `sha2`, and `auto-update = true` asks via
+`dialog::confirm_update`, then spawns `/S --wait-pid=<pid> --launch`;
+`crates/setup` gained `--wait-pid` and `--launch`.
+
+Evidence (2026-12-14): `cargo fmt --all --check`, `cargo clippy --workspace
+--all-targets -- -D warnings`, `cargo test --workspace` green (core 127+
+integration, ui 4+30, app unit + offscreen 8, setup 2). Real windows with
+`PrintWindow` and temp `APPDATA`: WM_CLOSE wrote the state file; a prefilled
+state (2 tabs, 3-pane split, cwds) restored the layout, cwds and 900×600 at
+120,90; a 300-line session showed the scrollbar thumb; a gradient
+`background-image` drew behind the grid; a second launch exited 0 with one
+`tking` process and `--new-tab` produced 2 tabs; a posted `WM_HOTKEY` opened
+the quick window at 0,0 1920×516 with the PowerShell prompt and no header,
+second post hid it, `WM_CLOSE` hid it without exiting and another toggle
+showed it; against a local HTTP fixture `auto-update = true` downloaded
+`tking-setup-0.10.0.exe` whose SHA-256 matched `SHA256SUMS`, the themed
+`tking update` dialog (440×193) appeared, dismissing kept the app alive.
+Not verified here: real global chord keypress, desktop translucency/blur
+look (`PrintWindow` composites opaque), autohide on real focus loss.

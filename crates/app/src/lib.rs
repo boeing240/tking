@@ -1,12 +1,15 @@
 //! Windows application layer: winit window, D3D11 renderer, PTY wiring.
 
 pub mod app;
+pub mod background;
 pub mod cli;
 pub mod clipboard;
 pub mod d3d11;
 pub mod dialog;
+pub mod hotkey;
 pub mod icon;
 pub mod input;
+pub mod instance;
 pub mod notify;
 pub mod shell;
 pub mod system_theme;

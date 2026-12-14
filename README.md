@@ -6,13 +6,15 @@ Ghostty). Windows first, with macOS and Linux planned.
 
 ## Status
 
-M0–M12 are complete: a usable Windows terminal with an installer, an
-update check, themes, a window icon, tabs and splits, scrollback search with
-links and clipboard policy, PowerShell shell integration (prompt marks,
-command status, notifications, taskbar progress), and the typography work —
-real and synthesized bold/italic faces, a font fallback chain, programming
-ligatures with `font-feature`, colour emoji with grapheme clusters, and Kitty
-graphics images. See
+M0–M14 are complete: a usable Windows terminal with an installer, an
+update check with silent auto-update, themes, a window icon, tabs and splits,
+scrollback search with links and clipboard policy, PowerShell shell
+integration (prompt marks, command status, notifications, taskbar progress),
+the typography work — real and synthesized bold/italic faces, a font fallback
+chain, programming ligatures with `font-feature`, colour emoji with grapheme
+clusters, and Kitty graphics images — and the desktop extras: scrollbar,
+translucency/blur/background picture, saved geometry and session restore,
+single instance and a quick terminal. See
 [`docs/ROADMAP.md`](docs/ROADMAP.md),
 [`docs/state.md`](docs/state.md) and the per-milestone evidence in
 [`docs/history.md`](docs/history.md).
@@ -29,6 +31,8 @@ tking-setup.exe                 install
 tking-setup.exe /S              install silently
 tking-setup.exe --dir=PATH      install elsewhere
 tking-setup.exe --no-shortcut   skip the Start Menu shortcut
+tking-setup.exe --wait-pid=N    wait for process N to exit before copying
+tking-setup.exe --launch        start tking after installing
 tking-setup.exe --uninstall     remove the installation
 ```
 
@@ -39,6 +43,7 @@ A portable `tking-<version>-x86_64-pc-windows-gnu.zip` with `tking.exe` and
 
 ```
 tking [--config-file=PATH] [--KEY=VALUE ...]   open the terminal
+tking --new-tab         open a tab in the running window
 tking --check-update    ask the update endpoint for a newer release
 tking --show-config     print the effective configuration
 tking --list-themes     print the theme names a config may use
@@ -51,12 +56,19 @@ window with those values, and an override wins over the file.
 `--config-file=PATH` reads another file, and `--show-config` prints what the
 file, the includes and the flags add up to in the same `key = value` syntax.
 
+tking is single-instance: a second launch activates the running window and
+exits; `tking --new-tab` asks it to open a tab instead.
+
 The app checks for a newer release on startup in the background and appends
-`— update X available` to the window title. Configure it in
+`— update X available` to the window title. With `auto-update = true` it
+also downloads the release installer (`tking-setup-<version>.exe`), verifies
+its SHA-256 against the release's `SHA256SUMS`, asks with a themed dialog and
+installs silently, then restarts into the new version. Configure it in
 `%APPDATA%\tking\config`:
 
 ```
 update-check = true
+auto-update = false
 update-url = https://api.github.com/repos/boeing240/tking/releases/latest
 ```
 
@@ -109,9 +121,10 @@ silent, a relative path resolves against the including file, `~` and `%VAR%`
 expand, and a cycle or a chain deeper than 16 files is an error.
 
 The file is re-read about once a second while the window runs: font size,
-families, features, padding, theme and colors, cursor, scrollback, clipboard
-policy, Kitty images, notifications and keybindings apply without a restart,
-and `ctrl+shift+,` forces a reload. A line that does not parse keeps the
+families, features, padding, theme and colors, background opacity, image and
+blur, scrollbar, cursor, scrollback, clipboard policy, Kitty images,
+notifications and keybindings apply without a restart, and `ctrl+shift+,`
+forces a reload. A line that does not parse keeps the
 running config and prints `file:line: message` to stderr. `command`,
 `shell-integration` and the config path itself only affect new panes.
 
@@ -143,6 +156,46 @@ the header shows the tab titles instead.
 The icon ships in `tking.exe` (window, taskbar, Start Menu and Explorer) and
 in the window itself; it is drawn once by `assets/make-icon.ps1` into
 `assets/tking.ico`.
+
+## Window and desktop
+
+The window background can be translucent, blurred or carry a picture behind
+the grid, and a scrollbar appears at the right edge of a pane with
+scrollback (drag the thumb or click the track):
+
+```
+background-opacity = 1.0      # 0.0..1.0, alpha of the window background
+background-blur = false       # DWM blur-behind behind the window
+background-image = C:\Pictures\bg.png   # cover-fitted picture behind the grid
+background-image-opacity = 1.0
+scrollbar = true
+```
+
+Geometry and the session — tabs, splits and each pane's working directory —
+are saved to `%APPDATA%\tking\state` on a clean exit and restored on the
+next start. A saved window that no longer fits its monitor falls back to the
+default placement, and a restored pane whose directory is gone starts in the
+default one:
+
+```
+window-save-state = always    # always or never
+session-restore = true
+```
+
+The quick terminal is a borderless drop-down docked to the top half of the
+monitor under the pointer, with its own shell and no header. `ctrl+backquote`
+toggles it from any application; the chord is registered with Windows, so
+only `toggle_quick_terminal` may carry the `global:` prefix:
+
+```
+keybind = global:ctrl+backquote=toggle_quick_terminal
+keybind = global:alt+grave=toggle_quick_terminal
+quick-terminal-autohide = true   # hide when it loses focus
+```
+
+Closing the quick terminal hides it and the process keeps running. A second
+`tking` launch activates the running window; `tking --new-tab` adds a tab
+there.
 
 ## Shell
 

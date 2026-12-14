@@ -14,9 +14,12 @@ use windows::Win32::Foundation::{BOOL, HMODULE, HWND};
 use windows::Win32::Graphics::Direct3D::Fxc::D3DCompile;
 use windows::Win32::Graphics::Direct3D::*;
 use windows::Win32::Graphics::Direct3D11::*;
+use windows::Win32::Graphics::DirectComposition::{
+    DCompositionCreateDevice, IDCompositionDevice, IDCompositionTarget, IDCompositionVisual,
+};
 use windows::Win32::Graphics::Dxgi::Common::*;
 use windows::Win32::Graphics::Dxgi::*;
-use windows::core::{PCSTR, s};
+use windows::core::{Interface, PCSTR, s};
 
 const SOLID_HLSL: &str = include_str!("shaders/solid.hlsl");
 const GLYPH_HLSL: &str = include_str!("shaders/glyph.hlsl");
@@ -303,22 +306,25 @@ impl Renderer {
         // The base layer then the overlay one; each paints its solids before
         // its glyphs, so an overlay panel covers the text underneath it.
         // Colour glyphs are terminal content, so they stay in the base layer.
+        let opacity = scene.opacity.clamp(0.0, 1.0);
         let batches: Vec<_> = [
             (
                 &scene.solids[..solid_split],
                 &scene.glyphs[..glyph_split],
                 &scene.color_glyphs[..],
+                opacity,
             ),
             (
                 &scene.solids[solid_split..],
                 &scene.glyphs[glyph_split..],
                 &scene.color_glyphs[..0],
+                1.0,
             ),
         ]
         .into_iter()
-        .map(|(solids, glyphs, color_glyphs)| {
+        .map(|(solids, glyphs, color_glyphs, opacity)| {
             (
-                build_solids(solids, width, height),
+                build_solids(solids, width, height, opacity),
                 build_glyphs(glyphs, atlas_size, width, height),
                 build_glyphs(color_glyphs, atlas_size, width, height),
             )
@@ -326,7 +332,7 @@ impl Renderer {
         .collect();
 
         let [br, bg, bb, _] = color(scene.background);
-        let clear = [br, bg, bb, 1.0];
+        let clear = [br * opacity, bg * opacity, bb * opacity, opacity];
         let viewport = D3D11_VIEWPORT {
             TopLeftX: 0.0,
             TopLeftY: 0.0,
@@ -344,6 +350,7 @@ impl Renderer {
             self.context
                 .IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
             self.context.ClearRenderTargetView(target, &clear);
+            self.draw_background(width, height, scene)?;
 
             for (index, (solid_vertices, glyph_vertices, color_vertices)) in
                 batches.iter().enumerate()
@@ -354,7 +361,8 @@ impl Renderer {
                 if !solid_vertices.is_empty() {
                     self.solid_buffer
                         .upload(&self.device, &self.context, solid_vertices)?;
-                    self.context.OMSetBlendState(None, None, 0xFFFF_FFFF);
+                    self.context
+                        .OMSetBlendState(Some(&self.blend), None, 0xFFFF_FFFF);
                     self.context.IASetInputLayout(Some(&self.solid_layout));
                     bind_vertex_buffer(&self.context, &self.solid_buffer, size_of::<SolidVertex>());
                     self.context.VSSetShader(Some(&self.solid_vs), None);
@@ -433,12 +441,19 @@ impl Renderer {
     /// Upload the images the scene references and drop the ones it doesn't.
     fn sync_images(&mut self, ui: &Ui, scene: &Scene) -> Result<(), GpuError> {
         let mut shown: HashSet<(u32, u64)> = HashSet::new();
-        for quad in &scene.images {
-            let key = (quad.image_id, quad.generation);
+        let mut keys: Vec<(u32, u64)> = scene
+            .images
+            .iter()
+            .map(|quad| (quad.image_id, quad.generation))
+            .collect();
+        if let Some(quad) = &scene.background_image {
+            keys.push((quad.image_id, quad.generation));
+        }
+        for key in keys {
             if !shown.insert(key) || self.images.contains_key(&key) {
                 continue;
             }
-            let Some(image) = ui.image_pixels(quad.image_id, quad.generation) else {
+            let Some(image) = ui.image_pixels(key.0, key.1) else {
                 continue;
             };
             let (texture, view) = create_image_texture(&self.device, image)?;
@@ -453,6 +468,61 @@ impl Renderer {
             );
         }
         self.images.retain(|key, _| shown.contains(key));
+        Ok(())
+    }
+
+    fn draw_background(&mut self, width: u32, height: u32, scene: &Scene) -> Result<(), GpuError> {
+        let Some(quad) = scene.background_image else {
+            return Ok(());
+        };
+        let key = (quad.image_id, quad.generation);
+        let Some(texture) = self.images.get(&key) else {
+            return Ok(());
+        };
+        if texture.width == 0 || texture.height == 0 {
+            return Ok(());
+        }
+        let [sx, sy, sw, sh] = quad.source;
+        let u0 = sx as f32 / texture.width as f32;
+        let v0 = sy as f32 / texture.height as f32;
+        let u1 = (sx + sw) as f32 / texture.width as f32;
+        let v1 = (sy + sh) as f32 / texture.height as f32;
+        let opacity = quad.opacity.clamp(0.0, 1.0);
+        let mut vertices = Vec::with_capacity(6);
+        push_quad(
+            &mut vertices,
+            width,
+            height,
+            quad.x,
+            quad.y,
+            quad.width,
+            quad.height,
+            |x, y, right, bottom| GlyphVertex {
+                x,
+                y,
+                u: if right { u1 } else { u0 },
+                v: if bottom { v1 } else { v0 },
+                r: 1.0,
+                g: 1.0,
+                b: 1.0,
+                a: opacity,
+            },
+        );
+        self.glyph_buffer
+            .upload(&self.device, &self.context, &vertices)?;
+        unsafe {
+            self.context
+                .OMSetBlendState(Some(&self.blend), None, 0xFFFF_FFFF);
+            self.context.IASetInputLayout(Some(&self.glyph_layout));
+            bind_vertex_buffer(&self.context, &self.glyph_buffer, size_of::<GlyphVertex>());
+            self.context.VSSetShader(Some(&self.glyph_vs), None);
+            self.context.PSSetShader(Some(&self.color_ps), None);
+            self.context
+                .PSSetShaderResources(0, Some(&[Some(texture.view.clone())]));
+            self.context
+                .PSSetSamplers(0, Some(&[Some(self.sampler.clone())]));
+            self.context.Draw(vertices.len() as u32, 0);
+        }
         Ok(())
     }
 
@@ -527,16 +597,24 @@ fn sync_texture(
 /// A window swap chain plus the renderer that draws into it.
 pub struct SwapChain {
     renderer: Renderer,
-    swap_chain: IDXGISwapChain,
+    swap_chain: IDXGISwapChain1,
     target: Option<ID3D11RenderTargetView>,
     width: u32,
     height: u32,
+    /// DirectComposition objects presenting the swap chain to the window.
+    _composition: Composition,
+}
+
+struct Composition {
+    _device: IDCompositionDevice,
+    _target: IDCompositionTarget,
+    _visual: IDCompositionVisual,
 }
 
 impl SwapChain {
-    /// Create a device and a flip-model swap chain for `hwnd`.
+    /// Create a device and a composition swap chain for `hwnd`.
     pub fn new(hwnd: isize, width: u32, height: u32) -> Result<SwapChain, GpuError> {
-        let (device, context, swap_chain) = create_swap_chain(hwnd, width, height)?;
+        let (device, context, swap_chain, composition) = create_swap_chain(hwnd, width, height)?;
         let renderer = Renderer::from_device(device, context)?;
         let mut chain = SwapChain {
             renderer,
@@ -544,6 +622,7 @@ impl SwapChain {
             target: None,
             width,
             height,
+            _composition: composition,
         };
         chain.target = Some(chain.create_target()?);
         Ok(chain)
@@ -647,64 +726,78 @@ fn create_swap_chain(
     hwnd: isize,
     width: u32,
     height: u32,
-) -> Result<(ID3D11Device, ID3D11DeviceContext, IDXGISwapChain), GpuError> {
-    let desc = DXGI_SWAP_CHAIN_DESC {
-        BufferDesc: DXGI_MODE_DESC {
-            Width: width,
-            Height: height,
-            RefreshRate: DXGI_RATIONAL {
-                Numerator: 0,
-                Denominator: 0,
-            },
-            Format: DXGI_FORMAT_B8G8R8A8_UNORM,
-            ScanlineOrdering: DXGI_MODE_SCANLINE_ORDER_UNSPECIFIED,
-            Scaling: DXGI_MODE_SCALING_UNSPECIFIED,
-        },
+) -> Result<
+    (
+        ID3D11Device,
+        ID3D11DeviceContext,
+        IDXGISwapChain1,
+        Composition,
+    ),
+    GpuError,
+> {
+    let desc = DXGI_SWAP_CHAIN_DESC1 {
+        Width: width,
+        Height: height,
+        Format: DXGI_FORMAT_B8G8R8A8_UNORM,
+        Stereo: BOOL(0),
         SampleDesc: DXGI_SAMPLE_DESC {
             Count: 1,
             Quality: 0,
         },
         BufferUsage: DXGI_USAGE_RENDER_TARGET_OUTPUT,
         BufferCount: 2,
-        OutputWindow: HWND(hwnd as *mut core::ffi::c_void),
-        Windowed: BOOL(1),
-        SwapEffect: DXGI_SWAP_EFFECT_FLIP_DISCARD,
+        Scaling: DXGI_SCALING_STRETCH,
+        SwapEffect: DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL,
+        AlphaMode: DXGI_ALPHA_MODE_PREMULTIPLIED,
         Flags: 0,
     };
-    let levels = [
-        D3D_FEATURE_LEVEL_11_0,
-        D3D_FEATURE_LEVEL_10_1,
-        D3D_FEATURE_LEVEL_10_0,
-    ];
     let mut last_error = None;
     for driver in [D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_WARP] {
-        let mut device = None;
-        let mut context = None;
-        let mut swap_chain = None;
-        let result = unsafe {
-            D3D11CreateDeviceAndSwapChain(
-                None,
-                driver,
-                HMODULE(std::ptr::null_mut()),
-                D3D11_CREATE_DEVICE_BGRA_SUPPORT,
-                Some(&levels),
-                D3D11_SDK_VERSION,
-                Some(&desc),
-                Some(&mut swap_chain),
-                Some(&mut device),
-                None,
-                Some(&mut context),
-            )
-        };
-        match result {
-            Ok(()) => {
-                return Ok((
-                    device.ok_or_else(|| GpuError::Windows("no D3D11 device".into()))?,
-                    context.ok_or_else(|| GpuError::Windows("no D3D11 context".into()))?,
-                    swap_chain.ok_or_else(|| GpuError::Windows("no swap chain".into()))?,
-                ));
+        let attempt = (|| {
+            let (device, context) = create_device_with(driver)?;
+            let dxgi_device: IDXGIDevice =
+                device.cast().map_err(|err| hresult("IDXGIDevice", err))?;
+            let factory: IDXGIFactory2 =
+                unsafe { CreateDXGIFactory2(DXGI_CREATE_FACTORY_FLAGS(0)) }
+                    .map_err(|err| hresult("CreateDXGIFactory2", err))?;
+            let swap_chain =
+                unsafe { factory.CreateSwapChainForComposition(&dxgi_device, &desc, None) }
+                    .map_err(|err| hresult("CreateSwapChainForComposition", err))?;
+            let composition_device: IDCompositionDevice =
+                unsafe { DCompositionCreateDevice(&dxgi_device) }
+                    .map_err(|err| hresult("DCompositionCreateDevice", err))?;
+            let target = unsafe {
+                composition_device
+                    .CreateTargetForHwnd(HWND(hwnd as *mut core::ffi::c_void), BOOL(1))
             }
-            Err(err) => last_error = Some(hresult("D3D11CreateDeviceAndSwapChain", err)),
+            .map_err(|err| hresult("CreateTargetForHwnd", err))?;
+            let visual = unsafe { composition_device.CreateVisual() }
+                .map_err(|err| hresult("CreateVisual", err))?;
+            unsafe {
+                visual
+                    .SetContent(&swap_chain)
+                    .map_err(|err| hresult("SetContent", err))?;
+                target
+                    .SetRoot(&visual)
+                    .map_err(|err| hresult("SetRoot", err))?;
+                composition_device
+                    .Commit()
+                    .map_err(|err| hresult("Commit", err))?;
+            }
+            Ok((
+                device,
+                context,
+                swap_chain,
+                Composition {
+                    _device: composition_device,
+                    _target: target,
+                    _visual: visual,
+                },
+            ))
+        })();
+        match attempt {
+            Ok(ok) => return Ok(ok),
+            Err(err) => last_error = Some(err),
         }
     }
     Err(last_error.unwrap_or_else(|| GpuError::Windows("no swap chain".into())))
@@ -811,10 +904,10 @@ fn create_blend(device: &ID3D11Device) -> Result<ID3D11BlendState, GpuError> {
     let mut desc = D3D11_BLEND_DESC::default();
     desc.RenderTarget[0] = D3D11_RENDER_TARGET_BLEND_DESC {
         BlendEnable: BOOL(1),
-        SrcBlend: D3D11_BLEND_SRC_ALPHA,
+        SrcBlend: D3D11_BLEND_ONE,
         DestBlend: D3D11_BLEND_INV_SRC_ALPHA,
         BlendOp: D3D11_BLEND_OP_ADD,
-        SrcBlendAlpha: D3D11_BLEND_SRC_ALPHA,
+        SrcBlendAlpha: D3D11_BLEND_ONE,
         DestBlendAlpha: D3D11_BLEND_INV_SRC_ALPHA,
         BlendOpAlpha: D3D11_BLEND_OP_ADD,
         RenderTargetWriteMask: D3D11_COLOR_WRITE_ENABLE_ALL.0 as u8,
@@ -1018,10 +1111,14 @@ fn ndc(x: f32, y: f32, width: u32, height: u32) -> (f32, f32) {
     (x / width as f32 * 2.0 - 1.0, 1.0 - y / height as f32 * 2.0)
 }
 
-fn build_solids(quads: &[SolidQuad], width: u32, height: u32) -> Vec<SolidVertex> {
+fn build_solids(quads: &[SolidQuad], width: u32, height: u32, opacity: f32) -> Vec<SolidVertex> {
     let mut vertices = Vec::with_capacity(quads.len() * 6);
     for quad in quads {
         let [r, g, b, a] = color(quad.color);
+        let r = r * opacity;
+        let g = g * opacity;
+        let b = b * opacity;
+        let a = a * opacity;
         push_quad(
             &mut vertices,
             width,
