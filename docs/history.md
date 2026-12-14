@@ -851,3 +851,16 @@ header `#32343f`, y=36..38 pane `#282a36` — no rule. `v0.9.1` shipped
 SHA256SUMS` ok on zip + installer; unpacked exe prints `tking 0.9.1`,
 subsystem 2, one `Window Class` window 816×508 and no visible
 `PseudoConsoleWindow`.
+
+`0.9.2` fixes the dialog button outline (ADR 0021 follow-up): GDI
+`RoundRect` left hard pixel staircases on the rounded buttons and focus
+ring, so `crates/dialog` now blends the button body and ring directly into
+a 32-bit DIB using rounded-rect SDF coverage. The ring is shown only after
+Tab/arrow navigation (not on the default button at open) and always uses
+the theme accent. Evidence (2026-12-14): `cargo fmt --check`, `cargo clippy
+--workspace --all-targets -- -D warnings`, `cargo test --workspace` green;
+`PrintWindow` captures of the close and launch dialogs show no ring at
+open, and a posted `WM_KEYDOWN VK_TAB` shows the smooth purple ring on the
+next button. `v0.9.2` shipped (release run 49337428861, CI 49337421576,
+both green); `sha256sum -c SHA256SUMS` ok on zip + installer; unpacked exe
+prints `tking 0.9.2`, subsystem 2.

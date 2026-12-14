@@ -8,19 +8,18 @@
 
 M14 — Desktop extras (opacity/blur, scrollbar, geometry persistence, quick
 terminal, auto-update, single instance) from `docs/ROADMAP.md`; no plan yet.
-M13 shipped as `0.9.0` (ADR 0020); `0.9.1` styling release (ADR 0021).
+M13 shipped as `0.9.0` (ADR 0020); styling releases `0.9.1`–`0.9.2`
+(ADR 0021).
 
 ## Now
 
-- 0.9.1 (ADR 0021): themed modal dialogs in app and installer, header
-  separated by shade.
+- 0.9.2 (ADR 0021): antialiased dialog buttons and keyboard-only focus ring.
 - Next: M14 (desktop extras).
 - Live pitfalls: libghostty-vt applies GB9 only (extend/ZWJ attach
   leftwards); Segoe UI Emoji has no flag glyph (regional indicators read
   "R U"); ConPTY drops kitty APC/DCS before Windows 11 24H2.
-- Last release: `v0.9.1` (2026-12-14, release 49322437110, CI
-  49322428494), both green; `SHA256SUMS` ok, exe `tking 0.9.1`, subsystem 2,
-  one window.
+- Last release: `v0.9.2` (2026-12-14, release 49337428861, CI
+  49337421576), both green; `SHA256SUMS` ok, exe `tking 0.9.2`, subsystem 2.
 
 ## Milestones
 
@@ -41,7 +40,7 @@ One line each; the ADR holds the decision.
 - M11 shell integration and notifications `0.7.1` — ADR 0018
 - M12 typography and graphics `0.8.0` (faces, ligatures, clusters, kitty images) — ADR 0019
 - M13 configuration depth `0.9.0` (includes, CLI flags, theme catalog, hot reload) — ADR 0020
-- Styling `0.9.1` (themed dialogs, header without a rule) — ADR 0021
+- Styling `0.9.1`–`0.9.2` (themed dialogs, antialiased buttons, header without a rule) — ADR 0021
 ## Pitfalls that still bite
 
 Rules about the code now; the full list is in `docs/history.md`.
