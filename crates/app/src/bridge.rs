@@ -1,0 +1,588 @@
+//! The host bridge for extension surfaces.
+//!
+//! Every extension surface gets a private named pipe carrying line-delimited
+//! JSON. The reader thread parses requests and hands them to the UI thread
+//! through a reply channel; the UI thread answers with the result or an error
+//! and sends events through a writer channel.
+
+use std::collections::HashSet;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, mpsc};
+use std::thread;
+
+use sha2::{Digest, Sha256};
+use tking_core::PaneId;
+use tking_core::extension::{API_VERSION, Manifest, Surface, allows, known_method};
+use tking_core::json::Value;
+use windows::Win32::Foundation::{CloseHandle, ERROR_PIPE_CONNECTED, GetLastError, HANDLE};
+use windows::Win32::Storage::FileSystem::{PIPE_ACCESS_DUPLEX, ReadFile, WriteFile};
+use windows::Win32::System::Pipes::{
+    ConnectNamedPipe, CreateNamedPipeW, PIPE_READMODE_BYTE, PIPE_TYPE_BYTE, PIPE_WAIT,
+};
+use windows::core::PCWSTR;
+
+/// The events an extension may subscribe to.
+pub const EVENTS: [&str; 4] = [
+    "command_finished",
+    "focus_changed",
+    "pane_closed",
+    "theme_changed",
+];
+
+/// The longest request line accepted from an extension.
+const MAX_LINE: usize = 1 << 20;
+
+static NEXT_ENDPOINT: AtomicU64 = AtomicU64::new(1);
+
+/// Where an extension connects and the secret it must present.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Endpoint {
+    pub pipe: String,
+    pub token: String,
+}
+
+impl Endpoint {
+    /// A fresh pipe name and a 32-hex token derived from the process id,
+    /// the clock and a counter.
+    pub fn new() -> Endpoint {
+        let counter = NEXT_ENDPOINT.fetch_add(1, Ordering::Relaxed);
+        let token = new_token(counter);
+        let pipe = format!(
+            r"\\.\pipe\tking-ext-{}-{}-{}",
+            std::process::id(),
+            counter,
+            &token[..8]
+        );
+        Endpoint { pipe, token }
+    }
+}
+
+impl Default for Endpoint {
+    fn default() -> Endpoint {
+        Endpoint::new()
+    }
+}
+
+/// One parsed bridge request.
+#[derive(Debug, Clone, PartialEq)]
+pub struct BridgeRequest {
+    pub id: u64,
+    pub method: String,
+    pub params: Value,
+}
+
+/// Parse one request line.
+pub fn parse_request(line: &str) -> Result<BridgeRequest, String> {
+    let value = Value::parse(line).map_err(|err| format!("bad request: {err}"))?;
+    if value.as_object().is_none() {
+        return Err("bad request: not an object".to_owned());
+    }
+    let id = value
+        .get("id")
+        .and_then(Value::as_u64)
+        .ok_or_else(|| "bad request: missing id".to_owned())?;
+    let method = value
+        .get("method")
+        .and_then(Value::as_str)
+        .ok_or_else(|| "bad request: missing method".to_owned())?
+        .to_owned();
+    let params = match value.get("params") {
+        None | Some(Value::Null) => Value::Object(Vec::new()),
+        Some(Value::Object(_)) => value
+            .get("params")
+            .cloned()
+            .unwrap_or(Value::Object(Vec::new())),
+        Some(_) => return Err("bad request: params must be an object".to_owned()),
+    };
+    Ok(BridgeRequest { id, method, params })
+}
+
+/// `{"id":N,"result":...}`.
+pub fn reply_value(id: u64, result: Value) -> Value {
+    Value::Object(vec![
+        ("id".to_owned(), Value::Number(id as f64)),
+        ("result".to_owned(), result),
+    ])
+}
+
+/// `{"id":N,"error":"..."}`; `id` may be null when the request did not parse.
+pub fn error_value(id: Option<u64>, message: &str) -> Value {
+    Value::Object(vec![
+        (
+            "id".to_owned(),
+            id.map(|id| Value::Number(id as f64)).unwrap_or(Value::Null),
+        ),
+        ("error".to_owned(), Value::String(message.to_owned())),
+    ])
+}
+
+/// `{"event":"...","params":...}`.
+pub fn event_value(name: &str, params: Value) -> Value {
+    Value::Object(vec![
+        ("event".to_owned(), Value::String(name.to_owned())),
+        ("params".to_owned(), params),
+    ])
+}
+
+/// Read a required string field from request params.
+pub fn required_string(params: &Value, key: &str) -> Result<String, String> {
+    params
+        .get(key)
+        .and_then(Value::as_str)
+        .map(str::to_owned)
+        .ok_or_else(|| format!("`{key}` must be a string"))
+}
+
+/// The optional `pane` field of a request.
+pub fn params_pane(params: &Value) -> Result<Option<PaneId>, String> {
+    match params.get("pane") {
+        None | Some(Value::Null) => Ok(None),
+        Some(value) => {
+            let id = value
+                .as_u64()
+                .ok_or_else(|| "`pane` must be a number".to_owned())?;
+            let id = u32::try_from(id).map_err(|_| "`pane` is out of range".to_owned())?;
+            Ok(Some(PaneId(id)))
+        }
+    }
+}
+
+/// The bytes `pane.keys` sends for a chord.
+pub fn key_bytes(chord: &str) -> Result<Vec<u8>, String> {
+    let lower = chord.trim().to_ascii_lowercase();
+    if let Some(rest) = lower.strip_prefix("ctrl+") {
+        let bytes = rest.as_bytes();
+        if bytes.len() == 1 && bytes[0].is_ascii_lowercase() {
+            return Ok(vec![bytes[0] & 0x1f]);
+        }
+        return Err(format!("unknown key `{chord}`"));
+    }
+    match lower.as_str() {
+        "enter" | "return" => Ok(b"\r".to_vec()),
+        "escape" | "esc" => Ok(b"\x1b".to_vec()),
+        "tab" => Ok(b"\t".to_vec()),
+        "up" => Ok(b"\x1b[A".to_vec()),
+        "down" => Ok(b"\x1b[B".to_vec()),
+        "right" => Ok(b"\x1b[C".to_vec()),
+        "left" => Ok(b"\x1b[D".to_vec()),
+        _ => Err(format!("unknown key `{chord}`")),
+    }
+}
+
+fn new_token(counter: u64) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(std::process::id().to_le_bytes());
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default();
+    hasher.update(now.as_nanos().to_le_bytes());
+    hasher.update(counter.to_le_bytes());
+    let digest = hasher.finalize();
+    digest
+        .iter()
+        .take(16)
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+/// The server end of one surface's pipe.
+pub struct Bridge {
+    pipe: Option<Arc<Pipe>>,
+    token: String,
+    manifest: Manifest,
+    surface: Surface,
+    authenticated: bool,
+    subscriptions: HashSet<String>,
+    /// Panes this extension opened and may close again.
+    opened: HashSet<PaneId>,
+    close: Arc<AtomicBool>,
+    events: mpsc::Sender<Value>,
+}
+
+impl Bridge {
+    /// Create the pipe and start its reader and writer threads.
+    pub fn start(
+        endpoint: Endpoint,
+        manifest: &Manifest,
+        surface: &Surface,
+        on_request: impl Fn(BridgeRequest, mpsc::Sender<Value>) + Send + Sync + 'static,
+        on_closed: impl Fn() + Send + Sync + 'static,
+    ) -> Result<Bridge, String> {
+        let name = wide(&endpoint.pipe);
+        // SAFETY: `name` is a valid NUL-terminated string and the sizes are
+        // plain numbers.
+        let handle = unsafe {
+            CreateNamedPipeW(
+                PCWSTR(name.as_ptr()),
+                PIPE_ACCESS_DUPLEX,
+                PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT,
+                1,
+                64 * 1024,
+                64 * 1024,
+                0,
+                None,
+            )
+        };
+        if handle.is_invalid() {
+            return Err("cannot create the extension bridge pipe".to_owned());
+        }
+        let pipe = Arc::new(Pipe {
+            handle,
+            write_lock: Mutex::new(()),
+            closed: AtomicBool::new(false),
+        });
+        let close = Arc::new(AtomicBool::new(false));
+        let (events, receiver) = mpsc::channel::<Value>();
+        {
+            let pipe = pipe.clone();
+            thread::spawn(move || {
+                while let Ok(value) = receiver.recv() {
+                    pipe.write_line(&value);
+                }
+            });
+        }
+        {
+            let pipe = pipe.clone();
+            let close = close.clone();
+            let on_request = Arc::new(on_request);
+            let on_closed = Arc::new(on_closed);
+            thread::spawn(move || serve(pipe, close, on_request, on_closed));
+        }
+        Ok(Bridge {
+            pipe: Some(pipe),
+            token: endpoint.token,
+            manifest: manifest.clone(),
+            surface: surface.clone(),
+            authenticated: false,
+            subscriptions: HashSet::new(),
+            opened: HashSet::new(),
+            close,
+            events,
+        })
+    }
+
+    /// The manifest this surface was started from.
+    pub fn manifest(&self) -> &Manifest {
+        &self.manifest
+    }
+
+    /// The surface this bridge belongs to.
+    pub fn surface(&self) -> &Surface {
+        &self.surface
+    }
+
+    /// Check `hello { token, api }`; marks the bridge authenticated.
+    pub fn authenticate(&mut self, params: &Value) -> Result<(), String> {
+        let token = params
+            .get("token")
+            .and_then(Value::as_str)
+            .ok_or_else(|| "hello needs a token".to_owned())?;
+        let api = params
+            .get("api")
+            .and_then(Value::as_u64)
+            .ok_or_else(|| "hello needs an api".to_owned())?;
+        if token != self.token {
+            return Err("bad token".to_owned());
+        }
+        if api != u64::from(API_VERSION) {
+            return Err(format!("unsupported api {api}"));
+        }
+        self.authenticated = true;
+        Ok(())
+    }
+
+    /// Whether the handshake happened and the manifest allows `method`.
+    pub fn authorize(&self, method: &str) -> Result<(), String> {
+        if !self.authenticated {
+            return Err("handshake required".to_owned());
+        }
+        if !known_method(method) {
+            return Err(format!("unknown method `{method}`"));
+        }
+        if !allows(method, &self.manifest.permissions) {
+            return Err("permission denied".to_owned());
+        }
+        Ok(())
+    }
+
+    /// Replace the subscription set; returns the accepted event names.
+    pub fn set_subscriptions(&mut self, events: Vec<String>) -> Result<Vec<String>, String> {
+        let mut accepted = Vec::new();
+        for name in events {
+            if !EVENTS.contains(&name.as_str()) {
+                return Err(format!("unknown event `{name}`"));
+            }
+            if !accepted.contains(&name) {
+                accepted.push(name);
+            }
+        }
+        self.subscriptions = accepted.iter().cloned().collect();
+        Ok(accepted)
+    }
+
+    /// Whether this extension subscribed to `event`.
+    pub fn wants(&self, event: &str) -> bool {
+        self.subscriptions.contains(event)
+    }
+
+    /// Queue an event for the extension.
+    pub fn send_event(&self, name: &str, params: Value) {
+        let _ = self.events.send(event_value(name, params));
+    }
+
+    /// Panes this extension opened and may close.
+    pub fn opened(&self) -> &HashSet<PaneId> {
+        &self.opened
+    }
+
+    pub fn opened_insert(&mut self, pane: PaneId) {
+        self.opened.insert(pane);
+    }
+
+    pub fn opened_remove(&mut self, pane: PaneId) -> bool {
+        self.opened.remove(&pane)
+    }
+
+    /// Mark the pipe closed; the reader exits after its current reply.
+    pub fn close(&self) {
+        self.close.store(true, Ordering::Relaxed);
+    }
+}
+
+impl Drop for Bridge {
+    fn drop(&mut self) {
+        self.close();
+        if let Some(pipe) = &self.pipe {
+            pipe.close();
+        }
+    }
+}
+
+struct Pipe {
+    handle: HANDLE,
+    write_lock: Mutex<()>,
+    closed: AtomicBool,
+}
+
+// SAFETY: the handle is owned by this wrapper and only used with pipe calls;
+// writes are serialized by `write_lock`.
+unsafe impl Send for Pipe {}
+unsafe impl Sync for Pipe {}
+
+impl Pipe {
+    fn write_line(&self, value: &Value) {
+        let mut line = value.to_string();
+        line.push('\n');
+        let _guard = self.write_lock.lock();
+        let mut written = 0u32;
+        // SAFETY: the pipe handle is open and the buffer outlives the call.
+        unsafe {
+            let _ = WriteFile(self.handle, Some(line.as_bytes()), Some(&mut written), None);
+        }
+    }
+}
+
+impl Pipe {
+    fn close(&self) {
+        if !self.closed.swap(true, Ordering::AcqRel) {
+            // SAFETY: the wrapper owns the handle and closes it once.
+            unsafe {
+                let _ = CloseHandle(self.handle);
+            }
+        }
+    }
+}
+
+impl Drop for Pipe {
+    fn drop(&mut self) {
+        self.close();
+    }
+}
+
+fn serve(
+    pipe: Arc<Pipe>,
+    close: Arc<AtomicBool>,
+    on_request: Arc<dyn Fn(BridgeRequest, mpsc::Sender<Value>) + Send + Sync>,
+    on_closed: Arc<dyn Fn() + Send + Sync>,
+) {
+    // SAFETY: the handle was just created by `CreateNamedPipeW`.
+    let connected = unsafe { ConnectNamedPipe(pipe.handle, None) }.is_ok()
+        // SAFETY: reports the last call's error.
+        || unsafe { GetLastError() } == ERROR_PIPE_CONNECTED;
+    if !connected {
+        close.store(true, Ordering::Relaxed);
+        on_closed();
+        return;
+    }
+    let mut pending: Vec<u8> = Vec::new();
+    let mut buffer = [0u8; 8192];
+    'read: loop {
+        if close.load(Ordering::Relaxed) {
+            break;
+        }
+        let mut read = 0u32;
+        // SAFETY: the buffer is valid and the pipe is connected.
+        match unsafe { ReadFile(pipe.handle, Some(&mut buffer), Some(&mut read), None) } {
+            Ok(()) if read > 0 => {
+                pending.extend_from_slice(&buffer[..read as usize]);
+                while let Some(pos) = pending.iter().position(|&byte| byte == b'\n') {
+                    let line: Vec<u8> = pending.drain(..=pos).collect();
+                    let text = String::from_utf8_lossy(&line[..line.len() - 1]);
+                    let text = text.trim_end_matches('\r').trim();
+                    if text.is_empty() {
+                        continue;
+                    }
+                    match parse_request(text) {
+                        Ok(request) => {
+                            let (reply_tx, reply_rx) = mpsc::channel();
+                            on_request(request, reply_tx);
+                            let Ok(value) = reply_rx.recv() else {
+                                break 'read;
+                            };
+                            pipe.write_line(&value);
+                            if close.load(Ordering::Relaxed) {
+                                break 'read;
+                            }
+                        }
+                        Err(_) => {
+                            pipe.write_line(&error_value(None, "bad request"));
+                        }
+                    }
+                }
+                if pending.len() > MAX_LINE {
+                    break;
+                }
+            }
+            _ => break,
+        }
+    }
+    close.store(true, Ordering::Relaxed);
+    on_closed();
+}
+
+fn wide(text: &str) -> Vec<u16> {
+    text.encode_utf16().chain(std::iter::once(0)).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn requests_parse_and_reject_bad_lines() {
+        let request = parse_request(r#"{"id":7,"method":"context.pane","params":{}}"#).unwrap();
+        assert_eq!(request.id, 7);
+        assert_eq!(request.method, "context.pane");
+        assert_eq!(request.params.get("pane"), None);
+        let request = parse_request(r#"{"id":1,"method":"notify"}"#).unwrap();
+        assert_eq!(request.params, Value::Object(Vec::new()));
+        assert!(parse_request("not json").is_err());
+        assert!(parse_request(r#"{"id":1}"#).is_err());
+        assert!(parse_request(r#"{"id":1,"method":"notify","params":[]}"#).is_err());
+        assert!(parse_request(r#"{"id":"x","method":"notify"}"#).is_err());
+    }
+
+    #[test]
+    fn replies_and_events_have_the_wire_shape() {
+        let reply = reply_value(3, Value::Bool(true)).to_string();
+        assert_eq!(reply, r#"{"id":3,"result":true}"#);
+        let error = error_value(None, "bad request").to_string();
+        assert_eq!(error, r#"{"id":null,"error":"bad request"}"#);
+        let event = event_value("pane_closed", Value::Object(Vec::new())).to_string();
+        assert_eq!(event, r#"{"event":"pane_closed","params":{}}"#);
+    }
+
+    #[test]
+    fn tokens_are_32_hex_and_endpoints_differ() {
+        let first = Endpoint::new();
+        let second = Endpoint::new();
+        assert_eq!(first.token.len(), 32);
+        assert!(first.token.bytes().all(|b| b.is_ascii_hexdigit()));
+        assert_ne!(first.token, second.token);
+        assert_ne!(first.pipe, second.pipe);
+        assert!(first.pipe.starts_with(r"\\.\pipe\tking-ext-"));
+    }
+
+    #[test]
+    fn key_chords_become_fixed_bytes() {
+        assert_eq!(key_bytes("ctrl+c").unwrap(), vec![0x03]);
+        assert_eq!(key_bytes("Ctrl+A").unwrap(), vec![0x01]);
+        assert_eq!(key_bytes("enter").unwrap(), b"\r");
+        assert_eq!(key_bytes("escape").unwrap(), b"\x1b");
+        assert_eq!(key_bytes("tab").unwrap(), b"\t");
+        assert_eq!(key_bytes("up").unwrap(), b"\x1b[A");
+        assert_eq!(key_bytes("down").unwrap(), b"\x1b[B");
+        assert_eq!(key_bytes("right").unwrap(), b"\x1b[C");
+        assert_eq!(key_bytes("left").unwrap(), b"\x1b[D");
+        assert!(key_bytes("ctrl+1").is_err());
+        assert!(key_bytes("f13").is_err());
+    }
+
+    #[test]
+    fn pane_param_parses_numbers_only() {
+        let params = Value::Object(vec![("pane".to_owned(), Value::Number(4.0))]);
+        assert_eq!(params_pane(&params).unwrap(), Some(PaneId(4)));
+        let params = Value::Object(vec![("pane".to_owned(), Value::String("4".to_owned()))]);
+        assert!(params_pane(&params).is_err());
+        let params = Value::Object(vec![("pane".to_owned(), Value::Null)]);
+        assert_eq!(params_pane(&params).unwrap(), None);
+    }
+
+    #[test]
+    fn subscriptions_accept_known_events_only() {
+        let manifest = tking_core::parse_manifest(
+            r#"{
+                "id": "echo",
+                "name": "Echo",
+                "version": "0.1.0",
+                "api": 1,
+                "min_tking": "0.10.0",
+                "permissions": [],
+                "surfaces": [{"id": "echo", "title": "Echo", "program": "echo.ps1"}]
+            }"#,
+        )
+        .unwrap();
+        let surface = manifest.surface(None).unwrap().clone();
+        let endpoint = Endpoint::new();
+        let mut bridge = Bridge {
+            pipe: None,
+            token: endpoint.token,
+            manifest,
+            surface,
+            authenticated: false,
+            subscriptions: HashSet::new(),
+            opened: HashSet::new(),
+            close: Arc::new(AtomicBool::new(false)),
+            events: mpsc::channel().0,
+        };
+        assert_eq!(
+            bridge.authorize("context.pane").unwrap_err(),
+            "handshake required"
+        );
+        let bad = Value::Object(vec![
+            ("token".to_owned(), Value::String("nope".to_owned())),
+            ("api".to_owned(), Value::Number(1.0)),
+        ]);
+        assert_eq!(bridge.authenticate(&bad).unwrap_err(), "bad token");
+        let good = Value::Object(vec![
+            ("token".to_owned(), Value::String(bridge.token.clone())),
+            ("api".to_owned(), Value::Number(1.0)),
+        ]);
+        bridge.authenticate(&good).unwrap();
+        assert_eq!(
+            bridge.authorize("context.pane").unwrap_err(),
+            "permission denied"
+        );
+        assert_eq!(
+            bridge.authorize("bogus").unwrap_err(),
+            "unknown method `bogus`"
+        );
+        let subscribed = bridge
+            .set_subscriptions(vec!["pane_closed".to_owned(), "pane_closed".to_owned()])
+            .unwrap();
+        assert_eq!(subscribed, vec!["pane_closed".to_owned()]);
+        assert!(bridge.wants("pane_closed"));
+        assert!(!bridge.wants("focus_changed"));
+        assert!(bridge.set_subscriptions(vec!["bogus".to_owned()]).is_err());
+    }
+}

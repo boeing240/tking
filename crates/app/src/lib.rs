@@ -2,11 +2,14 @@
 
 pub mod app;
 pub mod background;
+pub mod bridge;
 pub mod cli;
 pub mod clipboard;
 pub mod d3d11;
 pub mod dialog;
+pub mod extensions;
 pub mod hotkey;
+pub mod http;
 pub mod icon;
 pub mod input;
 pub mod instance;

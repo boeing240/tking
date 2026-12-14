@@ -1,0 +1,18 @@
+{
+  "id": "echo",
+  "name": "Echo",
+  "version": "0.1.0",
+  "api": 1,
+  "min_tking": "0.10.0",
+  "summary": "Test fixture that speaks the extension bridge",
+  "author": "tking",
+  "permissions": ["terminal.read", "terminal.input", "workspace", "dialogs", "notify"],
+  "surfaces": [
+    {
+      "id": "echo",
+      "title": "Echo",
+      "program": "bin/echo.ps1",
+      "default_keybind": "ctrl+shift+a"
+    }
+  ]
+}

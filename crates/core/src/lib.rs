@@ -8,7 +8,9 @@
 
 pub mod clipboard;
 pub mod config;
+pub mod extension;
 pub mod input;
+pub mod json;
 pub mod layout;
 pub mod links;
 pub mod pty;
@@ -21,7 +23,12 @@ pub use clipboard::{Access, Clipboard, ClipboardPolicy};
 pub use config::{
     Action, Binding, Config, ConfigError, ConfigLoad, FontFeature, NotifyPolicy, SearchDirection,
 };
+pub use extension::{
+    API_VERSION, Catalog, Entry, Manifest, Permission, Surface, SurfaceRef, allows, known_method,
+    parse_catalog, parse_manifest, parse_surface_name,
+};
 pub use input::KeyInput;
+pub use json::Value;
 pub use layout::{
     CloseEffect, PaneId, Rect, RestoredWorkspace, SplitAxis, SplitDirection, SplitTree, Tab,
     TabSnapshot, TreeShape, Workspace, WorkspaceSnapshot,

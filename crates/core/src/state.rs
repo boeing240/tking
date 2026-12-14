@@ -11,16 +11,18 @@
 //! window-height = 760
 //! window-maximized = false
 //! active-tab = 0
-//! tab = 1 [H 0.5 leaf "C:/Users/me" [V 0.6 leaf "C:/work" leaf ""]]
+//! tab = 1 [H 0.5 leaf "C:/Users/me" ext "echo.echo" [V 0.6 leaf "C:/work" leaf ""]]
 //! ```
 //!
-//! Leaf strings are quoted with `\\`, `\"`, `\n`, `\r` and `\t` escapes.
+//! Leaf strings are quoted with `\\`, `\"`, `\n`, `\r` and `\t` escapes. An
+//! extension pane adds `ext "<id>.<surface>"` after its working directory.
 
 use std::fmt::Write as _;
 use std::fs;
 use std::io;
 use std::path::Path;
 
+use crate::extension::SurfaceRef;
 use crate::layout::{SplitAxis, TabSnapshot, TreeShape, WorkspaceSnapshot};
 
 /// The format version written by [`render`] and accepted by [`parse`].
@@ -208,7 +210,7 @@ pub fn render(state: &AppState) -> String {
         for tab in &workspace.tabs {
             let _ = write!(text, "tab = {} ", tab.focused);
             let mut index = 0;
-            render_tree(&tab.shape, &tab.cwds, &mut index, &mut text);
+            render_tree(&tab.shape, &tab.cwds, &tab.kinds, &mut index, &mut text);
             text.push('\n');
         }
     }
@@ -248,7 +250,7 @@ fn parse_tab(value: &str) -> Result<TabSnapshot, String> {
         .parse()
         .map_err(|_| "the focused leaf index is not a number".to_owned())?;
     let mut parser = TreeParser::new(tree);
-    let (shape, cwds) = parser.parse_tree()?;
+    let (shape, cwds, kinds) = parser.parse_tree()?;
     parser.skip_ws();
     if parser.peek().is_some() {
         return Err("trailing text after the split tree".to_owned());
@@ -260,16 +262,28 @@ fn parse_tab(value: &str) -> Result<TabSnapshot, String> {
         shape,
         focused,
         cwds,
+        kinds,
     })
 }
 
-fn render_tree(shape: &TreeShape, cwds: &[Option<String>], index: &mut usize, out: &mut String) {
+fn render_tree(
+    shape: &TreeShape,
+    cwds: &[Option<String>],
+    kinds: &[SurfaceRef],
+    index: &mut usize,
+    out: &mut String,
+) {
     match shape {
         TreeShape::Leaf => {
             let cwd = cwds.get(*index).cloned().flatten().unwrap_or_default();
+            let ext = kinds.get(*index).and_then(SurfaceRef::ext_text);
             *index += 1;
             out.push_str("leaf ");
             push_quoted(out, &cwd);
+            if let Some(ext) = ext {
+                out.push_str(" ext ");
+                push_quoted(out, &ext);
+            }
         }
         TreeShape::Split {
             axis,
@@ -282,9 +296,9 @@ fn render_tree(shape: &TreeShape, cwds: &[Option<String>], index: &mut usize, ou
                 SplitAxis::Vertical => 'V',
             };
             let _ = write!(out, "[{axis} {ratio} ");
-            render_tree(first, cwds, index, out);
+            render_tree(first, cwds, kinds, index, out);
             out.push(' ');
-            render_tree(second, cwds, index, out);
+            render_tree(second, cwds, kinds, index, out);
             out.push(']');
         }
     }
@@ -304,6 +318,8 @@ fn push_quoted(out: &mut String, value: &str) {
     }
     out.push('"');
 }
+
+type ParsedTree = (TreeShape, Vec<Option<String>>, Vec<SurfaceRef>);
 
 struct TreeParser {
     chars: Vec<char>,
@@ -352,7 +368,7 @@ impl TreeParser {
         }
     }
 
-    fn parse_tree(&mut self) -> Result<(TreeShape, Vec<Option<String>>), String> {
+    fn parse_tree(&mut self) -> Result<ParsedTree, String> {
         self.skip_ws();
         match self.peek() {
             Some('[') => {
@@ -379,9 +395,10 @@ impl TreeParser {
                 if !ratio.is_finite() {
                     return Err("the split ratio is not finite".to_owned());
                 }
-                let (first, mut cwds) = self.parse_tree()?;
-                let (second, second_cwds) = self.parse_tree()?;
+                let (first, mut cwds, mut kinds) = self.parse_tree()?;
+                let (second, second_cwds, second_kinds) = self.parse_tree()?;
                 cwds.extend(second_cwds);
+                kinds.extend(second_kinds);
                 self.skip_ws();
                 self.expect(']')?;
                 Ok((
@@ -392,6 +409,7 @@ impl TreeParser {
                         second: Box::new(second),
                     },
                     cwds,
+                    kinds,
                 ))
             }
             Some(_) => {
@@ -405,7 +423,17 @@ impl TreeParser {
                 } else {
                     None
                 };
-                Ok((TreeShape::Leaf, vec![cwd]))
+                self.skip_ws();
+                let mut kind = SurfaceRef::Shell;
+                if self.keyword("ext") {
+                    self.skip_ws();
+                    if self.peek() != Some('"') {
+                        return Err("expected a quoted extension name after `ext`".to_owned());
+                    }
+                    let text = self.parse_string()?;
+                    kind = SurfaceRef::parse_ext(&text)?;
+                }
+                Ok((TreeShape::Leaf, vec![cwd], vec![kind]))
             }
             None => Err("expected `leaf` or `[`, reached the end".to_owned()),
         }
@@ -467,11 +495,20 @@ mod tests {
                             None,
                             Some("D:/work \\ \"quoted\"\nстрока".to_owned()),
                         ],
+                        kinds: vec![
+                            SurfaceRef::Shell,
+                            SurfaceRef::Extension {
+                                id: "echo".to_owned(),
+                                surface: "echo".to_owned(),
+                            },
+                            SurfaceRef::Shell,
+                        ],
                     },
                     TabSnapshot {
                         shape: TreeShape::Leaf,
                         focused: 0,
                         cwds: vec![None],
+                        kinds: vec![SurfaceRef::Shell],
                     },
                 ],
             }),
@@ -505,6 +542,28 @@ mod tests {
         assert!(parse("version = 1\ntab = 0 [H 0.5 leaf \"x\"]\n").is_err());
         assert!(parse("version = 1\ntab = 5 leaf \"x\"\n").is_err());
         assert!(parse("version = 1\ntab = 0 leaf \"unterminated\n").is_err());
+    }
+
+    #[test]
+    fn extension_leaves_parse_and_bad_ones_are_rejected() {
+        let state =
+            parse("version = 1\ntab = 1 [H 0.5 leaf \"C:/work\" ext \"echo.echo\" leaf \"\"]\n")
+                .expect("parse");
+        let tab = &state.workspace.expect("workspace").tabs[0];
+        assert_eq!(
+            tab.kinds,
+            vec![
+                SurfaceRef::Extension {
+                    id: "echo".to_owned(),
+                    surface: "echo".to_owned(),
+                },
+                SurfaceRef::Shell,
+            ]
+        );
+        assert_eq!(tab.cwds, vec![Some("C:/work".to_owned()), None]);
+        assert!(parse("version = 1\ntab = 0 leaf \"x\" ext \"echo\"\n").is_err());
+        assert!(parse("version = 1\ntab = 0 leaf \"x\" ext \"Echo.echo\"\n").is_err());
+        assert!(parse("version = 1\ntab = 0 leaf \"x\" ext echo.echo\n").is_err());
     }
 
     #[test]

@@ -38,7 +38,7 @@ impl fmt::Display for ConfigError {
 }
 
 /// What a key binding does.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Action {
     Paste,
     Copy,
@@ -66,6 +66,8 @@ pub enum Action {
     JumpToPrompt(isize),
     ReloadConfig,
     ToggleQuickTerminal,
+    ShowExtensions,
+    Extension(String),
     Quit,
 }
 
@@ -99,7 +101,7 @@ impl NotifyPolicy {
 }
 
 /// One key binding.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Binding {
     pub mods: GhosttyMods,
     pub key: GhosttyKey,
@@ -151,6 +153,8 @@ pub struct Config {
     /// Download and install a newer release without asking on the site.
     pub auto_update: bool,
     pub update_url: String,
+    /// Where the extension catalog (`index.json`) is fetched from.
+    pub extension_catalog: String,
     pub theme: Theme,
     pub cursor_style: CursorStyle,
     pub cursor_blink: bool,
@@ -233,6 +237,10 @@ pub const DEFAULT_TITLE: &str = "tking";
 /// The GitHub release endpoint the update check queries by default.
 pub const DEFAULT_UPDATE_URL: &str = "https://api.github.com/repos/boeing240/tking/releases/latest";
 
+/// The catalog endpoint the extension manager reads by default.
+pub const DEFAULT_EXTENSION_CATALOG: &str =
+    "https://raw.githubusercontent.com/boeing240/tking/main/extensions/index.json";
+
 impl Default for Config {
     fn default() -> Config {
         Config {
@@ -258,6 +266,7 @@ impl Default for Config {
             update_check: true,
             auto_update: false,
             update_url: DEFAULT_UPDATE_URL.to_owned(),
+            extension_catalog: DEFAULT_EXTENSION_CATALOG.to_owned(),
             theme: theme::builtin(theme::DEFAULT_THEME).expect("the default theme exists"),
             cursor_style: CursorStyle::Bar,
             cursor_blink: false,
@@ -328,6 +337,7 @@ impl Config {
             "update-check" => parse_bool(value).map(|check| config.update_check = check),
             "auto-update" => parse_bool(value).map(|update| config.auto_update = update),
             "update-url" => parse_url(value).map(|url| config.update_url = url),
+            "extension-catalog" => parse_url(value).map(|url| config.extension_catalog = url),
             "theme" => config.set_theme(value),
             "background" => color(value).map(|c| {
                 config.theme.background = c;
@@ -501,6 +511,7 @@ impl Config {
         push_line(&mut text, "update-check", bool_text(self.update_check));
         push_line(&mut text, "auto-update", bool_text(self.auto_update));
         push_line(&mut text, "update-url", &self.update_url);
+        push_line(&mut text, "extension-catalog", &self.extension_catalog);
         push_line(
             &mut text,
             "cursor-style",
@@ -588,7 +599,7 @@ impl Config {
         self.bindings
             .iter()
             .find(|binding| !binding.global && binding.key == key && binding.mods == mods)
-            .map(|binding| binding.action)
+            .map(|binding| binding.action.clone())
     }
 }
 
@@ -877,7 +888,7 @@ fn binding_text(binding: &Binding) -> String {
     }
     text.push_str(key_name(binding.key));
     text.push('=');
-    text.push_str(&action_text(binding.action));
+    text.push_str(&action_text(binding.action.clone()));
     text
 }
 
@@ -923,6 +934,8 @@ fn action_text(action: Action) -> String {
         Action::JumpToPrompt(delta) => format!("jump_to_prompt:{delta}"),
         Action::ReloadConfig => "reload_config".to_owned(),
         Action::ToggleQuickTerminal => "toggle_quick_terminal".to_owned(),
+        Action::ShowExtensions => "show_extensions".to_owned(),
+        Action::Extension(name) => format!("extension:{name}"),
         Action::Quit => "quit".to_owned(),
     }
 }
@@ -1279,7 +1292,8 @@ fn apply_keybind(config: &mut Config, value: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn parse_trigger(trigger: &str) -> Result<(GhosttyMods, GhosttyKey), String> {
+/// Parse a trigger such as `ctrl+shift+a` into modifiers and key.
+pub fn parse_trigger(trigger: &str) -> Result<(GhosttyMods, GhosttyKey), String> {
     let mut parts: Vec<&str> = trigger.split('+').map(str::trim).collect();
     let Some(key) = parts.pop() else {
         return Err(format!("`{trigger}` has no key"));
@@ -1341,6 +1355,11 @@ fn parse_action(action: &str) -> Result<Action, String> {
             .map_err(|_| format!("`{delta}` is not a prompt count")),
         ("reload_config", None) => Ok(Action::ReloadConfig),
         ("toggle_quick_terminal", None) => Ok(Action::ToggleQuickTerminal),
+        ("show_extensions", None) => Ok(Action::ShowExtensions),
+        ("extension", Some(name)) => {
+            crate::extension::parse_surface_name(name)?;
+            Ok(Action::Extension(name.to_owned()))
+        }
         ("quit", None) => Ok(Action::Quit),
         (other, _) => Err(format!("unknown action `{other}`")),
     }
@@ -1613,6 +1632,7 @@ pub fn default_bindings() -> Vec<Binding> {
         bind(alt, Digit8, Action::GotoTab(8)),
         bind(alt, Digit9, Action::LastTab),
         bind(ctrl | shift, Q, Action::Quit),
+        bind(ctrl | shift, X, Action::ShowExtensions),
         bind(ctrl | shift, F, Action::Search),
         bind(
             ctrl | shift,
@@ -2467,6 +2487,7 @@ session-restore = false
 update-check = false
 auto-update = true
 update-url = https://example.com/latest
+extension-catalog = https://example.com/index.json
 cursor-style = underline
 cursor-blink = true
 confirm-close-surface = false
@@ -2483,6 +2504,8 @@ keybind = ctrl+shift+t=new_tab
 keybind = ctrl+shift+o=new_split:down
 keybind = alt+shift+right=resize_split:right,4
 keybind = ctrl+shift+up=jump_to_prompt:-2
+keybind = ctrl+shift+x=show_extensions
+keybind = ctrl+alt+a=extension:agent.chat
 ";
         let (config, errors) = Config::parse(text);
         assert!(errors.is_empty(), "{errors:?}");
@@ -2499,5 +2522,34 @@ keybind = ctrl+shift+up=jump_to_prompt:-2
         let (again, errors) = Config::parse(&printed);
         assert!(errors.is_empty(), "{errors:?}\n{printed}");
         assert_eq!(again, config, "{printed}");
+    }
+
+    #[test]
+    fn extension_catalog_and_actions_parse() {
+        let config = Config::default();
+        assert_eq!(config.extension_catalog, DEFAULT_EXTENSION_CATALOG);
+        let show_extensions =
+            config.action_for(GhosttyKey::X, GHOSTTY_MODS_CTRL | GHOSTTY_MODS_SHIFT);
+        assert_eq!(show_extensions, Some(Action::ShowExtensions));
+
+        let (config, errors) = Config::parse(
+            "keybind = ctrl+alt+a=extension:agent\nkeybind = ctrl+alt+b=extension:agent.chat\nkeybind = ctrl+alt+c=extension:Bad\n",
+        );
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert_eq!(
+            config.action_for(GhosttyKey::A, GHOSTTY_MODS_CTRL | GHOSTTY_MODS_ALT),
+            Some(Action::Extension("agent".to_owned()))
+        );
+        assert_eq!(
+            config.action_for(GhosttyKey::B, GHOSTTY_MODS_CTRL | GHOSTTY_MODS_ALT),
+            Some(Action::Extension("agent.chat".to_owned()))
+        );
+        assert_eq!(
+            config.action_for(GhosttyKey::C, GHOSTTY_MODS_CTRL | GHOSTTY_MODS_ALT),
+            None
+        );
+
+        let (_, errors) = Config::parse("extension-catalog = ftp://example.com/index.json\n");
+        assert_eq!(errors.len(), 1, "{errors:?}");
     }
 }

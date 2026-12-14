@@ -102,13 +102,16 @@ impl TreeShape {
     }
 }
 
-/// One tab's saved layout: the split shape, the focused leaf in tree order
-/// and each leaf's working directory.
+use crate::extension::SurfaceRef;
+
+/// One tab's saved layout: the split shape, the focused leaf in tree order,
+/// each leaf's working directory and what each leaf runs.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TabSnapshot {
     pub shape: TreeShape,
     pub focused: usize,
     pub cwds: Vec<Option<String>>,
+    pub kinds: Vec<SurfaceRef>,
 }
 
 /// Every tab of a window, for session restore.
@@ -863,9 +866,13 @@ impl Workspace {
         }
     }
 
-    /// Capture every tab's split shape, focused leaf and each pane's working
-    /// directory.
-    pub fn snapshot(&self, mut cwd: impl FnMut(PaneId) -> Option<String>) -> WorkspaceSnapshot {
+    /// Capture every tab's split shape, focused leaf, each pane's working
+    /// directory and what each pane runs.
+    pub fn snapshot(
+        &self,
+        mut cwd: impl FnMut(PaneId) -> Option<String>,
+        mut kind: impl FnMut(PaneId) -> SurfaceRef,
+    ) -> WorkspaceSnapshot {
         let tabs = self
             .tabs
             .iter()
@@ -875,10 +882,13 @@ impl Workspace {
                     .iter()
                     .position(|pane| *pane == tab.focused)
                     .unwrap_or(0);
+                let cwds = panes.iter().map(|pane| cwd(*pane)).collect();
+                let kinds = panes.iter().map(|pane| kind(*pane)).collect();
                 TabSnapshot {
                     shape: tab.layout.shape(),
                     focused,
-                    cwds: panes.into_iter().map(&mut cwd).collect(),
+                    cwds,
+                    kinds,
                 }
             })
             .collect();
@@ -899,9 +909,11 @@ impl Workspace {
         let mut next_pane = 1u32;
         let mut tabs = Vec::with_capacity(snapshot.tabs.len());
         let mut restored = Vec::new();
+        let mut restored_kinds = Vec::new();
         for saved in &snapshot.tabs {
             let leaves = saved.shape.leaves();
-            if saved.cwds.len() != leaves || saved.focused >= leaves {
+            if saved.cwds.len() != leaves || saved.kinds.len() != leaves || saved.focused >= leaves
+            {
                 return None;
             }
             let mut panes = Vec::with_capacity(leaves);
@@ -913,6 +925,7 @@ impl Workspace {
             });
             for (index, pane) in panes.iter().enumerate() {
                 restored.push((*pane, saved.cwds[index].clone()));
+                restored_kinds.push((*pane, saved.kinds[index].clone()));
             }
             tabs.push(Tab {
                 layout,
@@ -929,15 +942,17 @@ impl Workspace {
                 zoomed: false,
             },
             cwds: restored,
+            kinds: restored_kinds,
         })
     }
 }
 
-/// A rebuilt workspace and the saved working directory of each pane.
+/// A rebuilt workspace and the saved working directory and kind of each pane.
 #[derive(Debug, Clone)]
 pub struct RestoredWorkspace {
     pub workspace: Workspace,
     pub cwds: Vec<(PaneId, Option<String>)>,
+    pub kinds: Vec<(PaneId, SurfaceRef)>,
 }
 
 #[cfg(test)]

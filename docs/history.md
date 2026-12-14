@@ -916,3 +916,53 @@ released `tking-setup-0.10.0.exe /S --dir=<tmp> --no-shortcut
 the five files, launched `tking.exe`, added the directory to the user PATH
 and the uninstall entry; `uninstall.exe --uninstall /S` removed the
 directory, the PATH entry and the registry key.
+
+M15 — Extensions and the agent (steps 1–5, 2026-12-14). Core:
+`crates/core/src/json.rs` (strict `Value` parser/writer) and
+`extension.rs` (manifest/catalog/Entry/Permission/SurfaceRef/permission
+table, `valid_id`, `validate_program`, `parse_surface_name`, tests);
+`config.rs` gains `Action::ShowExtensions`, `Action::Extension(String)`,
+`extension-catalog` and the default `ctrl+shift+x` binding; `layout.rs`
+`TabSnapshot.kinds` and state `ext "<id>.<surface>"` token with restore.
+App: `http.rs` (WinHTTP moved out of `update.rs`), `extensions.rs`
+(scan/download/SHA-256/safe unzip/install/remove/status, tests),
+`dialog.rs` generic confirm + message, `crates/dialog` `ListDialog` with
+pure `ListView` selection math, `cli.rs`/`main.rs` `tking extension
+list|search|install|remove|update` (consent, `--yes`, `--installed`,
+overrides), manager UI (`show_extensions`, `UserEvent::Catalog`/
+`ExtensionOp`, background install/remove, consent dialogs), extension
+surfaces (`State.kinds`, `Surface.kind/linked/last_command`,
+`spawn_surface` env `TKING_SURFACE/PANE/BRIDGE/BRIDGE_TOKEN/THEME_*`,
+`toggle_extension` with split/focus/link, default bindings layer,
+`extension_title`, restore/fallback), and `bridge.rs` (named pipe,
+32-hex token, reader/reply + writer threads, `hello`/`authorize`,
+`events.subscribe`, dispatcher for context/pane/workspace/dialog/notify,
+`workspace.open` tracking, `pane.keys` fixed bytes, events
+command_finished/focus_changed/pane_closed/theme_changed, tests).
+Fixture `examples/extensions/echo` (PowerShell `NamedPipeClientStream`,
+`TKING_ECHO_SCRIPT`/`TKING_ECHO_LOG`) and `extensions/index.json` +
+`README.md`.
+
+Evidence (2026-12-14): `cargo fmt --all --check`, `cargo clippy
+--workspace --all-targets -- -D warnings`, `cargo test --workspace` green
+(core 143, app lib 43, dialog 4, plus integration suites). Local HTTP
+fixture + temp `APPDATA`: CLI list/search/install/remove/update
+(0.1.0 -> 0.2.0) passed; real window (computer screenshots, temp
+profile, `TKING_ECHO_SCRIPT/LOG`): ctrl+shift+a opened Echo split (linked
+pane 1), hello result carried extension/surface/pane/linked/permissions/
+theme, context.pane returned cwd/viewport/selection/title/cols/rows/
+last_command, pane.run typed and command_finished fired, pane.type/keys
+worked, workspace.list/open/focus/close worked (close of unopened pane
+-> `not opened by this extension`, closing opened pane emitted
+pane_closed + focus_changed), dialog.confirm themed dialog returned
+confirmed true, dialog.message showed OK dialog, notify returned {},
+raw bad JSON -> `{"id":null,"error":"bad request"}`, bogus method ->
+`unknown method`, theme reload emitted `theme_changed` (dracula -> nord),
+mouse selection returned in `context.pane.selection`; limited manifest
+(only terminal.read) returned `permission denied` for pane.type/run/keys,
+workspace.open/close, dialog.confirm/message, notify; manager ctrl+shift+x
+listed Echo not installed, Install consent dialog -> installed 0.1.0,
+Remove consent -> folder gone, status not installed; toggle ctrl+shift+a
+split -> linked shell focus -> Echo focus (tab title changed); state
+file `ext "echo.echo"` restored on relaunch, and after removing the
+extension the same state fell back to a shell pane with no bridge log.

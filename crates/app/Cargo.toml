@@ -20,6 +20,7 @@ tking-pty.workspace = true
 tking-ui.workspace = true
 tking-vt-sys.workspace = true
 sha2 = "0.10"
+zip = { version = "2", default-features = false, features = ["deflate"] }
 winit = "0.30"
 
 [target.'cfg(windows)'.dependencies]

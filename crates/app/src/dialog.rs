@@ -1,7 +1,7 @@
 //! Modal dialogs drawn in the terminal theme.
 
 use tking_core::Theme as CoreTheme;
-use tking_dialog::{Color, Dialog, Role, Theme};
+use tking_dialog::{Color, Dialog, ListDialog, ListResult, ListRow, Role, Theme};
 use tking_vt_sys::Rgb;
 
 /// Ask whether a surface whose child is still running may be closed.
@@ -33,6 +33,101 @@ pub fn confirm_update(owner: isize, theme: &CoreTheme, version: tking_core::Vers
         .cancel_button(0)
         .show()
         == 1
+}
+
+/// Ask whether a catalog extension may be installed with its permissions.
+pub fn confirm_extension(
+    owner: isize,
+    theme: &CoreTheme,
+    entry: &tking_core::Entry,
+    verb: &str,
+) -> bool {
+    let palette = palette(theme);
+    let mut text = format!("{} {} {}?\n\n", verb, entry.name, entry.version);
+    if entry.permissions.is_empty() {
+        text.push_str("It requests no permissions.");
+    } else {
+        text.push_str("Permissions:\n");
+        for permission in &entry.permissions {
+            text.push_str(&format!(
+                "  {} — {}\n",
+                permission,
+                permission.description()
+            ));
+        }
+    }
+    Dialog::new("tking extensions", &text, &palette)
+        .owner(owner)
+        .button("Cancel", Role::Secondary)
+        .button(verb, Role::Primary)
+        .default_button(1)
+        .cancel_button(0)
+        .show()
+        == 1
+}
+
+/// Ask whether an installed extension may be removed.
+pub fn confirm_remove_extension(
+    owner: isize,
+    theme: &CoreTheme,
+    entry: &tking_core::Entry,
+) -> bool {
+    let palette = palette(theme);
+    let text = format!(
+        "Remove {} {}?\n\nIts panes will be closed.",
+        entry.name, entry.version
+    );
+    Dialog::new("tking extensions", &text, &palette)
+        .owner(owner)
+        .button("Cancel", Role::Secondary)
+        .button("Remove", Role::Danger)
+        .default_button(0)
+        .cancel_button(0)
+        .show()
+        == 1
+}
+
+/// Ask a yes/no question over the window in the active theme.
+pub fn confirm(owner: isize, theme: &CoreTheme, title: &str, text: &str) -> bool {
+    let palette = palette(theme);
+    Dialog::new(title, text, &palette)
+        .owner(owner)
+        .button("Cancel", Role::Secondary)
+        .button("OK", Role::Primary)
+        .default_button(1)
+        .cancel_button(0)
+        .show()
+        == 1
+}
+
+/// Report a message over the window in the active theme.
+pub fn message(owner: isize, theme: &CoreTheme, title: &str, text: &str) {
+    let palette = palette(theme);
+    Dialog::new(title, text, &palette)
+        .owner(owner)
+        .button("OK", Role::Primary)
+        .default_button(0)
+        .cancel_button(0)
+        .show();
+}
+
+/// The extension manager list; button 0 Install, 1 Remove, 2 Update, 3 Close.
+pub fn extensions_manager(
+    owner: isize,
+    theme: &CoreTheme,
+    message: &str,
+    rows: Vec<ListRow>,
+) -> ListResult {
+    let palette = palette(theme);
+    ListDialog::new("Extensions", message, rows, &palette)
+        .owner(owner)
+        .button("Install", Role::Primary)
+        .button("Remove", Role::Danger)
+        .button("Update", Role::Secondary)
+        .button("Close", Role::Secondary)
+        .default_button(3)
+        .cancel_button(3)
+        .show()
 }
 
 /// Report a startup error when no window exists yet.

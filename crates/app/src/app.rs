@@ -4,20 +4,20 @@ use std::collections::HashMap;
 use std::error::Error;
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant, SystemTime};
 
 use tking_core::{
-    Action, AppState, ClipboardPolicy, CommandSpec, Config, ConfigError, ConfigLoad, PaneId,
-    ProgressState, Pty, PtySize, PtySystem, Rect, SearchDirection, Session, SessionEvent,
-    SplitAxis, SplitDirection, Version, WindowGeometry, WorkArea, Workspace,
+    Action, AppState, Binding, ClipboardPolicy, CommandSpec, Config, ConfigError, ConfigLoad,
+    PaneId, ProgressState, Pty, PtySize, PtySystem, Rect, SearchDirection, Session, SessionEvent,
+    SplitAxis, SplitDirection, SurfaceRef, Value, Version, WindowGeometry, WorkArea, Workspace,
 };
 use tking_pty::WinPtySystem;
 use tking_ui::{
     CaptionButton, FindBar, FindBarHit, Frame, Header, HeaderHit, HeaderLayout, PaneView,
     ScrollbarHit, ScrollbarLayout, Ui, UiConfig, UiFont, scrollbar_layout,
 };
-use tking_vt_sys::{PasteOutcome, SearchStatus};
+use tking_vt_sys::{PasteOutcome, Rgb, SearchStatus};
 use windows::Win32::UI::WindowsAndMessaging::HICON;
 use winit::application::ApplicationHandler;
 use winit::dpi::{PhysicalPosition, PhysicalSize};
@@ -32,7 +32,10 @@ use crate::cli::Cli;
 use crate::d3d11::SwapChain;
 use crate::hotkey::{self, Hotkey};
 use crate::instance::{self, InstanceCommand};
-use crate::{background, clipboard, dialog, icon, input, notify, shell, taskbar, titlebar, update};
+use crate::{
+    background, bridge, clipboard, dialog, extensions, icon, input, notify, shell, taskbar,
+    titlebar, update,
+};
 
 const INITIAL_COLS: u16 = 80;
 const INITIAL_ROWS: u16 = 24;
@@ -59,6 +62,30 @@ enum UserEvent {
     Instance(InstanceCommand),
     /// The global quick terminal hotkey was pressed.
     ToggleQuickTerminal,
+    /// The extension catalog was fetched (or failed to load).
+    Catalog(Result<tking_core::Catalog, String>),
+    /// A background extension install or remove finished.
+    ExtensionOp(ExtensionOp),
+    /// A request from an extension surface's bridge.
+    Bridge {
+        pane: PaneId,
+        request: bridge::BridgeRequest,
+        reply: mpsc::Sender<Value>,
+    },
+    /// An extension surface's bridge pipe closed.
+    BridgeClosed(PaneId),
+}
+
+/// The outcome of a background extension operation.
+enum ExtensionOp {
+    Installed {
+        id: String,
+        result: Result<tking_core::Manifest, String>,
+    },
+    Removed {
+        id: String,
+        result: Result<(), String>,
+    },
 }
 
 /// Run the terminal until the window closes.
@@ -176,6 +203,38 @@ impl ApplicationHandler<UserEvent> for App {
                 }
             }
             UserEvent::ToggleQuickTerminal => self.toggle_quick(event_loop),
+            UserEvent::Catalog(result) => {
+                if let Some(state) = self.main_state() {
+                    state.user_event(UserEvent::Catalog(result));
+                }
+            }
+            UserEvent::ExtensionOp(op) => {
+                if let Some(state) = self.main_state() {
+                    state.user_event(UserEvent::ExtensionOp(op));
+                }
+            }
+            UserEvent::Bridge {
+                pane,
+                request,
+                reply,
+            } => {
+                if let Some(state) = self.windows.values_mut().find(|state| {
+                    state.bridges.contains_key(&pane) || state.surfaces.contains_key(&pane)
+                }) {
+                    state.user_event(UserEvent::Bridge {
+                        pane,
+                        request,
+                        reply,
+                    });
+                }
+            }
+            UserEvent::BridgeClosed(pane) => {
+                if let Some(state) = self.windows.values_mut().find(|state| {
+                    state.surfaces.contains_key(&pane) || state.bridges.contains_key(&pane)
+                }) {
+                    state.user_event(UserEvent::BridgeClosed(pane));
+                }
+            }
         }
     }
 
@@ -335,6 +394,12 @@ struct Surface {
     progress: Option<(ProgressState, Option<u8>)>,
     /// Image placements the last frame drew; a change means a redraw.
     images: u64,
+    /// What this pane runs: the shell or an extension surface.
+    kind: SurfaceRef,
+    /// The pane the extension action returns to when this pane has focus.
+    linked: Option<PaneId>,
+    /// The last finished command: `(command, exit, duration_ms)`.
+    last_command: Option<(String, i32, u64)>,
 }
 
 /// The find bar's state; the drawing data is rebuilt each frame.
@@ -392,6 +457,20 @@ struct State {
     header_click: Option<(Instant, PhysicalPosition<f64>)>,
     title: Option<String>,
     update: Option<Version>,
+    /// The last fetched extension catalog, for the manager.
+    catalog: Option<tking_core::Catalog>,
+    /// What each pane runs.
+    kinds: HashMap<PaneId, SurfaceRef>,
+    /// Pane links waiting for the new extension pane to spawn.
+    pending_links: HashMap<PaneId, PaneId>,
+    /// Installed extension folders, refreshed after install and remove.
+    installed: Vec<extensions::Installed>,
+    /// Default keybinds from installed manifests; used after config bindings.
+    extension_bindings: Vec<Binding>,
+    /// Live extension bridges by pane.
+    bridges: HashMap<PaneId, bridge::Bridge>,
+    /// The last focused pane announced to extensions.
+    last_focus: Option<PaneId>,
     mods: ModifiersState,
     config: Config,
     quit: bool,
@@ -576,8 +655,8 @@ impl State {
         let gpu = SwapChain::new(hwnd, width, height)?;
         let header_layout = ui.header_layout(width, 1);
 
-        let (mut workspace, restore_cwds) = if quick {
-            (Workspace::new().0, HashMap::new())
+        let (mut workspace, restore_cwds, restored_kinds) = if quick {
+            (Workspace::new().0, HashMap::new(), HashMap::new())
         } else {
             match saved_state
                 .as_ref()
@@ -592,10 +671,11 @@ impl State {
                         .into_iter()
                         .filter_map(|(pane, cwd)| cwd.map(|cwd| (pane, cwd)))
                         .collect(),
+                    restored.kinds.into_iter().collect(),
                 ),
                 None => {
                     let (workspace, _) = Workspace::new();
-                    (workspace, HashMap::new())
+                    (workspace, HashMap::new(), HashMap::new())
                 }
             }
         };
@@ -618,6 +698,13 @@ impl State {
             header_click: None,
             title: None,
             update: None,
+            catalog: None,
+            kinds: restored_kinds,
+            pending_links: HashMap::new(),
+            installed: Vec::new(),
+            extension_bindings: Vec::new(),
+            bridges: HashMap::new(),
+            last_focus: None,
             mods: ModifiersState::empty(),
             config,
             quit: false,
@@ -648,6 +735,7 @@ impl State {
             restore_cwds,
             scroll_drag: None,
         };
+        state.reload_extensions();
         state.apply_layout();
         if state.surfaces.is_empty() {
             return Err("no terminal could be started".into());
@@ -700,6 +788,18 @@ impl State {
                 }
             }
             UserEvent::UpdateReady(ready) => self.prompt_update(ready),
+            UserEvent::Catalog(result) => self.catalog_ready(result),
+            UserEvent::ExtensionOp(op) => self.extension_op(op),
+            UserEvent::Bridge {
+                pane,
+                request,
+                reply,
+            } => {
+                self.handle_bridge(pane, request, reply);
+            }
+            UserEvent::BridgeClosed(pane) => {
+                self.bridges.remove(&pane);
+            }
             UserEvent::Instance(command) => match command {
                 InstanceCommand::Activate => self.activate_window(),
                 InstanceCommand::NewTab => {
@@ -754,6 +854,19 @@ impl State {
                     duration,
                     command,
                 } => {
+                    let ms = duration.as_millis() as u64;
+                    if let Some(surface) = self.surfaces.get_mut(&pane) {
+                        surface.last_command = Some((command.clone(), exit, ms));
+                    }
+                    self.emit_event(
+                        "command_finished",
+                        Value::Object(vec![
+                            ("pane".to_owned(), Value::Number(pane.0 as f64)),
+                            ("command".to_owned(), Value::String(command.clone())),
+                            ("exit".to_owned(), Value::Number(exit as f64)),
+                            ("duration_ms".to_owned(), Value::Number(ms as f64)),
+                        ]),
+                    );
                     if duration < self.config.notify_on_command_finish_after
                         || !self.config.notify_on_command_finish.wants(self.focused)
                     {
@@ -915,6 +1028,7 @@ impl State {
                     eprintln!("tking: {err}");
                 }
             }
+            self.emit_event("theme_changed", theme_value(&new.theme));
         }
         if old.cursor_style != new.cursor_style || old.cursor_blink != new.cursor_blink {
             for surface in self.surfaces.values_mut() {
@@ -1061,7 +1175,23 @@ impl State {
 
     fn binding_for(&self, event: &winit::event::KeyEvent) -> Option<Action> {
         let key = input::ghostty_key(input::pressed_code(event)?);
-        self.config.action_for(key, input::modifiers(self.mods))
+        let mods = input::modifiers(self.mods);
+        if let Some(action) = self.config.action_for(key, mods) {
+            return Some(action);
+        }
+        let candidate = self
+            .extension_bindings
+            .iter()
+            .find(|binding| !binding.global && binding.key == key && binding.mods == mods)?;
+        if self
+            .config
+            .bindings
+            .iter()
+            .any(|binding| binding.action == candidate.action)
+        {
+            return None;
+        }
+        Some(candidate.action.clone())
     }
 
     fn perform(&mut self, action: Action) {
@@ -1112,6 +1242,8 @@ impl State {
             Action::JumpToPrompt(delta) => self.jump_prompt(delta),
             Action::ReloadConfig => self.reload_config(),
             Action::ToggleQuickTerminal => {}
+            Action::ShowExtensions => self.show_extensions(),
+            Action::Extension(name) => self.toggle_extension(&name),
             Action::Quit => self.quit = true,
         }
     }
@@ -1303,6 +1435,235 @@ impl State {
         }
     }
 
+    fn show_extensions(&mut self) {
+        if self.role == Role::Quick {
+            return;
+        }
+        let url = self.config.extension_catalog.clone();
+        let proxy = self.proxy.clone();
+        std::thread::spawn(move || {
+            let result = extensions::fetch_catalog(&url);
+            let _ = proxy.send_event(UserEvent::Catalog(result));
+        });
+    }
+
+    fn catalog_ready(&mut self, result: Result<tking_core::Catalog, String>) {
+        match result {
+            Ok(catalog) => {
+                self.catalog = Some(catalog);
+                self.extension_manager();
+            }
+            Err(err) => dialog::message(
+                self.hwnd,
+                &self.config.theme,
+                "tking extensions",
+                &format!("Cannot load the extension catalog:\n{err}"),
+            ),
+        }
+    }
+
+    fn extension_manager(&mut self) {
+        loop {
+            let Some(catalog) = self.catalog.clone() else {
+                return;
+            };
+            let Some(root) = extensions::extensions_dir() else {
+                dialog::message(
+                    self.hwnd,
+                    &self.config.theme,
+                    "tking extensions",
+                    "APPDATA is not set.",
+                );
+                return;
+            };
+            let installed = extensions::scan(&root);
+            let tking = Version::current();
+            let rows: Vec<tking_dialog::ListRow> = catalog
+                .extensions
+                .iter()
+                .map(|entry| {
+                    let status = match extensions::status(entry, &installed, tking) {
+                        extensions::Status::NotInstalled => "not installed".to_owned(),
+                        extensions::Status::Installed(version) => format!("installed {version}"),
+                        extensions::Status::UpdateAvailable(old, new) => {
+                            format!("installed {old}, update {new}")
+                        }
+                        extensions::Status::Incompatible => format!(
+                            "incompatible (needs tking {}, API {})",
+                            entry.min_tking, entry.api
+                        ),
+                    };
+                    tking_dialog::ListRow::new(
+                        entry.name.clone(),
+                        format!("{} — {}", entry.id, entry.summary),
+                        status,
+                    )
+                })
+                .collect();
+            let message = if rows.is_empty() {
+                "The catalog has no extensions."
+            } else {
+                "Select an extension, then Install, Remove or Update it."
+            };
+            let result = dialog::extensions_manager(self.hwnd, &self.config.theme, message, rows);
+            let Some(index) = result.row else {
+                return;
+            };
+            let Some(entry) = catalog.extensions.get(index).cloned() else {
+                return;
+            };
+            let spawned = match result.button {
+                0 => self.install_extension(&entry, &installed, false),
+                1 => self.remove_extension(&entry, &installed),
+                2 => self.install_extension(&entry, &installed, true),
+                _ => return,
+            };
+            if spawned {
+                return;
+            }
+        }
+    }
+
+    fn install_extension(
+        &mut self,
+        entry: &tking_core::Entry,
+        installed: &[extensions::Installed],
+        update_only: bool,
+    ) -> bool {
+        match extensions::status(entry, installed, Version::current()) {
+            extensions::Status::Incompatible => {
+                dialog::message(
+                    self.hwnd,
+                    &self.config.theme,
+                    "tking extensions",
+                    &format!(
+                        "{} {} needs tking {} (API {}).",
+                        entry.name, entry.version, entry.min_tking, entry.api
+                    ),
+                );
+                return false;
+            }
+            extensions::Status::NotInstalled if update_only => {
+                dialog::message(
+                    self.hwnd,
+                    &self.config.theme,
+                    "tking extensions",
+                    &format!("{} is not installed.", entry.name),
+                );
+                return false;
+            }
+            extensions::Status::Installed(version) => {
+                let text = if update_only {
+                    format!("{} {version} is up to date.", entry.name)
+                } else {
+                    format!("{} {version} is already installed.", entry.name)
+                };
+                dialog::message(self.hwnd, &self.config.theme, "tking extensions", &text);
+                return false;
+            }
+            extensions::Status::UpdateAvailable(old, new) if !update_only => {
+                dialog::message(
+                    self.hwnd,
+                    &self.config.theme,
+                    "tking extensions",
+                    &format!(
+                        "{} {old} is installed; use Update to get {new}.",
+                        entry.name
+                    ),
+                );
+                return false;
+            }
+            _ => {}
+        }
+        let verb = if update_only { "Update to" } else { "Install" };
+        if !dialog::confirm_extension(self.hwnd, &self.config.theme, entry, verb) {
+            return false;
+        }
+        let Some(root) = extensions::extensions_dir() else {
+            return false;
+        };
+        let temp = extensions::temp_dir().unwrap_or_else(std::env::temp_dir);
+        let entry = entry.clone();
+        let id = entry.id.clone();
+        let proxy = self.proxy.clone();
+        std::thread::spawn(move || {
+            let result = extensions::download_zip(&entry, &temp).and_then(|zip| {
+                let result = extensions::install_zip(&zip, &entry, &root, &temp);
+                let _ = std::fs::remove_file(&zip);
+                result
+            });
+            let _ = proxy.send_event(UserEvent::ExtensionOp(ExtensionOp::Installed {
+                id,
+                result,
+            }));
+        });
+        true
+    }
+
+    fn remove_extension(
+        &mut self,
+        entry: &tking_core::Entry,
+        installed: &[extensions::Installed],
+    ) -> bool {
+        if !matches!(
+            extensions::status(entry, installed, Version::current()),
+            extensions::Status::Installed(_) | extensions::Status::UpdateAvailable(_, _)
+        ) {
+            dialog::message(
+                self.hwnd,
+                &self.config.theme,
+                "tking extensions",
+                &format!("{} is not installed.", entry.name),
+            );
+            return false;
+        }
+        if !dialog::confirm_remove_extension(self.hwnd, &self.config.theme, entry) {
+            return false;
+        }
+        self.close_extension_panes(&entry.id);
+        let Some(root) = extensions::extensions_dir() else {
+            return false;
+        };
+        let id = entry.id.clone();
+        let proxy = self.proxy.clone();
+        std::thread::spawn(move || {
+            let result = extensions::remove(&id, &root);
+            let _ = proxy.send_event(UserEvent::ExtensionOp(ExtensionOp::Removed { id, result }));
+        });
+        true
+    }
+
+    fn extension_op(&mut self, op: ExtensionOp) {
+        match op {
+            ExtensionOp::Installed { id, result } => {
+                if let Err(err) = result {
+                    dialog::message(
+                        self.hwnd,
+                        &self.config.theme,
+                        "tking extensions",
+                        &format!("Could not install `{id}`:\n{err}"),
+                    );
+                }
+            }
+            ExtensionOp::Removed { id, result } => {
+                if let Err(err) = result {
+                    dialog::message(
+                        self.hwnd,
+                        &self.config.theme,
+                        "tking extensions",
+                        &format!("Could not remove `{id}`:\n{err}"),
+                    );
+                }
+            }
+        }
+        if self.catalog.is_some() {
+            self.reload_extensions();
+            self.extension_manager();
+        } else {
+            self.reload_extensions();
+        }
+    }
+
     fn activate_window(&mut self) {
         use windows::Win32::UI::WindowsAndMessaging::{
             SW_RESTORE, SW_SHOW, SetForegroundWindow, ShowWindow,
@@ -1469,9 +1830,520 @@ impl State {
     }
 
     fn close_surface_handle(&mut self, pane: PaneId) {
+        self.emit_event(
+            "pane_closed",
+            Value::Object(vec![("pane".to_owned(), Value::Number(pane.0 as f64))]),
+        );
+        self.bridges.remove(&pane);
+        self.kinds.remove(&pane);
+        self.pending_links.remove(&pane);
         if let Some(mut surface) = self.surfaces.remove(&pane) {
             let _ = surface.pty.kill();
         }
+    }
+
+    fn close_extension_panes(&mut self, id: &str) {
+        let panes: Vec<PaneId> = self
+            .kinds
+            .iter()
+            .filter_map(|(pane, kind)| (kind.extension_id() == Some(id)).then_some(*pane))
+            .collect();
+        for pane in panes {
+            self.close_pane(pane);
+        }
+    }
+
+    fn emit_event(&self, name: &str, params: Value) {
+        for entry in self.bridges.values() {
+            if entry.wants(name) {
+                entry.send_event(name, params.clone());
+            }
+        }
+    }
+
+    fn handle_bridge(
+        &mut self,
+        pane: PaneId,
+        request: bridge::BridgeRequest,
+        reply: mpsc::Sender<Value>,
+    ) {
+        if request.method == "hello" {
+            let outcome = match self.bridges.get_mut(&pane) {
+                Some(entry) => entry.authenticate(&request.params),
+                None => return,
+            };
+            let value = match outcome {
+                Ok(()) => {
+                    let Some(entry) = self.bridges.get(&pane) else {
+                        return;
+                    };
+                    let manifest = entry.manifest();
+                    let surface = entry.surface();
+                    let linked = self
+                        .surfaces
+                        .get(&pane)
+                        .and_then(|surface| surface.linked)
+                        .map(|pane| Value::Number(pane.0 as f64))
+                        .unwrap_or(Value::Null);
+                    let permissions = manifest
+                        .permissions
+                        .iter()
+                        .map(|permission| Value::String(permission.as_str().to_owned()))
+                        .collect();
+                    bridge::reply_value(
+                        request.id,
+                        Value::Object(vec![
+                            (
+                                "api".to_owned(),
+                                Value::Number(f64::from(tking_core::extension::API_VERSION)),
+                            ),
+                            (
+                                "tking".to_owned(),
+                                Value::String(Version::current().to_string()),
+                            ),
+                            (
+                                "extension".to_owned(),
+                                Value::Object(vec![
+                                    ("id".to_owned(), Value::String(manifest.id.clone())),
+                                    (
+                                        "version".to_owned(),
+                                        Value::String(manifest.version.to_string()),
+                                    ),
+                                ]),
+                            ),
+                            (
+                                "surface".to_owned(),
+                                Value::Object(vec![
+                                    ("id".to_owned(), Value::String(surface.id.clone())),
+                                    ("title".to_owned(), Value::String(surface.title.clone())),
+                                ]),
+                            ),
+                            ("pane".to_owned(), Value::Number(pane.0 as f64)),
+                            ("linked".to_owned(), linked),
+                            ("permissions".to_owned(), Value::Array(permissions)),
+                            ("theme".to_owned(), theme_value(&self.config.theme)),
+                        ]),
+                    )
+                }
+                Err(err) => {
+                    let reply = bridge::error_value(Some(request.id), &err);
+                    if err == "bad token" {
+                        if let Some(entry) = self.bridges.remove(&pane) {
+                            entry.close();
+                        }
+                    }
+                    reply
+                }
+            };
+            let _ = reply.send(value);
+            return;
+        }
+        let authorized = match self.bridges.get(&pane) {
+            Some(entry) => entry.authorize(&request.method),
+            None => return,
+        };
+        if let Err(err) = authorized {
+            let _ = reply.send(bridge::error_value(Some(request.id), &err));
+            return;
+        }
+        let result = match request.method.as_str() {
+            "events.subscribe" => self.bridge_subscribe(pane, &request.params),
+            "context.pane" => self.bridge_context_pane(pane, &request.params),
+            "pane.type" => self.bridge_pane_write(pane, &request.params, false),
+            "pane.run" => self.bridge_pane_write(pane, &request.params, true),
+            "pane.keys" => self.bridge_pane_keys(pane, &request.params),
+            "workspace.list" => Ok(self.bridge_workspace_list()),
+            "workspace.open" => self.bridge_workspace_open(pane, &request.params),
+            "workspace.focus" => self.bridge_workspace_focus(&request.params),
+            "workspace.close" => self.bridge_workspace_close(pane, &request.params),
+            "dialog.confirm" => self.bridge_dialog_confirm(&request.params),
+            "dialog.message" => self.bridge_dialog_message(&request.params),
+            "notify" => self.bridge_notify(&request.params),
+            _ => Err(format!("unknown method `{}`", request.method)),
+        };
+        let value = match result {
+            Ok(result) => bridge::reply_value(request.id, result),
+            Err(err) => bridge::error_value(Some(request.id), &err),
+        };
+        let _ = reply.send(value);
+    }
+
+    fn bridge_subscribe(&mut self, pane: PaneId, params: &Value) -> Result<Value, String> {
+        let events = params
+            .get("events")
+            .and_then(Value::as_array)
+            .ok_or_else(|| "`events` must be an array".to_owned())?;
+        let mut names = Vec::new();
+        for item in events {
+            let name = item
+                .as_str()
+                .ok_or_else(|| "`events` entries must be strings".to_owned())?;
+            names.push(name.to_owned());
+        }
+        let Some(entry) = self.bridges.get_mut(&pane) else {
+            return Err("bridge closed".to_owned());
+        };
+        let accepted = entry.set_subscriptions(names)?;
+        Ok(Value::Object(vec![(
+            "subscribed".to_owned(),
+            Value::Array(accepted.into_iter().map(Value::String).collect()),
+        )]))
+    }
+
+    fn bridge_target(&self, extension_pane: PaneId, params: &Value) -> Result<PaneId, String> {
+        if let Some(pane) = bridge::params_pane(params)? {
+            if self.surfaces.contains_key(&pane) {
+                return Ok(pane);
+            }
+            return Err(format!("no pane {}", pane.0));
+        }
+        if let Some(linked) = self
+            .surfaces
+            .get(&extension_pane)
+            .and_then(|surface| surface.linked)
+            && self.surfaces.contains_key(&linked)
+        {
+            return Ok(linked);
+        }
+        let focused = self.workspace.focused_pane();
+        if self.surfaces.contains_key(&focused) {
+            return Ok(focused);
+        }
+        if self.surfaces.contains_key(&extension_pane) {
+            return Ok(extension_pane);
+        }
+        Err("no pane".to_owned())
+    }
+
+    fn bridge_context_pane(
+        &mut self,
+        extension_pane: PaneId,
+        params: &Value,
+    ) -> Result<Value, String> {
+        let pane = self.bridge_target(extension_pane, params)?;
+        let Some(surface) = self.surfaces.get_mut(&pane) else {
+            return Err(format!("no pane {}", pane.0));
+        };
+        let (cols, rows) = surface.session.size().map_err(|err| err.to_string())?;
+        let viewport = surface
+            .session
+            .text()
+            .map_err(|err| err.to_string())?
+            .into_iter()
+            .map(Value::String)
+            .collect();
+        let selection = if surface.session.has_selection() {
+            surface
+                .session
+                .selection_text()
+                .ok()
+                .filter(|text| !text.is_empty())
+                .map(Value::String)
+                .unwrap_or(Value::Null)
+        } else {
+            Value::Null
+        };
+        let cwd = surface
+            .session
+            .working_dir()
+            .map(Value::String)
+            .unwrap_or(Value::Null);
+        let title = surface
+            .session
+            .title()
+            .map(Value::String)
+            .unwrap_or(Value::Null);
+        let last_command = match &surface.last_command {
+            Some((command, exit, duration_ms)) => Value::Object(vec![
+                ("command".to_owned(), Value::String(command.clone())),
+                ("exit".to_owned(), Value::Number(*exit as f64)),
+                ("duration_ms".to_owned(), Value::Number(*duration_ms as f64)),
+            ]),
+            None => Value::Null,
+        };
+        Ok(Value::Object(vec![
+            ("pane".to_owned(), Value::Number(pane.0 as f64)),
+            ("cwd".to_owned(), cwd),
+            ("viewport".to_owned(), Value::Array(viewport)),
+            ("selection".to_owned(), selection),
+            ("title".to_owned(), title),
+            ("cols".to_owned(), Value::Number(f64::from(cols))),
+            ("rows".to_owned(), Value::Number(f64::from(rows))),
+            ("last_command".to_owned(), last_command),
+        ]))
+    }
+
+    fn bridge_pane_write(
+        &mut self,
+        extension_pane: PaneId,
+        params: &Value,
+        run: bool,
+    ) -> Result<Value, String> {
+        let pane = self.bridge_target(extension_pane, params)?;
+        let text = bridge::required_string(params, "text")?;
+        let Some(surface) = self.surfaces.get_mut(&pane) else {
+            return Err(format!("no pane {}", pane.0));
+        };
+        surface
+            .session
+            .write(text.as_bytes())
+            .map_err(|err| err.to_string())?;
+        if run {
+            surface
+                .session
+                .write(b"\r")
+                .map_err(|err| err.to_string())?;
+        }
+        self.refresh();
+        Ok(Value::Object(vec![(
+            "pane".to_owned(),
+            Value::Number(pane.0 as f64),
+        )]))
+    }
+
+    fn bridge_pane_keys(
+        &mut self,
+        extension_pane: PaneId,
+        params: &Value,
+    ) -> Result<Value, String> {
+        let pane = self.bridge_target(extension_pane, params)?;
+        let chords: Vec<String> = match params.get("keys") {
+            Some(Value::String(text)) => vec![text.clone()],
+            Some(Value::Array(items)) => {
+                let mut chords = Vec::new();
+                for item in items {
+                    let chord = item
+                        .as_str()
+                        .ok_or_else(|| "`keys` entries must be strings".to_owned())?;
+                    chords.push(chord.to_owned());
+                }
+                chords
+            }
+            _ => return Err("`keys` must be a string or an array of strings".to_owned()),
+        };
+        let mut bytes = Vec::new();
+        for chord in &chords {
+            bytes.extend(bridge::key_bytes(chord)?);
+        }
+        let Some(surface) = self.surfaces.get_mut(&pane) else {
+            return Err(format!("no pane {}", pane.0));
+        };
+        surface
+            .session
+            .write(&bytes)
+            .map_err(|err| err.to_string())?;
+        self.refresh();
+        Ok(Value::Object(vec![(
+            "pane".to_owned(),
+            Value::Number(pane.0 as f64),
+        )]))
+    }
+
+    fn bridge_workspace_list(&self) -> Value {
+        let active = self.workspace.active_index();
+        let focused = self.workspace.focused_pane();
+        let mut panes = Vec::new();
+        for (tab_index, tab) in self.workspace.tabs().iter().enumerate() {
+            for pane in tab.layout.panes() {
+                let kind = self.kinds.get(&pane).cloned().unwrap_or(SurfaceRef::Shell);
+                let (cwd, title) = match self.surfaces.get(&pane) {
+                    Some(surface) => (
+                        surface
+                            .session
+                            .working_dir()
+                            .map(Value::String)
+                            .unwrap_or(Value::Null),
+                        surface
+                            .session
+                            .title()
+                            .filter(|title| !title.is_empty())
+                            .or_else(|| self.extension_title(&kind))
+                            .map(Value::String)
+                            .unwrap_or(Value::Null),
+                    ),
+                    None => (Value::Null, Value::Null),
+                };
+                panes.push(Value::Object(vec![
+                    ("pane".to_owned(), Value::Number(pane.0 as f64)),
+                    ("tab".to_owned(), Value::Number(tab_index as f64)),
+                    ("active_tab".to_owned(), Value::Bool(tab_index == active)),
+                    ("focused".to_owned(), Value::Bool(pane == focused)),
+                    ("title".to_owned(), title),
+                    ("cwd".to_owned(), cwd),
+                    (
+                        "extension".to_owned(),
+                        kind.extension_id()
+                            .map(|id| Value::String(id.to_owned()))
+                            .unwrap_or(Value::Null),
+                    ),
+                    (
+                        "surface".to_owned(),
+                        kind.surface_id()
+                            .map(|id| Value::String(id.to_owned()))
+                            .unwrap_or(Value::Null),
+                    ),
+                ]));
+            }
+        }
+        Value::Object(vec![
+            ("focused".to_owned(), Value::Number(focused.0 as f64)),
+            ("active_tab".to_owned(), Value::Number(active as f64)),
+            ("panes".to_owned(), Value::Array(panes)),
+        ])
+    }
+
+    fn bridge_workspace_open(
+        &mut self,
+        extension_pane: PaneId,
+        params: &Value,
+    ) -> Result<Value, String> {
+        let cwd = match params.get("cwd") {
+            None | Some(Value::Null) => None,
+            Some(value) => {
+                let text = value
+                    .as_str()
+                    .ok_or_else(|| "`cwd` must be a string".to_owned())?;
+                let path = PathBuf::from(text);
+                if !path.is_dir() {
+                    return Err(format!("`{text}` is not a directory"));
+                }
+                Some(path)
+            }
+        };
+        let kind = match (
+            params.get("extension").and_then(Value::as_str),
+            params.get("surface").and_then(Value::as_str),
+        ) {
+            (Some(id), surface) => {
+                let resolved = self
+                    .installed
+                    .iter()
+                    .find(|item| item.manifest.id == id)
+                    .and_then(|item| item.manifest.surface(surface).map(|s| s.id.clone()));
+                let Some(surface_id) = resolved else {
+                    return Err(format!("extension `{id}` has no matching surface"));
+                };
+                SurfaceRef::Extension {
+                    id: id.to_owned(),
+                    surface: surface_id,
+                }
+            }
+            (None, None) => SurfaceRef::Shell,
+            (None, Some(_)) => return Err("`surface` needs `extension`".to_owned()),
+        };
+        let previous = self.workspace.focused_pane();
+        let Some(pane) = self.workspace.new_split(SplitAxis::Horizontal) else {
+            return Err("cannot split the focused pane".to_owned());
+        };
+        self.kinds.insert(pane, kind);
+        if let Some(cwd) = cwd {
+            self.restore_cwds.insert(pane, cwd.display().to_string());
+        }
+        self.pending_links.insert(pane, previous);
+        self.apply_layout();
+        if !self.surfaces.contains_key(&pane) {
+            self.kinds.remove(&pane);
+            self.pending_links.remove(&pane);
+            return Err("cannot start the new pane".to_owned());
+        }
+        if let Some(entry) = self.bridges.get_mut(&extension_pane) {
+            entry.opened_insert(pane);
+        }
+        self.update_title();
+        self.sync_taskbar();
+        self.refresh();
+        Ok(Value::Object(vec![(
+            "pane".to_owned(),
+            Value::Number(pane.0 as f64),
+        )]))
+    }
+
+    fn bridge_workspace_focus(&mut self, params: &Value) -> Result<Value, String> {
+        let id = bridge::params_pane(params)?.ok_or_else(|| "`pane` is required".to_owned())?;
+        let Some(tab_index) = self
+            .workspace
+            .tabs()
+            .iter()
+            .position(|tab| tab.layout.contains(id))
+        else {
+            return Err(format!("no pane {}", id.0));
+        };
+        if tab_index != self.workspace.active_index() {
+            self.workspace.goto_tab(tab_index + 1);
+        }
+        self.workspace.focus_pane(id);
+        self.update_title();
+        self.sync_taskbar();
+        self.refresh();
+        Ok(Value::Object(vec![(
+            "pane".to_owned(),
+            Value::Number(id.0 as f64),
+        )]))
+    }
+
+    fn bridge_workspace_close(
+        &mut self,
+        extension_pane: PaneId,
+        params: &Value,
+    ) -> Result<Value, String> {
+        let id = bridge::params_pane(params)?.ok_or_else(|| "`pane` is required".to_owned())?;
+        let allowed = self
+            .bridges
+            .get_mut(&extension_pane)
+            .is_some_and(|entry| entry.opened_remove(id));
+        if !allowed {
+            return Err("not opened by this extension".to_owned());
+        }
+        if !self
+            .workspace
+            .tabs()
+            .iter()
+            .any(|tab| tab.layout.contains(id))
+        {
+            return Err(format!("no pane {}", id.0));
+        }
+        self.close_pane(id);
+        Ok(Value::Object(vec![(
+            "pane".to_owned(),
+            Value::Number(id.0 as f64),
+        )]))
+    }
+
+    fn bridge_dialog_confirm(&mut self, params: &Value) -> Result<Value, String> {
+        let title = params
+            .get("title")
+            .and_then(Value::as_str)
+            .unwrap_or("tking extension");
+        let message = bridge::required_string(params, "message")?;
+        let confirmed = dialog::confirm(self.hwnd, &self.config.theme, title, &message);
+        Ok(Value::Object(vec![(
+            "confirmed".to_owned(),
+            Value::Bool(confirmed),
+        )]))
+    }
+
+    fn bridge_dialog_message(&mut self, params: &Value) -> Result<Value, String> {
+        let title = params
+            .get("title")
+            .and_then(Value::as_str)
+            .unwrap_or("tking extension");
+        let message = bridge::required_string(params, "message")?;
+        dialog::message(self.hwnd, &self.config.theme, title, &message);
+        Ok(Value::Object(Vec::new()))
+    }
+
+    fn bridge_notify(&mut self, params: &Value) -> Result<Value, String> {
+        let title = params
+            .get("title")
+            .and_then(Value::as_str)
+            .unwrap_or("tking extension");
+        let body = params
+            .get("body")
+            .or_else(|| params.get("message"))
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        self.notifier.show(title, body);
+        Ok(Value::Object(Vec::new()))
     }
 
     fn shutdown(&mut self) {
@@ -1499,12 +2371,15 @@ impl State {
             .config
             .session_restore
             .then(|| {
-                self.workspace.snapshot(|pane| {
-                    self.surfaces
-                        .get(&pane)
-                        .and_then(|surface| surface.session.working_dir())
-                        .or_else(|| self.restore_cwds.get(&pane).cloned())
-                })
+                self.workspace.snapshot(
+                    |pane| {
+                        self.surfaces
+                            .get(&pane)
+                            .and_then(|surface| surface.session.working_dir())
+                            .or_else(|| self.restore_cwds.get(&pane).cloned())
+                    },
+                    |pane| self.kinds.get(&pane).cloned().unwrap_or(SurfaceRef::Shell),
+                )
             })
             .filter(|snapshot| !snapshot.tabs.is_empty());
         let state = AppState { window, workspace };
@@ -1522,19 +2397,39 @@ impl State {
 
         let system = WinPtySystem;
         let size = PtySize { cols, rows };
-        let mut command = shell_command(&self.config);
-        if let Some(cwd) = self.restore_cwds.remove(&pane) {
-            let path = PathBuf::from(cwd);
-            if path.is_dir() {
-                command.cwd = Some(path);
+        let kind = self.kinds.get(&pane).cloned().unwrap_or(SurfaceRef::Shell);
+        let mut extension = false;
+        let mut pending_bridge = None;
+        let mut command = match &kind {
+            SurfaceRef::Extension { id, surface } => {
+                match self.extension_command(pane, id, surface) {
+                    Some((command, endpoint, manifest, surface)) => {
+                        extension = true;
+                        pending_bridge = Some((endpoint, manifest, surface));
+                        command
+                    }
+                    None => {
+                        self.kinds.insert(pane, SurfaceRef::Shell);
+                        shell_command(&self.config)
+                    }
+                }
             }
-        }
-        if self.config.shell_integration {
-            shell::inject(&mut command);
+            SurfaceRef::Shell => shell_command(&self.config),
+        };
+        if !extension {
+            if let Some(cwd) = self.restore_cwds.remove(&pane) {
+                let path = PathBuf::from(cwd);
+                if path.is_dir() {
+                    command.cwd = Some(path);
+                }
+            }
+            if self.config.shell_integration {
+                shell::inject(&mut command);
+            }
         }
         let mut pty = match system.spawn(&command, size) {
             Ok(pty) => pty,
-            Err(err) if self.config.command.is_none() => {
+            Err(err) if !extension && self.config.command.is_none() => {
                 system.spawn(&fallback_shell(), size).map_err(|_| err)?
             }
             Err(err) => return Err(err.into()),
@@ -1569,6 +2464,8 @@ impl State {
             let _ = proxy.send_event(UserEvent::Exited(pane));
         });
 
+        let linked = self.pending_links.remove(&pane);
+        let kind = self.kinds.get(&pane).cloned().unwrap_or(SurfaceRef::Shell);
         self.surfaces.insert(
             pane,
             Surface {
@@ -1577,9 +2474,185 @@ impl State {
                 exited: false,
                 progress: None,
                 images: 0,
+                kind,
+                linked,
+                last_command: None,
             },
         );
+        if let Some((endpoint, manifest, surface)) = pending_bridge {
+            let proxy = self.proxy.clone();
+            let on_request = move |request: bridge::BridgeRequest, reply: mpsc::Sender<Value>| {
+                let _ = proxy.send_event(UserEvent::Bridge {
+                    pane,
+                    request,
+                    reply,
+                });
+            };
+            let closed_proxy = self.proxy.clone();
+            let on_closed = move || {
+                let _ = closed_proxy.send_event(UserEvent::BridgeClosed(pane));
+            };
+            match bridge::Bridge::start(endpoint, &manifest, &surface, on_request, on_closed) {
+                Ok(handle) => {
+                    self.bridges.insert(pane, handle);
+                }
+                Err(err) => eprintln!("tking: {err}"),
+            }
+        }
         Ok(())
+    }
+
+    fn extension_command(
+        &mut self,
+        pane: PaneId,
+        id: &str,
+        surface_id: &str,
+    ) -> Option<(
+        CommandSpec,
+        bridge::Endpoint,
+        tking_core::Manifest,
+        tking_core::Surface,
+    )> {
+        let item = self
+            .installed
+            .iter()
+            .find(|item| item.manifest.id == id)?
+            .clone();
+        let surface = item.manifest.surface(Some(surface_id))?.clone();
+        let program_path = item.dir.join(&surface.program);
+        if !program_path.is_file() {
+            return None;
+        }
+        let (program, args) = extension_program(&program_path, &surface.args);
+        let mut cwd = self
+            .restore_cwds
+            .remove(&pane)
+            .map(PathBuf::from)
+            .filter(|path| path.is_dir());
+        if cwd.is_none()
+            && let Some(linked) = self.pending_links.get(&pane)
+            && let Some(dir) = self
+                .surfaces
+                .get(linked)
+                .and_then(|surface| surface.session.working_dir())
+        {
+            let path = PathBuf::from(dir);
+            if path.is_dir() {
+                cwd = Some(path);
+            }
+        }
+        if cwd.is_none() {
+            cwd = std::env::var_os("USERPROFILE")
+                .map(PathBuf::from)
+                .filter(|path| path.is_dir());
+        }
+        let endpoint = bridge::Endpoint::new();
+        let mut env = theme_env(&self.config.theme);
+        env.push((
+            "TKING_SURFACE".to_owned(),
+            format!("{}.{}", item.manifest.id, surface.id),
+        ));
+        env.push(("TKING_PANE".to_owned(), pane.0.to_string()));
+        env.push(("TKING_BRIDGE".to_owned(), endpoint.pipe.clone()));
+        env.push(("TKING_BRIDGE_TOKEN".to_owned(), endpoint.token.clone()));
+        Some((
+            CommandSpec {
+                program,
+                args,
+                cwd,
+                env: merged_env(env),
+            },
+            endpoint,
+            item.manifest,
+            surface,
+        ))
+    }
+
+    fn reload_extensions(&mut self) {
+        self.installed = extensions::extensions_dir()
+            .map(|root| extensions::scan(&root))
+            .unwrap_or_default();
+        self.extension_bindings = manifest_bindings(&self.installed);
+    }
+
+    fn extension_title(&self, kind: &SurfaceRef) -> Option<String> {
+        let id = kind.extension_id()?;
+        let surface = kind.surface_id();
+        self.installed
+            .iter()
+            .find(|item| item.manifest.id == id)
+            .and_then(|item| item.manifest.surface(surface))
+            .map(|surface| surface.title.clone())
+            .or_else(|| surface.map(str::to_owned))
+    }
+
+    fn toggle_extension(&mut self, name: &str) {
+        if self.role == Role::Quick {
+            return;
+        }
+        let (id, surface_id) = match tking_core::extension::parse_surface_name(name) {
+            Ok(parts) => parts,
+            Err(err) => {
+                eprintln!("tking: {err}");
+                return;
+            }
+        };
+        let Some(item) = self.installed.iter().find(|item| item.manifest.id == id) else {
+            dialog::message(
+                self.hwnd,
+                &self.config.theme,
+                "tking extensions",
+                &format!("Extension `{id}` is not installed."),
+            );
+            return;
+        };
+        let Some(surface) = item.manifest.surface(surface_id.as_deref()) else {
+            dialog::message(
+                self.hwnd,
+                &self.config.theme,
+                "tking extensions",
+                &format!(
+                    "Extension `{id}` has no surface `{}`.",
+                    surface_id.unwrap_or_default()
+                ),
+            );
+            return;
+        };
+        let target = SurfaceRef::Extension {
+            id: id.clone(),
+            surface: surface.id.clone(),
+        };
+        let tab_panes = self.workspace.active_tab().layout.panes();
+        let matching = tab_panes
+            .iter()
+            .copied()
+            .find(|pane| self.kinds.get(pane) == Some(&target));
+        if let Some(pane) = matching {
+            let focused = self.workspace.focused_pane();
+            if focused == pane {
+                if let Some(linked) = self.surfaces.get(&pane).and_then(|surface| surface.linked)
+                    && tab_panes.contains(&linked)
+                    && self.workspace.focus_pane(linked)
+                {
+                    self.update_title();
+                    self.sync_taskbar();
+                    self.refresh();
+                }
+            } else if self.workspace.focus_pane(pane) {
+                self.update_title();
+                self.sync_taskbar();
+                self.refresh();
+            }
+            return;
+        }
+        let previous = self.workspace.focused_pane();
+        let Some(pane) = self.workspace.new_split(SplitAxis::Horizontal) else {
+            return;
+        };
+        self.kinds.insert(pane, target);
+        self.pending_links.insert(pane, previous);
+        self.apply_layout();
+        self.refresh();
     }
 
     fn split_area(&self) -> (Rect, u32, u32) {
@@ -1644,6 +2717,27 @@ impl State {
     fn refresh(&mut self) {
         self.dirty = true;
         self.window.request_redraw();
+        self.notify_focus();
+    }
+
+    fn notify_focus(&mut self) {
+        let focused = self.workspace.focused_pane();
+        if self.last_focus == Some(focused) {
+            return;
+        }
+        let Some(previous) = self.last_focus.replace(focused) else {
+            return;
+        };
+        if previous == focused {
+            return;
+        }
+        self.emit_event(
+            "focus_changed",
+            Value::Object(vec![
+                ("pane".to_owned(), Value::Number(focused.0 as f64)),
+                ("previous".to_owned(), Value::Number(previous.0 as f64)),
+            ]),
+        );
     }
 
     fn paste_from_clipboard(&mut self) {
@@ -2267,6 +3361,7 @@ impl State {
         let mut title = surface
             .and_then(|surface| surface.session.title())
             .filter(|title| !title.is_empty() && !names_the_shell(title))
+            .or_else(|| surface.and_then(|surface| self.extension_title(&surface.kind)))
             .or_else(|| {
                 surface
                     .and_then(|surface| surface.session.working_dir())
@@ -2305,6 +3400,117 @@ impl State {
         self.window.set_title(&title);
         self.title = Some(title);
     }
+}
+
+/// The program and arguments for an extension surface; PowerShell scripts
+/// run through `powershell.exe -File`.
+fn extension_program(path: &Path, args: &[String]) -> (String, Vec<String>) {
+    let extension = path
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .map(|ext| ext.to_ascii_lowercase());
+    match extension.as_deref() {
+        Some("ps1") => {
+            let mut all = vec![
+                "-NoProfile".to_owned(),
+                "-ExecutionPolicy".to_owned(),
+                "Bypass".to_owned(),
+                "-File".to_owned(),
+                path.display().to_string(),
+            ];
+            all.extend(args.iter().cloned());
+            ("powershell.exe".to_owned(), all)
+        }
+        Some("cmd") | Some("bat") => {
+            let mut all = vec!["/C".to_owned(), path.display().to_string()];
+            all.extend(args.iter().cloned());
+            ("cmd.exe".to_owned(), all)
+        }
+        _ => (path.display().to_string(), args.to_vec()),
+    }
+}
+
+fn color_hex(rgb: Rgb) -> String {
+    format!("#{:02x}{:02x}{:02x}", rgb.r, rgb.g, rgb.b)
+}
+
+fn theme_env(theme: &tking_core::Theme) -> Vec<(String, String)> {
+    let mut env = vec![
+        (
+            "TKING_THEME_BACKGROUND".to_owned(),
+            color_hex(theme.background),
+        ),
+        (
+            "TKING_THEME_FOREGROUND".to_owned(),
+            color_hex(theme.foreground),
+        ),
+        ("TKING_THEME_CURSOR".to_owned(), color_hex(theme.cursor)),
+        (
+            "TKING_THEME_SELECTION_BACKGROUND".to_owned(),
+            color_hex(theme.selection_background),
+        ),
+        (
+            "TKING_THEME_SELECTION_FOREGROUND".to_owned(),
+            color_hex(theme.selection_foreground),
+        ),
+    ];
+    for (index, color) in theme.ansi.iter().enumerate() {
+        env.push((format!("TKING_THEME_ANSI_{index}"), color_hex(*color)));
+    }
+    env
+}
+
+fn theme_value(theme: &tking_core::Theme) -> Value {
+    Value::Object(
+        theme_env(theme)
+            .into_iter()
+            .map(|(key, value)| (key, Value::String(value)))
+            .collect(),
+    )
+}
+
+/// The parent environment plus `extra`, replacing keys case-insensitively.
+fn merged_env(extra: Vec<(String, String)>) -> Vec<(String, String)> {
+    let mut env: Vec<(String, String)> = std::env::vars_os()
+        .map(|(key, value)| {
+            (
+                key.to_string_lossy().into_owned(),
+                value.to_string_lossy().into_owned(),
+            )
+        })
+        .collect();
+    for (key, value) in extra {
+        env.retain(|(existing, _)| !existing.eq_ignore_ascii_case(&key));
+        env.push((key, value));
+    }
+    env
+}
+
+fn manifest_bindings(installed: &[extensions::Installed]) -> Vec<Binding> {
+    let mut bindings: Vec<Binding> = Vec::new();
+    for item in installed {
+        for surface in &item.manifest.surfaces {
+            let Some(chord) = &surface.default_keybind else {
+                continue;
+            };
+            let Ok((mods, key)) = tking_core::config::parse_trigger(chord) else {
+                continue;
+            };
+            if bindings
+                .iter()
+                .any(|binding| binding.key == key && binding.mods == mods)
+            {
+                continue;
+            }
+            bindings.push(Binding {
+                mods,
+                key,
+                action: Action::Extension(format!("{}.{}", item.manifest.id, surface.id)),
+                global: false,
+            });
+        }
+    }
+    bindings
 }
 
 /// The find bar's data for one frame, owned so the frame can borrow it.

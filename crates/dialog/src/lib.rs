@@ -183,6 +183,234 @@ impl<'a> Dialog<'a> {
     }
 }
 
+/// One row of a [`ListDialog`]: a title, a subtitle and a right-aligned status.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ListRow {
+    pub title: String,
+    pub subtitle: String,
+    pub status: String,
+}
+
+impl ListRow {
+    pub fn new(
+        title: impl Into<String>,
+        subtitle: impl Into<String>,
+        status: impl Into<String>,
+    ) -> ListRow {
+        ListRow {
+            title: title.into(),
+            subtitle: subtitle.into(),
+            status: status.into(),
+        }
+    }
+}
+
+/// The chosen button and the selected row of a [`ListDialog`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ListResult {
+    pub button: usize,
+    pub row: Option<usize>,
+}
+
+/// Selection and scroll window shared by the list dialog's drawing and keys.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ListView {
+    len: usize,
+    visible: usize,
+    selected: Option<usize>,
+    offset: usize,
+}
+
+impl ListView {
+    pub fn new(len: usize, visible: usize) -> ListView {
+        let visible = visible.max(1);
+        ListView {
+            len,
+            visible,
+            selected: (len > 0).then_some(0),
+            offset: 0,
+        }
+    }
+
+    pub fn len(&self) -> usize {
+        self.len
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+
+    pub fn visible(&self) -> usize {
+        self.visible
+    }
+
+    pub fn offset(&self) -> usize {
+        self.offset
+    }
+
+    pub fn selected(&self) -> Option<usize> {
+        self.selected
+    }
+
+    pub fn max_offset(&self) -> usize {
+        self.len.saturating_sub(self.visible)
+    }
+
+    pub fn range(&self) -> std::ops::Range<usize> {
+        let end = (self.offset + self.visible).min(self.len);
+        self.offset..end
+    }
+
+    pub fn row_at(&self, slot: usize) -> Option<usize> {
+        if slot >= self.visible {
+            return None;
+        }
+        let index = self.offset + slot;
+        (index < self.len).then_some(index)
+    }
+
+    pub fn select(&mut self, index: usize) {
+        if index < self.len {
+            self.selected = Some(index);
+            self.follow();
+        }
+    }
+
+    pub fn move_by(&mut self, delta: isize) {
+        if self.len == 0 {
+            return;
+        }
+        let current = self.selected.unwrap_or(0) as isize;
+        let next = (current + delta).clamp(0, self.len as isize - 1) as usize;
+        self.selected = Some(next);
+        self.follow();
+    }
+
+    pub fn page(&mut self, direction: isize) {
+        self.move_by(direction * self.visible as isize);
+    }
+
+    pub fn home(&mut self) {
+        if self.len > 0 {
+            self.select(0);
+        }
+    }
+
+    pub fn end(&mut self) {
+        if self.len > 0 {
+            self.select(self.len - 1);
+        }
+    }
+
+    pub fn scroll_by(&mut self, delta: isize) {
+        let max = self.max_offset() as isize;
+        self.offset = (self.offset as isize + delta).clamp(0, max) as usize;
+    }
+
+    fn follow(&mut self) {
+        let Some(selected) = self.selected else {
+            return;
+        };
+        if selected < self.offset {
+            self.offset = selected;
+        } else if selected >= self.offset + self.visible {
+            self.offset = selected + 1 - self.visible;
+        }
+        self.offset = self.offset.min(self.max_offset());
+    }
+}
+
+/// A modal list dialog: message text, scrollable rows and a button row.
+pub struct ListDialog<'a> {
+    title: &'a str,
+    message: &'a str,
+    rows: Vec<ListRow>,
+    theme: &'a Theme,
+    buttons: Vec<Button>,
+    default: usize,
+    cancel: Option<usize>,
+    owner: Option<isize>,
+}
+
+impl<'a> ListDialog<'a> {
+    pub fn new(
+        title: &'a str,
+        message: &'a str,
+        rows: Vec<ListRow>,
+        theme: &'a Theme,
+    ) -> ListDialog<'a> {
+        ListDialog {
+            title,
+            message,
+            rows,
+            theme,
+            buttons: Vec::new(),
+            default: 0,
+            cancel: None,
+            owner: None,
+        }
+    }
+
+    pub fn button(mut self, label: &str, role: Role) -> ListDialog<'a> {
+        self.buttons.push(Button {
+            label: label.to_owned(),
+            role,
+        });
+        self
+    }
+
+    pub fn default_button(mut self, index: usize) -> ListDialog<'a> {
+        self.default = index;
+        self
+    }
+
+    pub fn cancel_button(mut self, index: usize) -> ListDialog<'a> {
+        self.cancel = Some(index);
+        self
+    }
+
+    pub fn owner(mut self, hwnd: isize) -> ListDialog<'a> {
+        self.owner = Some(hwnd);
+        self
+    }
+
+    /// Show the dialog and return the chosen button and selected row.
+    pub fn show(mut self) -> ListResult {
+        if self.buttons.is_empty() {
+            self.buttons.push(Button {
+                label: "Close".to_owned(),
+                role: Role::Primary,
+            });
+        }
+        if self.default >= self.buttons.len() {
+            self.default = 0;
+        }
+        let cancel = self
+            .cancel
+            .filter(|&index| index < self.buttons.len())
+            .unwrap_or(self.default);
+        #[cfg(windows)]
+        {
+            windows_impl::show_list(&self, cancel)
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = cancel;
+            eprintln!("tking: {}: {}", self.title, self.message);
+            for (index, row) in self.rows.iter().enumerate() {
+                eprintln!(
+                    "  {index}. {} — {} [{}]",
+                    row.title, row.subtitle, row.status
+                );
+            }
+            ListResult {
+                button: self.default,
+                row: (!self.rows.is_empty()).then_some(0),
+            }
+        }
+    }
+}
+
 #[cfg(windows)]
 mod windows_impl {
     use std::cell::Cell;
@@ -217,8 +445,8 @@ mod windows_impl {
     };
     use windows::Win32::UI::Input::KeyboardAndMouse::{
         EnableWindow, GetKeyState, ReleaseCapture, SetCapture, SetFocus, TME_LEAVE,
-        TRACKMOUSEEVENT, TrackMouseEvent, VK_ESCAPE, VK_LEFT, VK_RETURN, VK_RIGHT, VK_SHIFT,
-        VK_SPACE, VK_TAB,
+        TRACKMOUSEEVENT, TrackMouseEvent, VK_DOWN, VK_END, VK_ESCAPE, VK_HOME, VK_LEFT, VK_NEXT,
+        VK_PRIOR, VK_RETURN, VK_RIGHT, VK_SHIFT, VK_SPACE, VK_TAB, VK_UP,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
         CREATESTRUCTW, CS_HREDRAW, CS_VREDRAW, CreateWindowExW, DefWindowProcW, DestroyWindow,
@@ -227,14 +455,15 @@ mod windows_impl {
         PostQuitMessage, RegisterClassExW, SW_SHOW, SendMessageW, SetForegroundWindow,
         SetWindowLongPtrW, SetWindowTextW, ShowWindow, TranslateMessage, WINDOW_EX_STYLE, WM_CLOSE,
         WM_DESTROY, WM_ERASEBKGND, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
-        WM_NCCREATE, WM_NCDESTROY, WM_NCLBUTTONDOWN, WM_PAINT, WNDCLASSEXW, WS_EX_TOOLWINDOW,
-        WS_POPUP, WS_SYSMENU,
+        WM_MOUSEWHEEL, WM_NCCREATE, WM_NCDESTROY, WM_NCLBUTTONDOWN, WM_PAINT, WNDCLASSEXW,
+        WS_EX_TOOLWINDOW, WS_POPUP, WS_SYSMENU,
     };
     use windows::core::{PCWSTR, w};
 
-    use super::{Button, Color, Dialog, Role, Theme};
+    use super::{Button, Color, Dialog, ListDialog, ListResult, ListRow, ListView, Role, Theme};
 
     const CLASS_NAME: PCWSTR = w!("TkingDialogWindow");
+    const LIST_CLASS_NAME: PCWSTR = w!("TkingListDialogWindow");
     /// `WM_MOUSELEAVE`, missing from the crate's constant list.
     const WM_MOUSELEAVE: u32 = 0x02A3;
     /// The Windows close-button red, matching the app's header.
@@ -258,6 +487,12 @@ mod windows_impl {
     const TITLE_PX: f32 = 13.0;
     const BODY_PX: f32 = 14.0;
     const BUTTON_PX: f32 = 13.0;
+    const LIST_WIDTH: i32 = 600;
+    const LIST_MAX_ROWS: usize = 8;
+    const ROW_HEIGHT: i32 = 46;
+    const ROW_GAP: i32 = 4;
+    const ROW_SIDE: i32 = 12;
+    const LIST_RADIUS: i32 = 4;
 
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     enum Hit {
@@ -270,6 +505,8 @@ mod windows_impl {
         title: HFONT,
         body: HFONT,
         button: HFONT,
+        row: HFONT,
+        small: HFONT,
     }
 
     impl Fonts {
@@ -297,6 +534,8 @@ mod windows_impl {
                 title: create(TITLE_PX, FW_SEMIBOLD.0, w!("Cascadia Mono")),
                 body: create(BODY_PX, FW_NORMAL.0, w!("Segoe UI")),
                 button: create(BUTTON_PX, FW_SEMIBOLD.0, w!("Segoe UI")),
+                row: create(13.5, FW_SEMIBOLD.0, w!("Segoe UI")),
+                small: create(12.0, FW_NORMAL.0, w!("Segoe UI")),
             }
         }
     }
@@ -307,6 +546,8 @@ mod windows_impl {
                 let _ = DeleteObject(HGDIOBJ::from(self.title));
                 let _ = DeleteObject(HGDIOBJ::from(self.body));
                 let _ = DeleteObject(HGDIOBJ::from(self.button));
+                let _ = DeleteObject(HGDIOBJ::from(self.row));
+                let _ = DeleteObject(HGDIOBJ::from(self.small));
             }
         }
     }
@@ -1232,11 +1473,812 @@ mod windows_impl {
             let _ = DeleteObject(HGDIOBJ::from(pen));
         }
     }
+
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    enum ListHit {
+        None,
+        Close,
+        Button(usize),
+        Row(usize),
+    }
+
+    struct ListLayout {
+        scale: f32,
+        width: i32,
+        height: i32,
+        header: i32,
+        side: i32,
+        close: RECT,
+        body_top: i32,
+        line_height: i32,
+        lines: Vec<Vec<u16>>,
+        row_rects: Vec<RECT>,
+        scrollbar_track: Option<RECT>,
+        buttons: Vec<ButtonLayout>,
+        radius: i32,
+        row_radius: i32,
+        focus_gap: i32,
+        focus_width: i32,
+        row_side: i32,
+    }
+
+    impl ListLayout {
+        fn new(dialog: &ListDialog<'_>, fonts: &Fonts, hdc: HDC, scale: f32) -> ListLayout {
+            let px = |logical: f32| (logical * scale).round().max(0.0) as i32;
+            let header = px(HEADER as f32);
+            let side = px(SIDE as f32);
+            let body_top_gap = px(BODY_TOP as f32);
+            let body_gap = px(BODY_GAP as f32);
+            let bottom = px(BOTTOM as f32);
+            let button_height = px(BUTTON_HEIGHT as f32);
+            let button_gap = px(BUTTON_GAP as f32);
+            let button_pad = px(BUTTON_PAD as f32);
+            let button_min = px(BUTTON_MIN as f32);
+
+            let old = unsafe { SelectObject(hdc, fonts.button) };
+            let mut labels = Vec::with_capacity(dialog.buttons.len());
+            let mut widths = Vec::with_capacity(dialog.buttons.len());
+            for button in &dialog.buttons {
+                let label: Vec<u16> = button.label.encode_utf16().collect();
+                let mut size = SIZE::default();
+                if !label.is_empty() {
+                    unsafe {
+                        let _ = GetTextExtentPoint32W(hdc, &label, &mut size);
+                    }
+                }
+                widths.push((size.cx + button_pad * 2).max(button_min));
+                labels.push(label);
+            }
+            let gaps = button_gap * dialog.buttons.len().saturating_sub(1) as i32;
+            let row_width: i32 = widths.iter().sum::<i32>() + gaps;
+            let width = px(LIST_WIDTH as f32).max(row_width + side * 2);
+
+            unsafe {
+                SelectObject(hdc, fonts.body);
+            }
+            let mut tm: TEXTMETRICW = unsafe { std::mem::zeroed() };
+            unsafe {
+                let _ = GetTextMetricsW(hdc, &mut tm);
+            }
+            let line_height = tm.tmHeight + px(6.0);
+            let lines: Vec<Vec<u16>> = if dialog.message.is_empty() {
+                Vec::new()
+            } else {
+                wrap(hdc, dialog.message, width - side * 2)
+                    .into_iter()
+                    .map(|line| line.encode_utf16().collect())
+                    .collect()
+            };
+            let body_height = lines.len() as i32 * line_height;
+            let visible = dialog.rows.len().min(LIST_MAX_ROWS);
+            let row_height = px(ROW_HEIGHT as f32);
+            let row_gap = px(ROW_GAP as f32);
+            let list_height = if visible == 0 {
+                0
+            } else {
+                visible as i32 * row_height + (visible as i32 - 1) * row_gap
+            };
+            let message_gap = if lines.is_empty() || list_height == 0 {
+                0
+            } else {
+                body_gap
+            };
+            let body_top = header + body_top_gap;
+            let list_top = body_top + body_height + message_gap;
+            let height = list_top + list_height + body_gap + button_height + bottom;
+
+            let mut x = width - side - row_width;
+            let y = height - bottom - button_height;
+            let buttons = labels
+                .into_iter()
+                .zip(widths)
+                .map(|(label, w)| {
+                    let rect = RECT {
+                        left: x,
+                        top: y,
+                        right: x + w,
+                        bottom: y + button_height,
+                    };
+                    x += w + button_gap;
+                    ButtonLayout { rect, label }
+                })
+                .collect();
+
+            let scrollbar = dialog.rows.len() > visible && visible > 0;
+            let list_right = if scrollbar {
+                width - side - px(10.0)
+            } else {
+                width - side
+            };
+            let row_rects: Vec<RECT> = (0..visible)
+                .map(|slot| {
+                    let top = list_top + slot as i32 * (row_height + row_gap);
+                    RECT {
+                        left: side,
+                        top,
+                        right: list_right,
+                        bottom: top + row_height,
+                    }
+                })
+                .collect();
+            let scrollbar_track = scrollbar.then(|| {
+                let track_width = px(4.0).max(1);
+                RECT {
+                    left: width - side - track_width,
+                    top: list_top,
+                    right: width - side,
+                    bottom: list_top + list_height,
+                }
+            });
+            unsafe {
+                SelectObject(hdc, old);
+            }
+
+            ListLayout {
+                scale,
+                width,
+                height,
+                header,
+                side,
+                close: RECT {
+                    left: width - px(CAPTION as f32),
+                    top: 0,
+                    right: width,
+                    bottom: header,
+                },
+                body_top,
+                line_height,
+                lines,
+                row_rects,
+                scrollbar_track,
+                buttons,
+                radius: px(RADIUS as f32),
+                row_radius: px(LIST_RADIUS as f32),
+                focus_gap: px(2.0),
+                focus_width: (1.5 * scale).round().max(1.0) as i32,
+                row_side: px(ROW_SIDE as f32),
+            }
+        }
+    }
+
+    struct ListState {
+        title: Vec<u16>,
+        theme: Theme,
+        rows: Vec<ListRow>,
+        buttons: Vec<Button>,
+        layout: ListLayout,
+        fonts: Fonts,
+        view: ListView,
+        hover: ListHit,
+        pressed: Option<usize>,
+        focused: usize,
+        focus_visible: bool,
+        default: usize,
+        cancel: usize,
+        tracking: bool,
+        result: Rc<Cell<Option<ListResult>>>,
+    }
+
+    impl ListState {
+        fn hit(&self, x: i32, y: i32) -> ListHit {
+            if contains(&self.layout.close, x, y) {
+                return ListHit::Close;
+            }
+            for (index, button) in self.layout.buttons.iter().enumerate() {
+                if contains(&button.rect, x, y) {
+                    return ListHit::Button(index);
+                }
+            }
+            for (slot, rect) in self.layout.row_rects.iter().enumerate() {
+                if contains(rect, x, y)
+                    && let Some(row) = self.view.row_at(slot)
+                {
+                    return ListHit::Row(row);
+                }
+            }
+            ListHit::None
+        }
+    }
+
+    fn ellipsize(hdc: HDC, text: &str, max_width: i32) -> String {
+        if text.is_empty() || measure(hdc, text) <= max_width {
+            return text.to_owned();
+        }
+        let mut out = String::new();
+        for ch in text.chars() {
+            let candidate = format!("{out}{ch}…");
+            if measure(hdc, &candidate) > max_width {
+                break;
+            }
+            out.push(ch);
+        }
+        out.push('…');
+        out
+    }
+
+    fn ensure_list_class() {
+        static INIT: Once = Once::new();
+        INIT.call_once(|| {
+            // SAFETY: runs once per process before any list dialog exists.
+            unsafe {
+                let cursor = LoadCursorW(HINSTANCE::default(), IDC_ARROW).unwrap_or_default();
+                let class = WNDCLASSEXW {
+                    cbSize: size_of::<WNDCLASSEXW>() as u32,
+                    style: CS_HREDRAW | CS_VREDRAW,
+                    lpfnWndProc: Some(list_wndproc),
+                    hInstance: GetModuleHandleW(PCWSTR::null())
+                        .map(|module| HINSTANCE(module.0))
+                        .unwrap_or_default(),
+                    hCursor: cursor,
+                    lpszClassName: LIST_CLASS_NAME,
+                    ..Default::default()
+                };
+                let _ = RegisterClassExW(&class);
+            }
+        });
+    }
+
+    pub fn show_list(dialog: &ListDialog<'_>, cancel: usize) -> ListResult {
+        let fallback = ListResult {
+            button: dialog.default,
+            row: (!dialog.rows.is_empty()).then_some(0),
+        };
+        let result = Rc::new(Cell::new(None));
+        // SAFETY: every Win32 handle and pointer below is used only while it
+        // is alive; the window state is freed on WM_NCDESTROY.
+        unsafe {
+            ensure_class();
+            ensure_list_class();
+            let module = GetModuleHandleW(PCWSTR::null()).unwrap_or_default();
+            let hinstance = HINSTANCE(module.0);
+            let owner = dialog
+                .owner
+                .map(|hwnd| HWND(hwnd as *mut c_void))
+                .filter(|hwnd| IsWindow(*hwnd).as_bool());
+            let dpi = match owner {
+                Some(hwnd) => GetDpiForWindow(hwnd),
+                None => GetDpiForSystem(),
+            };
+            let dpi = if dpi == 0 { 96 } else { dpi };
+            let scale = dpi as f32 / 96.0;
+
+            let screen = GetDC(HWND::default());
+            let fonts = Fonts::new(scale);
+            let layout = ListLayout::new(dialog, &fonts, screen, scale);
+            let _ = ReleaseDC(HWND::default(), screen);
+
+            let view = ListView::new(dialog.rows.len(), dialog.rows.len().min(LIST_MAX_ROWS));
+            let state = Box::new(ListState {
+                title: dialog.title.encode_utf16().collect(),
+                theme: dialog.theme.clone(),
+                rows: dialog.rows.clone(),
+                buttons: dialog.buttons.clone(),
+                layout,
+                fonts,
+                view,
+                hover: ListHit::None,
+                pressed: None,
+                focused: dialog.default,
+                focus_visible: false,
+                default: dialog.default,
+                cancel,
+                tracking: false,
+                result: result.clone(),
+            });
+            let width = state.layout.width;
+            let height = state.layout.height;
+            let title = wide(dialog.title);
+            let (x, y) = placement(owner, width, height);
+            let state = Box::into_raw(state);
+            let ex_style = if owner.is_none() {
+                WS_EX_TOOLWINDOW
+            } else {
+                WINDOW_EX_STYLE(0)
+            };
+            let created = CreateWindowExW(
+                ex_style,
+                LIST_CLASS_NAME,
+                PCWSTR(title.as_ptr()),
+                WS_POPUP | WS_SYSMENU,
+                x,
+                y,
+                width,
+                height,
+                owner.unwrap_or_default(),
+                HMENU::default(),
+                hinstance,
+                Some(state as *const c_void),
+            );
+            let hwnd = match created {
+                Ok(hwnd) => hwnd,
+                Err(_) => {
+                    drop(Box::from_raw(state));
+                    return fallback;
+                }
+            };
+            let _ = SetWindowTextW(hwnd, PCWSTR(title.as_ptr()));
+            style_window(hwnd, dialog.theme);
+            if let Some(owner) = owner {
+                let _ = EnableWindow(owner, BOOL(0));
+            }
+            let _ = ShowWindow(hwnd, SW_SHOW);
+            let _ = UpdateWindow(hwnd);
+            let _ = SetForegroundWindow(hwnd);
+            let _ = SetFocus(hwnd);
+
+            let mut msg = MSG::default();
+            loop {
+                let got = GetMessageW(&mut msg, HWND::default(), 0, 0);
+                if got.0 <= 0 {
+                    break;
+                }
+                let _ = TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
+
+            if let Some(owner) = owner
+                && IsWindow(owner).as_bool()
+            {
+                let _ = EnableWindow(owner, BOOL(1));
+                let _ = SetForegroundWindow(owner);
+            }
+            result.get().unwrap_or(fallback)
+        }
+    }
+
+    unsafe extern "system" fn list_wndproc(
+        hwnd: HWND,
+        msg: u32,
+        wparam: WPARAM,
+        lparam: LPARAM,
+    ) -> LRESULT {
+        if msg == WM_NCCREATE {
+            // SAFETY: `lparam` is the CREATESTRUCTW of this WM_NCCREATE and
+            // `lpCreateParams` is the boxed ListState from `show_list`.
+            unsafe {
+                let create = lparam.0 as *const CREATESTRUCTW;
+                if !create.is_null() {
+                    let state = (*create).lpCreateParams as isize;
+                    SetWindowLongPtrW(hwnd, GWLP_USERDATA, state);
+                }
+            }
+            return LRESULT(1);
+        }
+        // SAFETY: the pointer was stored in WM_NCCREATE and is cleared on
+        // WM_NCDESTROY before the box is freed.
+        let pointer = unsafe { GetWindowLongPtrW(hwnd, GWLP_USERDATA) } as *mut ListState;
+        if pointer.is_null() {
+            return unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) };
+        }
+        let state = unsafe { &mut *pointer };
+        match msg {
+            WM_PAINT => {
+                paint_list(hwnd, state);
+                LRESULT(0)
+            }
+            WM_ERASEBKGND => LRESULT(1),
+            WM_MOUSEMOVE => {
+                let x = (lparam.0 & 0xffff) as i16 as i32;
+                let y = ((lparam.0 >> 16) & 0xffff) as i16 as i32;
+                let hit = state.hit(x, y);
+                if hit != state.hover {
+                    state.hover = hit;
+                    invalidate(hwnd);
+                }
+                if !state.tracking {
+                    state.tracking = true;
+                    let mut track = TRACKMOUSEEVENT {
+                        cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
+                        dwFlags: TME_LEAVE,
+                        hwndTrack: hwnd,
+                        dwHoverTime: 0,
+                    };
+                    // SAFETY: `track` is a live TRACKMOUSEEVENT for the call.
+                    let _ = unsafe { TrackMouseEvent(&mut track) };
+                }
+                LRESULT(0)
+            }
+            WM_MOUSELEAVE => {
+                state.tracking = false;
+                if state.hover != ListHit::None {
+                    state.hover = ListHit::None;
+                    invalidate(hwnd);
+                }
+                LRESULT(0)
+            }
+            WM_LBUTTONDOWN => {
+                let x = (lparam.0 & 0xffff) as i16 as i32;
+                let y = ((lparam.0 >> 16) & 0xffff) as i16 as i32;
+                match state.hit(x, y) {
+                    ListHit::Close => return finish_list(hwnd, state, state.cancel),
+                    ListHit::Button(index) => {
+                        state.pressed = Some(index);
+                        state.focused = index;
+                        // SAFETY: `hwnd` is the live list dialog window.
+                        unsafe {
+                            SetCapture(hwnd);
+                        }
+                        invalidate(hwnd);
+                    }
+                    ListHit::Row(row) => {
+                        state.view.select(row);
+                        state.hover = ListHit::Row(row);
+                        invalidate(hwnd);
+                    }
+                    ListHit::None => {
+                        if y < state.layout.header {
+                            // Drag the frameless window from its caption strip.
+                            // SAFETY: `hwnd` is the live list dialog window.
+                            unsafe {
+                                let _ = ReleaseCapture();
+                                SendMessageW(
+                                    hwnd,
+                                    WM_NCLBUTTONDOWN,
+                                    WPARAM(HTCAPTION as usize),
+                                    LPARAM(0),
+                                );
+                            }
+                        }
+                    }
+                }
+                LRESULT(0)
+            }
+            WM_LBUTTONUP => {
+                if let Some(index) = state.pressed.take() {
+                    // SAFETY: the capture was taken on WM_LBUTTONDOWN.
+                    unsafe {
+                        let _ = ReleaseCapture();
+                    }
+                    let x = (lparam.0 & 0xffff) as i16 as i32;
+                    let y = ((lparam.0 >> 16) & 0xffff) as i16 as i32;
+                    if state.hit(x, y) == ListHit::Button(index) {
+                        return finish_list(hwnd, state, index);
+                    }
+                    invalidate(hwnd);
+                }
+                LRESULT(0)
+            }
+            WM_MOUSEWHEEL => {
+                let delta = ((wparam.0 >> 16) & 0xffff) as i16 as i32;
+                let steps = -(delta / 120) as isize;
+                if steps != 0 {
+                    state.view.scroll_by(steps);
+                    state.hover = ListHit::None;
+                    invalidate(hwnd);
+                }
+                LRESULT(0)
+            }
+            WM_KEYDOWN => {
+                let key = wparam.0 as u16;
+                let mut changed = true;
+                match key {
+                    k if k == VK_UP.0 => state.view.move_by(-1),
+                    k if k == VK_DOWN.0 => state.view.move_by(1),
+                    k if k == VK_HOME.0 => state.view.home(),
+                    k if k == VK_END.0 => state.view.end(),
+                    k if k == VK_PRIOR.0 => state.view.page(-1),
+                    k if k == VK_NEXT.0 => state.view.page(1),
+                    k if k == VK_RETURN.0 => return finish_list(hwnd, state, state.default),
+                    k if k == VK_ESCAPE.0 => return finish_list(hwnd, state, state.cancel),
+                    k if k == VK_SPACE.0 => return finish_list(hwnd, state, state.focused),
+                    k if k == VK_TAB.0 || k == VK_RIGHT.0 || k == VK_LEFT.0 => {
+                        let count = state.buttons.len();
+                        if count > 1 {
+                            let backwards = k == VK_LEFT.0
+                                || (k == VK_TAB.0
+                                    && (unsafe { GetKeyState(VK_SHIFT.0 as i32) } as u16 & 0x8000)
+                                        != 0);
+                            state.focused = if backwards {
+                                (state.focused + count - 1) % count
+                            } else {
+                                (state.focused + 1) % count
+                            };
+                            state.focus_visible = true;
+                        }
+                    }
+                    _ => changed = false,
+                }
+                if changed {
+                    invalidate(hwnd);
+                }
+                LRESULT(0)
+            }
+            WM_CLOSE => finish_list(hwnd, state, state.cancel),
+            WM_DESTROY => {
+                // SAFETY: ends the modal loop in `show_list`.
+                unsafe {
+                    PostQuitMessage(0);
+                }
+                LRESULT(0)
+            }
+            WM_NCDESTROY => {
+                // SAFETY: the pointer came from Box::into_raw in `show_list`
+                // and is released exactly once here.
+                unsafe {
+                    SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
+                    if !pointer.is_null() {
+                        drop(Box::from_raw(pointer));
+                    }
+                }
+                unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
+            }
+            _ => unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) },
+        }
+    }
+
+    fn finish_list(hwnd: HWND, state: &ListState, button: usize) -> LRESULT {
+        state.result.set(Some(ListResult {
+            button,
+            row: state.view.selected(),
+        }));
+        // SAFETY: `hwnd` is the live list dialog window; destroying it ends
+        // the modal message loop.
+        unsafe {
+            let _ = DestroyWindow(hwnd);
+        }
+        LRESULT(0)
+    }
+
+    fn paint_list(hwnd: HWND, state: &mut ListState) {
+        // SAFETY: all GDI objects are created, used and released inside this
+        // function; the window is live for the duration of WM_PAINT.
+        unsafe {
+            let mut ps = PAINTSTRUCT::default();
+            let hdc = BeginPaint(hwnd, &mut ps);
+            let mut rect = RECT::default();
+            let _ = GetClientRect(hwnd, &mut rect);
+            let width = rect.right.max(1);
+            let height = rect.bottom.max(1);
+            let mem = CreateCompatibleDC(hdc);
+            let info = BITMAPINFO {
+                bmiHeader: BITMAPINFOHEADER {
+                    biSize: size_of::<BITMAPINFOHEADER>() as u32,
+                    biWidth: width,
+                    biHeight: -height,
+                    biPlanes: 1,
+                    biBitCount: 32,
+                    biCompression: BI_RGB.0,
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+            let mut pixels: *mut c_void = std::ptr::null_mut();
+            let bitmap = CreateDIBSection(mem, &info, DIB_RGB_COLORS, &mut pixels, None, 0)
+                .unwrap_or_default();
+            if bitmap.0.is_null() || pixels.is_null() {
+                let _ = DeleteDC(mem);
+                let _ = EndPaint(hwnd, &ps);
+                return;
+            }
+            let bits = pixels as *mut u32;
+            let old_bitmap = SelectObject(mem, bitmap);
+            let theme = state.theme.clone();
+            let layout = &state.layout;
+
+            fill(mem, 0, 0, width, height, theme.background);
+            let header_bg = theme.background.blend(theme.foreground, 0.05);
+            fill(mem, 0, 0, width, layout.header, header_bg);
+
+            let old_font = SelectObject(mem, state.fonts.title);
+            SetBkMode(mem, TRANSPARENT);
+            let title_color = theme.background.blend(theme.foreground, 0.9);
+            SetTextColor(mem, COLORREF(colorref(title_color)));
+            let mut tm: TEXTMETRICW = std::mem::zeroed();
+            let _ = GetTextMetricsW(mem, &mut tm);
+            let title_y = (layout.header - tm.tmHeight) / 2;
+            let _ = TextOutW(mem, layout.side, title_y, &state.title);
+
+            let hover_close = state.hover == ListHit::Close;
+            if hover_close {
+                let close = layout.close;
+                fill(
+                    mem,
+                    close.left,
+                    close.top,
+                    close.right - close.left,
+                    close.bottom - close.top,
+                    CLOSE_HOVER,
+                );
+            }
+            let cross = if hover_close {
+                Color::new(255, 255, 255)
+            } else {
+                theme.background.blend(theme.foreground, 0.62)
+            };
+            draw_cross(mem, &layout.close, layout.scale, cross);
+
+            SelectObject(mem, state.fonts.body);
+            SetTextColor(mem, COLORREF(colorref(theme.foreground)));
+            for (index, line) in layout.lines.iter().enumerate() {
+                if line.is_empty() {
+                    continue;
+                }
+                let y = layout.body_top + index as i32 * layout.line_height;
+                let _ = TextOutW(mem, layout.side, y, line);
+            }
+
+            let _ = GdiFlush();
+            for (slot, row_rect) in layout.row_rects.iter().enumerate() {
+                let Some(row) = state.view.row_at(slot) else {
+                    continue;
+                };
+                let selected = state.view.selected() == Some(row);
+                let hovered = state.hover == ListHit::Row(row);
+                if selected || hovered {
+                    let color = if selected {
+                        theme.background.blend(theme.foreground, 0.12)
+                    } else {
+                        theme.background.blend(theme.foreground, 0.06)
+                    };
+                    let inset = (layout.row_side / 2) as f32;
+                    let rounded = (
+                        row_rect.left as f32 + inset,
+                        row_rect.top as f32,
+                        row_rect.right as f32 - inset,
+                        row_rect.bottom as f32,
+                    );
+                    fill_rounded(
+                        bits,
+                        width,
+                        height,
+                        rounded,
+                        layout.row_radius as f32,
+                        color,
+                    );
+                }
+            }
+            if let Some(track) = layout.scrollbar_track {
+                let track_w = (track.right - track.left) as f32;
+                let track_radius = track_w / 2.0;
+                let track_f = (
+                    track.left as f32,
+                    track.top as f32,
+                    track.right as f32,
+                    track.bottom as f32,
+                );
+                fill_rounded(
+                    bits,
+                    width,
+                    height,
+                    track_f,
+                    track_radius,
+                    theme.background.blend(theme.foreground, 0.10),
+                );
+                let track_height = (track.bottom - track.top) as f32;
+                let total = state.rows.len().max(1) as f32;
+                let visible = state.view.visible() as f32;
+                let min_thumb = (layout.scale * 18.0).max(1.0);
+                let thumb_height = (track_height * visible / total)
+                    .clamp(min_thumb.min(track_height), track_height);
+                let max_offset = state.view.max_offset().max(1) as f32;
+                let thumb_top = track.top as f32
+                    + (track_height - thumb_height) * (state.view.offset() as f32 / max_offset);
+                let thumb = (
+                    track.left as f32,
+                    thumb_top,
+                    track.right as f32,
+                    thumb_top + thumb_height,
+                );
+                fill_rounded(
+                    bits,
+                    width,
+                    height,
+                    thumb,
+                    track_radius,
+                    theme.background.blend(theme.foreground, 0.38),
+                );
+            }
+
+            let px = |logical: f32| (logical * layout.scale).round() as i32;
+            let muted = theme.background.blend(theme.foreground, 0.62);
+            let status_color = theme.background.blend(theme.foreground, 0.78);
+            for (slot, row_rect) in layout.row_rects.iter().enumerate() {
+                let Some(row_index) = state.view.row_at(slot) else {
+                    continue;
+                };
+                let row = &state.rows[row_index];
+                SelectObject(mem, state.fonts.small);
+                SetTextColor(mem, COLORREF(colorref(status_color)));
+                let status = ellipsize(
+                    mem,
+                    &row.status,
+                    (row_rect.right - row_rect.left - layout.row_side * 2).max(1),
+                );
+                let status_w = measure(mem, &status);
+                let status_x = row_rect.right - layout.row_side - status_w;
+                let status_units: Vec<u16> = status.encode_utf16().collect();
+                let _ = TextOutW(mem, status_x, row_rect.top + px(15.0), &status_units);
+
+                let text_left = row_rect.left + layout.row_side;
+                let text_max = (status_x - px(10.0) - text_left).max(1);
+
+                SelectObject(mem, state.fonts.row);
+                SetTextColor(mem, COLORREF(colorref(theme.foreground)));
+                let title = ellipsize(mem, &row.title, text_max);
+                let title_units: Vec<u16> = title.encode_utf16().collect();
+                let _ = TextOutW(mem, text_left, row_rect.top + px(6.0), &title_units);
+
+                SelectObject(mem, state.fonts.small);
+                SetTextColor(mem, COLORREF(colorref(muted)));
+                let subtitle = ellipsize(mem, &row.subtitle, text_max);
+                let subtitle_units: Vec<u16> = subtitle.encode_utf16().collect();
+                let _ = TextOutW(mem, text_left, row_rect.top + px(25.0), &subtitle_units);
+            }
+
+            let _ = GdiFlush();
+            let r = layout.radius as f32;
+            for (index, button) in layout.buttons.iter().enumerate() {
+                let role = state.buttons[index].role;
+                let hovered = state.hover == ListHit::Button(index);
+                let pressed = state.pressed == Some(index) && hovered;
+                let (fill_color, _) = button_colors(&theme, role, hovered, pressed);
+                let rect_f = (
+                    button.rect.left as f32,
+                    button.rect.top as f32,
+                    button.rect.right as f32,
+                    button.rect.bottom as f32,
+                );
+                fill_rounded(bits, width, height, rect_f, r, fill_color);
+
+                if state.focused == index && state.focus_visible {
+                    let ring = theme.accent;
+                    let gap = layout.focus_gap as f32;
+                    let half = layout.focus_width as f32 / 2.0;
+                    let outer = (
+                        rect_f.0 - gap - half,
+                        rect_f.1 - gap - half,
+                        rect_f.2 + gap + half,
+                        rect_f.3 + gap + half,
+                    );
+                    let inner_gap = (gap - half).max(0.0);
+                    let inner = (
+                        rect_f.0 - inner_gap,
+                        rect_f.1 - inner_gap,
+                        rect_f.2 + inner_gap,
+                        rect_f.3 + inner_gap,
+                    );
+                    stroke_rounded(
+                        bits,
+                        width,
+                        height,
+                        outer,
+                        r + gap + half,
+                        inner,
+                        (r + inner_gap).max(0.0),
+                        ring,
+                    );
+                }
+            }
+
+            SelectObject(mem, state.fonts.button);
+            for (index, button) in layout.buttons.iter().enumerate() {
+                let role = state.buttons[index].role;
+                let hovered = state.hover == ListHit::Button(index);
+                let pressed = state.pressed == Some(index) && hovered;
+                let (_, text_color) = button_colors(&theme, role, hovered, pressed);
+                SetTextColor(mem, COLORREF(colorref(text_color)));
+                let mut size = SIZE::default();
+                if !button.label.is_empty() {
+                    let _ = GetTextExtentPoint32W(mem, &button.label, &mut size);
+                }
+                let x = (button.rect.left + button.rect.right - size.cx) / 2;
+                let y = (button.rect.top + button.rect.bottom - size.cy) / 2;
+                let _ = TextOutW(mem, x, y, &button.label);
+            }
+
+            SelectObject(mem, old_font);
+            let _ = BitBlt(hdc, 0, 0, width, height, mem, 0, 0, SRCCOPY);
+            SelectObject(mem, old_bitmap);
+            let _ = DeleteObject(HGDIOBJ::from(bitmap));
+            let _ = DeleteDC(mem);
+            let _ = EndPaint(hwnd, &ps);
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{Color, Theme};
+    use super::{Color, ListRow, ListView, Theme};
 
     #[test]
     fn blend_reaches_both_ends() {
@@ -1259,5 +2301,69 @@ mod tests {
         };
         assert!(!light.is_dark());
         assert!(light.background.contrast(light.foreground) > 7.0);
+    }
+
+    #[test]
+    fn list_view_selection_moves_clamps_and_follows() {
+        let mut view = ListView::new(10, 4);
+        assert_eq!(view.selected(), Some(0));
+        assert_eq!(view.range(), 0..4);
+        view.move_by(-1);
+        assert_eq!(view.selected(), Some(0));
+        view.move_by(5);
+        assert_eq!(view.selected(), Some(5));
+        assert_eq!(view.offset(), 2);
+        assert_eq!(view.range(), 2..6);
+        view.end();
+        assert_eq!(view.selected(), Some(9));
+        assert_eq!(view.offset(), 6);
+        view.home();
+        assert_eq!(view.selected(), Some(0));
+        assert_eq!(view.offset(), 0);
+        view.page(1);
+        assert_eq!(view.selected(), Some(4));
+        assert_eq!(view.offset(), 1);
+        view.scroll_by(10);
+        assert_eq!(view.offset(), 6);
+        assert_eq!(view.selected(), Some(4));
+        view.scroll_by(-10);
+        assert_eq!(view.offset(), 0);
+    }
+
+    #[test]
+    fn list_view_handles_empty_and_short_lists() {
+        let mut empty = ListView::new(0, 4);
+        assert!(empty.is_empty());
+        assert_eq!(empty.selected(), None);
+        assert_eq!(empty.row_at(0), None);
+        assert_eq!(empty.range(), 0..0);
+        empty.move_by(1);
+        assert_eq!(empty.selected(), None);
+
+        let mut short = ListView::new(2, 5);
+        assert_eq!(short.offset(), 0);
+        assert_eq!(short.max_offset(), 0);
+        assert_eq!(short.len(), 2);
+        assert_eq!(short.row_at(0), Some(0));
+        assert_eq!(short.row_at(1), Some(1));
+        assert_eq!(short.row_at(2), None);
+        short.end();
+        assert_eq!(short.selected(), Some(1));
+        short.select(99);
+        assert_eq!(short.selected(), Some(1));
+
+        let mut scrolled = ListView::new(10, 4);
+        scrolled.scroll_by(3);
+        assert_eq!(scrolled.selected(), Some(0));
+        assert_eq!(scrolled.row_at(0), Some(3));
+        scrolled.select(5);
+        assert_eq!(scrolled.offset(), 3);
+        scrolled.select(9);
+        assert_eq!(scrolled.offset(), 6);
+
+        let row = ListRow::new("Agent", "AI agent", "installed");
+        assert_eq!(row.title, "Agent");
+        assert_eq!(row.subtitle, "AI agent");
+        assert_eq!(row.status, "installed");
     }
 }
