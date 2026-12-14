@@ -8,8 +8,7 @@
 
 M14 — Desktop extras (opacity/blur, scrollbar, geometry persistence, quick
 terminal, auto-update, single instance) from `docs/ROADMAP.md`; no plan yet.
-M13 shipped as `0.9.0` (ADR 0020); styling releases `0.9.1`–`0.9.2`
-(ADR 0021).
+M13 `0.9.0` (ADR 0020); styling `0.9.1`–`0.9.2` (ADR 0021).
 
 ## Now
 
