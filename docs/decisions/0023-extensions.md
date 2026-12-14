@@ -15,8 +15,9 @@ terminal.
 
 Approved 2026-12-14: a native extension program plus a host bridge (not
 WASM); the agent as a pane opened with one hotkey and sharing the terminal's
-context; separate `tking-agent` and `tking-extensions` repositories; the
-full agent feature list.
+context; one new repository (`tking-agent`) with the catalog
+`extensions/index.json` kept in the tking repository; the full agent feature
+list.
 
 ## Decision
 
@@ -38,12 +39,14 @@ TUI; trust comes from the curated catalog, SHA-256, declared permissions and
 a consent dialog. A WASM kind for small UI-less extensions can be added
 later.
 
-**Catalog and installation.** `boeing240/tking-extensions` holds
-`index.json` (`schema: 1`, entries with id, name, version, api, min_tking,
-summary, author, homepage, permissions, url, sha256) and a README.
+**Catalog and installation.** `extensions/index.json` in the tking
+repository (`schema: 1`, entries with id, name, version, api, min_tking,
+summary, author, homepage, permissions, url, sha256) with
+`extensions/README.md` describing an entry.
 `crates/app/src/extensions.rs` scans installed folders, fetches the catalog
-only on an explicit action (`extension-catalog = URL`, default the
-tking-extensions index), downloads the zip with the WinHTTP helpers moved to
+only on an explicit action (`extension-catalog = URL`, default
+`https://raw.githubusercontent.com/boeing240/tking/main/extensions/index.json`),
+downloads the zip with the WinHTTP helpers moved to
 `crates/app/src/http.rs`, checks SHA-256, unzips safely with the `zip` crate
 into a temp folder, validates the manifest against the entry, asks consent
 in a themed dialog and moves it into place. Remove closes the extension's
@@ -101,7 +104,8 @@ diagnostics, background tasks (`shell` background, `bash_output`,
 Context from the linked pane on start and on `focus_changed`; `/plan`; `/model`,
 `/clear`, `/resume`, `/attach`, `/plan`, `/remember`, `/usage`, `/help`.
 Release: a `v*` tag builds the exe, zips manifest + exe + README, publishes
-a GitHub release; `tking-extensions/index.json` points at it with SHA-256.
+a GitHub release; `extensions/index.json` in tking points at it with
+SHA-256.
 
 **Versioning.** tking stays `0.10.0` until the last M15 step, then `0.11.0`
 with a tag and release; the agent starts at `0.1.0`.

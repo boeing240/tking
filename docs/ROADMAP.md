@@ -19,7 +19,7 @@ Ordered milestones. Each one must leave the repository in a buildable state.
 | M12 | Typography and graphics | done | Ligatures, font features and fallbacks, bold/italic faces, emoji and grapheme clustering, Kitty graphics (ADR 0019) |
 | M13 | Configuration depth | done | Hot reload, `config-file` includes, CLI flags for every key, a 75-theme catalog plus user themes, light/dark auto (ADR 0020) |
 | M14 | Desktop extras | done | Opacity/blur/background image, scrollbar, geometry persistence, session restore, quick terminal, auto-update, single instance (ADR 0022) |
-| M15 | Extensions and the agent | planned | Native extension manifest/catalog/install/manager, host bridge with permissions, extension panes with keybinds and state restore, `tking extension` CLI; `tking-extensions` catalog and the `agent` extension in `tking-agent` (ADR 0023) |
+| M15 | Extensions and the agent | planned | Native extension manifest/catalog/install/manager, host bridge with permissions, extension panes with keybinds and state restore, `tking extension` CLI; `extensions/index.json` catalog in tking and the `agent` extension in `tking-agent` (ADR 0023) |
 
 Milestone closures and their verification evidence are in
 [docs/history.md](history.md); the current position is in
