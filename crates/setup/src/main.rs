@@ -5,7 +5,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 use std::time::{Duration, Instant};
 
-use windows::Win32::Foundation::{ERROR_SUCCESS, HWND, LPARAM, WPARAM};
+use tking_dialog::{Dialog, Role, Theme};
+use windows::Win32::Foundation::{ERROR_SUCCESS, LPARAM, WPARAM};
 use windows::Win32::System::Com::{
     CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx, IPersistFile,
 };
@@ -16,9 +17,7 @@ use windows::Win32::System::Registry::{
 };
 use windows::Win32::UI::Shell::{IShellLinkW, ShellLink};
 use windows::Win32::UI::WindowsAndMessaging::{
-    HWND_BROADCAST, IDYES, MB_ICONERROR, MB_ICONQUESTION, MB_SETFOREGROUND, MB_YESNO,
-    MESSAGEBOX_RESULT, MESSAGEBOX_STYLE, MessageBoxW, SMTO_ABORTIFHUNG, SW_HIDE,
-    SendMessageTimeoutW, ShowWindow, WM_SETTINGCHANGE,
+    HWND_BROADCAST, SMTO_ABORTIFHUNG, SW_HIDE, SendMessageTimeoutW, ShowWindow, WM_SETTINGCHANGE,
 };
 use windows::core::{HSTRING, Interface, PCWSTR};
 
@@ -51,7 +50,7 @@ fn main() -> ExitCode {
         Err(err) => {
             eprintln!("tking-setup: {err}");
             if interactive {
-                message_box(&err, MB_ICONERROR);
+                show_error(&err);
             }
             ExitCode::FAILURE
         }
@@ -248,17 +247,27 @@ fn ask_to_launch(dir: &Path) {
         "tking {VERSION} is installed to\n{}\n\nLaunch tking now?",
         dir.display()
     );
-    if message_box(&text, MB_YESNO | MB_ICONQUESTION) == IDYES {
-        if let Err(err) = Command::new(dir.join("tking.exe")).spawn() {
-            message_box(&format!("Cannot start tking: {err}"), MB_ICONERROR);
-        }
+    let theme = Theme::dracula();
+    let choice = Dialog::new("tking setup", &text, &theme)
+        .button("Close", Role::Secondary)
+        .button("Launch tking", Role::Primary)
+        .default_button(1)
+        .cancel_button(0)
+        .show();
+    if choice == 1
+        && let Err(err) = Command::new(dir.join("tking.exe")).spawn()
+    {
+        show_error(&format!("Cannot start tking: {err}"));
     }
 }
 
-fn message_box(text: &str, flags: MESSAGEBOX_STYLE) -> MESSAGEBOX_RESULT {
-    let text = HSTRING::from(text);
-    let caption = HSTRING::from("tking setup");
-    unsafe { MessageBoxW(HWND::default(), &text, &caption, flags | MB_SETFOREGROUND) }
+fn show_error(text: &str) {
+    let theme = Theme::dracula();
+    Dialog::new("tking setup", text, &theme)
+        .button("OK", Role::Primary)
+        .default_button(0)
+        .cancel_button(0)
+        .show();
 }
 
 /// A console created for this process alone means a double-click; one shared

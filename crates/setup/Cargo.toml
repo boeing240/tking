@@ -13,6 +13,7 @@ name = "tking-setup"
 path = "src/main.rs"
 
 [target.'cfg(windows)'.dependencies]
+tking-dialog.workspace = true
 windows = { version = "0.58", features = [
     "Win32_Foundation",
     "Win32_Security",

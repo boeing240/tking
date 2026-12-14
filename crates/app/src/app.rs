@@ -1028,7 +1028,7 @@ impl State {
             .surfaces
             .get(&pane)
             .is_some_and(|surface| !surface.exited);
-        !running || dialog::confirm_close()
+        !running || dialog::confirm_close(self.hwnd, &self.config.theme)
     }
 
     fn close_pane(&mut self, pane: PaneId) {
@@ -1061,7 +1061,10 @@ impl State {
                     .get(pane)
                     .is_some_and(|surface| !surface.exited)
             });
-        if self.config.confirm_close_surface && live && !dialog::confirm_close() {
+        if self.config.confirm_close_surface
+            && live
+            && !dialog::confirm_close(self.hwnd, &self.config.theme)
+        {
             return;
         }
         let panes = self.workspace.close_tab(index);
@@ -1310,7 +1313,7 @@ impl State {
             return true;
         }
         let live = self.surfaces.values().any(|surface| !surface.exited);
-        !live || dialog::confirm_close()
+        !live || dialog::confirm_close(self.hwnd, &self.config.theme)
     }
 
     fn drag_header(&mut self) {

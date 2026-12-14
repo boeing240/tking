@@ -141,15 +141,7 @@ fn attach_console() -> bool {
 
 #[cfg(windows)]
 fn message_box(text: &str) {
-    use windows::Win32::Foundation::HWND;
-    use windows::Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MessageBoxW};
-    use windows::core::HSTRING;
-
-    let text = HSTRING::from(text);
-    let caption = HSTRING::from("tking");
-    unsafe {
-        MessageBoxW(HWND::default(), &text, &caption, MB_ICONERROR);
-    }
+    tking_app::dialog::error(text);
 }
 
 #[cfg(not(windows))]

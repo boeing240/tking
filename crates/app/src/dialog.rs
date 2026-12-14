@@ -1,25 +1,45 @@
-//! Modal confirmation dialogs.
+//! Modal dialogs drawn in the terminal theme.
 
-use windows::Win32::UI::WindowsAndMessaging::{
-    IDYES, MB_DEFBUTTON2, MB_ICONWARNING, MB_SETFOREGROUND, MB_YESNO, MessageBoxW,
-};
-use windows::core::PCWSTR;
+use tking_core::Theme as CoreTheme;
+use tking_dialog::{Color, Dialog, Role, Theme};
+use tking_vt_sys::Rgb;
 
 /// Ask whether a surface whose child is still running may be closed.
-pub fn confirm_close() -> bool {
-    let text = wide("The process is still running. Close this terminal?");
-    let caption = wide("tking");
-    // SAFETY: both strings are null-terminated and alive for the call.
-    unsafe {
-        MessageBoxW(
-            None,
-            PCWSTR(text.as_ptr()),
-            PCWSTR(caption.as_ptr()),
-            MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2 | MB_SETFOREGROUND,
-        ) == IDYES
+pub fn confirm_close(owner: isize, theme: &CoreTheme) -> bool {
+    let palette = palette(theme);
+    Dialog::new(
+        "tking",
+        "The process is still running. Close this terminal?",
+        &palette,
+    )
+    .owner(owner)
+    .button("Cancel", Role::Secondary)
+    .button("Close terminal", Role::Danger)
+    .default_button(0)
+    .cancel_button(0)
+    .show()
+        == 1
+}
+
+/// Report a startup error when no window exists yet.
+pub fn error(message: &str) {
+    let palette = Theme::dracula();
+    Dialog::new("tking", message, &palette)
+        .button("OK", Role::Primary)
+        .default_button(0)
+        .cancel_button(0)
+        .show();
+}
+
+fn palette(theme: &CoreTheme) -> Theme {
+    Theme {
+        background: color(theme.background),
+        foreground: color(theme.foreground),
+        accent: color(theme.ansi[4]),
+        danger: color(theme.ansi[1]),
     }
 }
 
-fn wide(text: &str) -> Vec<u16> {
-    text.encode_utf16().chain(Some(0)).collect()
+fn color(rgb: Rgb) -> Color {
+    Color::new(rgb.r, rgb.g, rgb.b)
 }

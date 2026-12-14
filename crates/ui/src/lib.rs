@@ -839,7 +839,6 @@ impl Ui {
         let header_bg = blend(background, foreground, 0.05);
         let inactive_bg = blend(background, foreground, 0.13);
         let hover_bg = blend(background, foreground, 0.20);
-        let line = blend(background, foreground, 0.22);
         let dim = blend(
             background,
             foreground,
@@ -858,13 +857,6 @@ impl Ui {
             width: scene.width as f32,
             height: height as f32,
             color: header_bg,
-        });
-        scene.solids.push(SolidQuad {
-            x: 0.0,
-            y: height as f32 - 1.0,
-            width: scene.width as f32,
-            height: 1.0,
-            color: line,
         });
 
         for (index, (title, rect)) in header.titles.iter().zip(&layout.tabs).enumerate() {

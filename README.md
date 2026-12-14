@@ -258,6 +258,7 @@ crates/vt-sys  hand-written FFI bindings to libghostty-vt + build script
 crates/font    font discovery, shaping, glyph rasterization
 crates/ui      render state -> scene (quads, glyphs), OS-free
 crates/app     winit window, D3D11 renderer, PTY wiring, clipboard, update check
+crates/dialog  themed modal dialogs shared by the app and the installer
 crates/setup   per-user Windows installer
 crates/pty     ConPTY shell launcher
 xtask          cargo-xtask: vendor / build-vt / dist / package / icon / setup / sign

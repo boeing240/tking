@@ -539,6 +539,13 @@ fn the_header_draws_each_title_inside_its_tab() {
             }),
         "the inactive tab keeps its own shade"
     );
+    assert!(
+        !scene
+            .solids
+            .iter()
+            .any(|quad| quad.y == header as f32 - 1.0 && quad.height == 1.0 && quad.width == 800.0),
+        "the header separates from the pane by shade, not a rule"
+    );
 }
 
 #[test]

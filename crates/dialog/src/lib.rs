@@ -1,0 +1,1126 @@
+//! Themed modal dialogs.
+//!
+//! A small frameless window painted in the terminal palette: a caption strip
+//! with the title and a close mark, wrapped message text and a row of
+//! buttons. It runs its own modal message loop, so a caller gets the chosen
+//! button index back synchronously.
+
+/// A color in the palette the dialog paints with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Color {
+    pub r: u8,
+    pub g: u8,
+    pub b: u8,
+}
+
+impl Color {
+    pub const fn new(r: u8, g: u8, b: u8) -> Color {
+        Color { r, g, b }
+    }
+
+    pub const fn hex(hex: u32) -> Color {
+        Color {
+            r: (hex >> 16) as u8,
+            g: (hex >> 8) as u8,
+            b: hex as u8,
+        }
+    }
+
+    /// Mix toward `to`; `amount` 0 keeps `self`, 1 returns `to`.
+    pub fn blend(self, to: Color, amount: f32) -> Color {
+        let amount = amount.clamp(0.0, 1.0);
+        let mix = |from: u8, to: u8| -> u8 {
+            (from as f32 + (to as f32 - from as f32) * amount)
+                .round()
+                .clamp(0.0, 255.0) as u8
+        };
+        Color {
+            r: mix(self.r, to.r),
+            g: mix(self.g, to.g),
+            b: mix(self.b, to.b),
+        }
+    }
+
+    /// Relative luminance in the WCAG sense.
+    pub fn luminance(self) -> f32 {
+        fn linear(channel: u8) -> f32 {
+            let s = channel as f32 / 255.0;
+            if s <= 0.04045 {
+                s / 12.92
+            } else {
+                ((s + 0.055) / 1.055).powf(2.4)
+            }
+        }
+        0.2126 * linear(self.r) + 0.7152 * linear(self.g) + 0.0722 * linear(self.b)
+    }
+
+    /// Contrast ratio between two colors, 1.0 to 21.0.
+    pub fn contrast(self, other: Color) -> f32 {
+        let a = self.luminance();
+        let b = other.luminance();
+        (a.max(b) + 0.05) / (a.min(b) + 0.05)
+    }
+}
+
+/// The colors a dialog paints with; the app passes its active theme and the
+/// installer uses the default one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Theme {
+    pub background: Color,
+    pub foreground: Color,
+    pub accent: Color,
+    pub danger: Color,
+}
+
+impl Theme {
+    /// The built-in Dracula palette tking starts with.
+    pub const fn dracula() -> Theme {
+        Theme {
+            background: Color::hex(0x282a36),
+            foreground: Color::hex(0xf8f8f2),
+            accent: Color::hex(0xbd93f9),
+            danger: Color::hex(0xff5555),
+        }
+    }
+
+    /// Whether the background is dark enough for a dark window frame.
+    pub fn is_dark(&self) -> bool {
+        self.background.luminance() < 0.5
+    }
+}
+
+/// How a button stands out in the row.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Role {
+    Secondary,
+    Primary,
+    Danger,
+}
+
+/// One button of the row, left to right.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Button {
+    pub label: String,
+    pub role: Role,
+}
+
+/// A modal dialog. Build it, add buttons, then call [`Dialog::show`].
+pub struct Dialog<'a> {
+    title: &'a str,
+    message: &'a str,
+    theme: &'a Theme,
+    buttons: Vec<Button>,
+    default: usize,
+    cancel: Option<usize>,
+    owner: Option<isize>,
+}
+
+impl<'a> Dialog<'a> {
+    pub fn new(title: &'a str, message: &'a str, theme: &'a Theme) -> Dialog<'a> {
+        Dialog {
+            title,
+            message,
+            theme,
+            buttons: Vec::new(),
+            default: 0,
+            cancel: None,
+            owner: None,
+        }
+    }
+
+    pub fn button(mut self, label: &str, role: Role) -> Dialog<'a> {
+        self.buttons.push(Button {
+            label: label.to_owned(),
+            role,
+        });
+        self
+    }
+
+    /// The button Enter activates and the focus starts on.
+    pub fn default_button(mut self, index: usize) -> Dialog<'a> {
+        self.default = index;
+        self
+    }
+
+    /// The button Escape and the close mark choose; defaults to the default
+    /// button.
+    pub fn cancel_button(mut self, index: usize) -> Dialog<'a> {
+        self.cancel = Some(index);
+        self
+    }
+
+    /// The window disabled while the dialog is open and centred under it.
+    pub fn owner(mut self, hwnd: isize) -> Dialog<'a> {
+        self.owner = Some(hwnd);
+        self
+    }
+
+    /// Show the dialog and return the index of the button that was chosen.
+    pub fn show(mut self) -> usize {
+        if self.buttons.is_empty() {
+            self.buttons.push(Button {
+                label: "OK".to_owned(),
+                role: Role::Primary,
+            });
+        }
+        if self.default >= self.buttons.len() {
+            self.default = 0;
+        }
+        let cancel = self
+            .cancel
+            .filter(|&index| index < self.buttons.len())
+            .unwrap_or(self.default);
+        #[cfg(windows)]
+        {
+            windows_impl::show(&self, cancel)
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = cancel;
+            eprintln!("tking: {}: {}", self.title, self.message);
+            self.default
+        }
+    }
+}
+
+#[cfg(windows)]
+mod windows_impl {
+    use std::cell::Cell;
+    use std::ffi::c_void;
+    use std::mem::size_of;
+    use std::rc::Rc;
+    use std::sync::Once;
+
+    use windows::Win32::Foundation::{
+        BOOL, COLORREF, HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM,
+    };
+    use windows::Win32::Graphics::Dwm::{
+        DWM_WINDOW_CORNER_PREFERENCE, DWMWA_BORDER_COLOR, DWMWA_USE_IMMERSIVE_DARK_MODE,
+        DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND, DwmExtendFrameIntoClientArea,
+        DwmSetWindowAttribute,
+    };
+    use windows::Win32::Graphics::Gdi::{
+        BeginPaint, BitBlt, CLEARTYPE_QUALITY, CLIP_DEFAULT_PRECIS, CreateCompatibleBitmap,
+        CreateCompatibleDC, CreateFontW, CreatePen, CreateSolidBrush, DEFAULT_CHARSET,
+        DEFAULT_PITCH, DeleteDC, DeleteObject, EndPaint, FF_DONTCARE, FW_NORMAL, FW_SEMIBOLD,
+        FillRect, GetDC, GetMonitorInfoW, GetStockObject, GetTextExtentPoint32W, GetTextMetricsW,
+        HDC, HFONT, HGDIOBJ, LineTo, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint,
+        MonitorFromWindow, MoveToEx, NULL_BRUSH, OUT_DEFAULT_PRECIS, PAINTSTRUCT, PS_SOLID,
+        ReleaseDC, RoundRect, SRCCOPY, SelectObject, SetBkMode, SetTextColor, TEXTMETRICW,
+        TRANSPARENT, TextOutW, UpdateWindow,
+    };
+    use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+    use windows::Win32::UI::Controls::MARGINS;
+    use windows::Win32::UI::HiDpi::{
+        DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForSystem, GetDpiForWindow,
+        SetProcessDpiAwarenessContext,
+    };
+    use windows::Win32::UI::Input::KeyboardAndMouse::{
+        EnableWindow, GetKeyState, ReleaseCapture, SetCapture, SetFocus, TME_LEAVE,
+        TRACKMOUSEEVENT, TrackMouseEvent, VK_ESCAPE, VK_LEFT, VK_RETURN, VK_RIGHT, VK_SHIFT,
+        VK_SPACE, VK_TAB,
+    };
+    use windows::Win32::UI::WindowsAndMessaging::{
+        CREATESTRUCTW, CS_HREDRAW, CS_VREDRAW, CreateWindowExW, DefWindowProcW, DestroyWindow,
+        DispatchMessageW, GWLP_USERDATA, GetClientRect, GetCursorPos, GetMessageW,
+        GetWindowLongPtrW, GetWindowRect, HMENU, HTCAPTION, IDC_ARROW, IsWindow, LoadCursorW, MSG,
+        PostQuitMessage, RegisterClassExW, SW_SHOW, SendMessageW, SetForegroundWindow,
+        SetWindowLongPtrW, SetWindowTextW, ShowWindow, TranslateMessage, WINDOW_EX_STYLE, WM_CLOSE,
+        WM_DESTROY, WM_ERASEBKGND, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
+        WM_NCCREATE, WM_NCDESTROY, WM_NCLBUTTONDOWN, WM_PAINT, WNDCLASSEXW, WS_EX_TOOLWINDOW,
+        WS_POPUP, WS_SYSMENU,
+    };
+    use windows::core::{PCWSTR, w};
+
+    use super::{Button, Color, Dialog, Role, Theme};
+
+    const CLASS_NAME: PCWSTR = w!("TkingDialogWindow");
+    /// `WM_MOUSELEAVE`, missing from the crate's constant list.
+    const WM_MOUSELEAVE: u32 = 0x02A3;
+    /// The Windows close-button red, matching the app's header.
+    const CLOSE_HOVER: Color = Color {
+        r: 232,
+        g: 17,
+        b: 35,
+    };
+    const WIDTH: i32 = 440;
+    const HEADER: i32 = 36;
+    const SIDE: i32 = 20;
+    const BODY_TOP: i32 = 18;
+    const BODY_GAP: i32 = 16;
+    const BOTTOM: i32 = 18;
+    const BUTTON_HEIGHT: i32 = 30;
+    const BUTTON_GAP: i32 = 8;
+    const BUTTON_PAD: i32 = 14;
+    const BUTTON_MIN: i32 = 78;
+    const RADIUS: i32 = 6;
+    const CAPTION: i32 = 46;
+    const TITLE_PX: f32 = 13.0;
+    const BODY_PX: f32 = 14.0;
+    const BUTTON_PX: f32 = 13.0;
+
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    enum Hit {
+        None,
+        Close,
+        Button(usize),
+    }
+
+    struct Fonts {
+        title: HFONT,
+        body: HFONT,
+        button: HFONT,
+    }
+
+    impl Fonts {
+        fn new(scale: f32) -> Fonts {
+            let height = |logical: f32| -((logical * scale).round().max(1.0) as i32);
+            let create = |logical: f32, weight: u32, face: PCWSTR| unsafe {
+                CreateFontW(
+                    height(logical),
+                    0,
+                    0,
+                    0,
+                    weight as i32,
+                    0,
+                    0,
+                    0,
+                    DEFAULT_CHARSET.0 as u32,
+                    OUT_DEFAULT_PRECIS.0 as u32,
+                    CLIP_DEFAULT_PRECIS.0 as u32,
+                    CLEARTYPE_QUALITY.0 as u32,
+                    (DEFAULT_PITCH.0 | FF_DONTCARE.0) as u32,
+                    face,
+                )
+            };
+            Fonts {
+                title: create(TITLE_PX, FW_SEMIBOLD.0, w!("Cascadia Mono")),
+                body: create(BODY_PX, FW_NORMAL.0, w!("Segoe UI")),
+                button: create(BUTTON_PX, FW_SEMIBOLD.0, w!("Segoe UI")),
+            }
+        }
+    }
+
+    impl Drop for Fonts {
+        fn drop(&mut self) {
+            unsafe {
+                let _ = DeleteObject(HGDIOBJ::from(self.title));
+                let _ = DeleteObject(HGDIOBJ::from(self.body));
+                let _ = DeleteObject(HGDIOBJ::from(self.button));
+            }
+        }
+    }
+
+    struct ButtonLayout {
+        rect: RECT,
+        label: Vec<u16>,
+    }
+
+    struct Layout {
+        scale: f32,
+        width: i32,
+        height: i32,
+        header: i32,
+        side: i32,
+        close: RECT,
+        body_top: i32,
+        line_height: i32,
+        lines: Vec<Vec<u16>>,
+        buttons: Vec<ButtonLayout>,
+        radius: i32,
+        focus_gap: i32,
+        focus_width: i32,
+    }
+
+    impl Layout {
+        fn new(dialog: &Dialog<'_>, fonts: &Fonts, hdc: HDC, scale: f32) -> Layout {
+            let px = |logical: f32| (logical * scale).round().max(0.0) as i32;
+            let header = px(HEADER as f32);
+            let side = px(SIDE as f32);
+            let body_top_gap = px(BODY_TOP as f32);
+            let body_gap = px(BODY_GAP as f32);
+            let bottom = px(BOTTOM as f32);
+            let button_height = px(BUTTON_HEIGHT as f32);
+            let button_gap = px(BUTTON_GAP as f32);
+            let button_pad = px(BUTTON_PAD as f32);
+            let button_min = px(BUTTON_MIN as f32);
+
+            let old = unsafe { SelectObject(hdc, fonts.button) };
+            let mut labels = Vec::with_capacity(dialog.buttons.len());
+            let mut widths = Vec::with_capacity(dialog.buttons.len());
+            for button in &dialog.buttons {
+                let label: Vec<u16> = button.label.encode_utf16().collect();
+                let mut size = SIZE::default();
+                if !label.is_empty() {
+                    unsafe {
+                        let _ = GetTextExtentPoint32W(hdc, &label, &mut size);
+                    }
+                }
+                widths.push((size.cx + button_pad * 2).max(button_min));
+                labels.push(label);
+            }
+            let gaps = button_gap * dialog.buttons.len().saturating_sub(1) as i32;
+            let row_width: i32 = widths.iter().sum::<i32>() + gaps;
+            let width = px(WIDTH as f32).max(row_width + side * 2);
+
+            unsafe {
+                SelectObject(hdc, fonts.body);
+            }
+            let mut tm: TEXTMETRICW = unsafe { std::mem::zeroed() };
+            unsafe {
+                let _ = GetTextMetricsW(hdc, &mut tm);
+            }
+            let line_height = tm.tmHeight + px(6.0);
+            let lines: Vec<Vec<u16>> = wrap(hdc, dialog.message, width - side * 2)
+                .into_iter()
+                .map(|line| line.encode_utf16().collect())
+                .collect();
+            let body_height = lines.len() as i32 * line_height;
+            let height = header + body_top_gap + body_height + body_gap + button_height + bottom;
+            let body_top = header + body_top_gap;
+
+            let mut x = width - side - row_width;
+            let y = height - bottom - button_height;
+            let buttons = labels
+                .into_iter()
+                .zip(widths)
+                .map(|(label, w)| {
+                    let rect = RECT {
+                        left: x,
+                        top: y,
+                        right: x + w,
+                        bottom: y + button_height,
+                    };
+                    x += w + button_gap;
+                    ButtonLayout { rect, label }
+                })
+                .collect();
+            unsafe {
+                SelectObject(hdc, old);
+            }
+
+            Layout {
+                scale,
+                width,
+                height,
+                header,
+                side,
+                close: RECT {
+                    left: width - px(CAPTION as f32),
+                    top: 0,
+                    right: width,
+                    bottom: header,
+                },
+                body_top,
+                line_height,
+                lines,
+                buttons,
+                radius: px(RADIUS as f32),
+                focus_gap: px(2.0),
+                focus_width: (1.5 * scale).round().max(1.0) as i32,
+            }
+        }
+    }
+
+    struct State {
+        title: Vec<u16>,
+        theme: Theme,
+        buttons: Vec<Button>,
+        layout: Layout,
+        fonts: Fonts,
+        hover: Hit,
+        pressed: Option<usize>,
+        focused: usize,
+        default: usize,
+        cancel: usize,
+        tracking: bool,
+        result: Rc<Cell<Option<usize>>>,
+    }
+
+    impl State {
+        fn hit(&self, x: i32, y: i32) -> Hit {
+            if contains(&self.layout.close, x, y) {
+                return Hit::Close;
+            }
+            for (index, button) in self.layout.buttons.iter().enumerate() {
+                if contains(&button.rect, x, y) {
+                    return Hit::Button(index);
+                }
+            }
+            Hit::None
+        }
+    }
+
+    fn contains(rect: &RECT, x: i32, y: i32) -> bool {
+        x >= rect.left && x < rect.right && y >= rect.top && y < rect.bottom
+    }
+
+    fn colorref(color: Color) -> u32 {
+        u32::from(color.r) | (u32::from(color.g) << 8) | (u32::from(color.b) << 16)
+    }
+
+    fn wide(text: &str) -> Vec<u16> {
+        text.encode_utf16().chain(Some(0)).collect()
+    }
+
+    fn measure(hdc: HDC, text: &str) -> i32 {
+        let units: Vec<u16> = text.encode_utf16().collect();
+        let mut size = SIZE::default();
+        // SAFETY: `hdc` is live and `units` is a valid slice.
+        unsafe {
+            let _ = GetTextExtentPoint32W(hdc, &units, &mut size);
+        }
+        size.cx
+    }
+
+    /// Greedy word wrap with a character fallback for words wider than a line.
+    fn wrap(hdc: HDC, text: &str, max_width: i32) -> Vec<String> {
+        let max_width = max_width.max(1);
+        let mut lines = Vec::new();
+        for paragraph in text.split('\n') {
+            if paragraph.trim().is_empty() {
+                lines.push(String::new());
+                continue;
+            }
+            let mut line = String::new();
+            for word in paragraph.split_whitespace() {
+                let candidate = if line.is_empty() {
+                    word.to_owned()
+                } else {
+                    format!("{line} {word}")
+                };
+                if measure(hdc, &candidate) <= max_width {
+                    line = candidate;
+                    continue;
+                }
+                if !line.is_empty() {
+                    lines.push(std::mem::take(&mut line));
+                }
+                if measure(hdc, word) <= max_width {
+                    line = word.to_owned();
+                    continue;
+                }
+                for ch in word.chars() {
+                    let candidate = format!("{line}{ch}");
+                    if !line.is_empty() && measure(hdc, &candidate) > max_width {
+                        lines.push(std::mem::take(&mut line));
+                        line.push(ch);
+                    } else {
+                        line = candidate;
+                    }
+                }
+            }
+            if !line.is_empty() {
+                lines.push(line);
+            }
+        }
+        if lines.is_empty() {
+            lines.push(String::new());
+        }
+        lines
+    }
+
+    pub fn show(dialog: &Dialog<'_>, cancel: usize) -> usize {
+        let result = Rc::new(Cell::new(None));
+        // SAFETY: every Win32 handle and pointer below is used only while it
+        // is alive; the window state is freed on WM_NCDESTROY.
+        unsafe {
+            ensure_class();
+            let module = GetModuleHandleW(PCWSTR::null()).unwrap_or_default();
+            let hinstance = HINSTANCE(module.0);
+            let owner = dialog
+                .owner
+                .map(|hwnd| HWND(hwnd as *mut c_void))
+                .filter(|hwnd| IsWindow(*hwnd).as_bool());
+            let dpi = match owner {
+                Some(hwnd) => GetDpiForWindow(hwnd),
+                None => GetDpiForSystem(),
+            };
+            let dpi = if dpi == 0 { 96 } else { dpi };
+            let scale = dpi as f32 / 96.0;
+
+            let screen = GetDC(HWND::default());
+            let fonts = Fonts::new(scale);
+            let layout = Layout::new(dialog, &fonts, screen, scale);
+            let _ = ReleaseDC(HWND::default(), screen);
+
+            let state = Box::new(State {
+                title: dialog.title.encode_utf16().collect(),
+                theme: dialog.theme.clone(),
+                buttons: dialog.buttons.clone(),
+                layout,
+                fonts,
+                hover: Hit::None,
+                pressed: None,
+                focused: dialog.default,
+                default: dialog.default,
+                cancel,
+                tracking: false,
+                result: result.clone(),
+            });
+            let width = state.layout.width;
+            let height = state.layout.height;
+            let title = wide(dialog.title);
+            let (x, y) = placement(owner, width, height);
+            let state = Box::into_raw(state);
+            let ex_style = if owner.is_none() {
+                WS_EX_TOOLWINDOW
+            } else {
+                WINDOW_EX_STYLE(0)
+            };
+            let created = CreateWindowExW(
+                ex_style,
+                CLASS_NAME,
+                PCWSTR(title.as_ptr()),
+                WS_POPUP | WS_SYSMENU,
+                x,
+                y,
+                width,
+                height,
+                owner.unwrap_or_default(),
+                HMENU::default(),
+                hinstance,
+                Some(state as *const c_void),
+            );
+            let hwnd = match created {
+                Ok(hwnd) => hwnd,
+                Err(_) => {
+                    drop(Box::from_raw(state));
+                    return cancel;
+                }
+            };
+            let _ = SetWindowTextW(hwnd, PCWSTR(title.as_ptr()));
+            style_window(hwnd, dialog.theme);
+            if let Some(owner) = owner {
+                let _ = EnableWindow(owner, BOOL(0));
+            }
+            let _ = ShowWindow(hwnd, SW_SHOW);
+            let _ = UpdateWindow(hwnd);
+            let _ = SetForegroundWindow(hwnd);
+            let _ = SetFocus(hwnd);
+
+            let mut msg = MSG::default();
+            loop {
+                let got = GetMessageW(&mut msg, HWND::default(), 0, 0);
+                if got.0 <= 0 {
+                    break;
+                }
+                let _ = TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
+
+            if let Some(owner) = owner
+                && IsWindow(owner).as_bool()
+            {
+                let _ = EnableWindow(owner, BOOL(1));
+                let _ = SetForegroundWindow(owner);
+            }
+            result.get().unwrap_or(cancel)
+        }
+    }
+
+    fn ensure_class() {
+        static INIT: Once = Once::new();
+        INIT.call_once(|| {
+            // SAFETY: runs once per process before any dialog window exists.
+            unsafe {
+                let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+                let cursor = LoadCursorW(HINSTANCE::default(), IDC_ARROW).unwrap_or_default();
+                let class = WNDCLASSEXW {
+                    cbSize: size_of::<WNDCLASSEXW>() as u32,
+                    style: CS_HREDRAW | CS_VREDRAW,
+                    lpfnWndProc: Some(wndproc),
+                    hInstance: GetModuleHandleW(PCWSTR::null())
+                        .map(|module| HINSTANCE(module.0))
+                        .unwrap_or_default(),
+                    hCursor: cursor,
+                    lpszClassName: CLASS_NAME,
+                    ..Default::default()
+                };
+                let _ = RegisterClassExW(&class);
+            }
+        });
+    }
+
+    fn style_window(hwnd: HWND, theme: &Theme) {
+        // SAFETY: `hwnd` is the live dialog window and each value outlives
+        // its call.
+        unsafe {
+            let dark = BOOL(i32::from(theme.is_dark()));
+            let _ = DwmSetWindowAttribute(
+                hwnd,
+                DWMWA_USE_IMMERSIVE_DARK_MODE,
+                &dark as *const BOOL as *const c_void,
+                size_of::<BOOL>() as u32,
+            );
+            let corners = DWMWCP_ROUND;
+            let _ = DwmSetWindowAttribute(
+                hwnd,
+                DWMWA_WINDOW_CORNER_PREFERENCE,
+                &corners as *const DWM_WINDOW_CORNER_PREFERENCE as *const c_void,
+                size_of::<DWM_WINDOW_CORNER_PREFERENCE>() as u32,
+            );
+            let border = colorref(theme.background);
+            let _ = DwmSetWindowAttribute(
+                hwnd,
+                DWMWA_BORDER_COLOR,
+                &border as *const u32 as *const c_void,
+                size_of::<u32>() as u32,
+            );
+            let margins = MARGINS {
+                cxLeftWidth: 1,
+                cyTopHeight: 1,
+                cxRightWidth: 1,
+                cyBottomHeight: 1,
+            };
+            let _ = DwmExtendFrameIntoClientArea(hwnd, &margins);
+        }
+    }
+
+    /// Centre over the owner, or on the monitor under the cursor when there
+    /// is none, clamped to its work area.
+    fn placement(owner: Option<HWND>, width: i32, height: i32) -> (i32, i32) {
+        // SAFETY: the handles come from live windows or the desktop.
+        unsafe {
+            let (mut x, mut y, monitor) = match owner {
+                Some(owner) => {
+                    let mut rect = RECT::default();
+                    let _ = GetWindowRect(owner, &mut rect);
+                    (
+                        rect.left + (rect.right - rect.left - width) / 2,
+                        rect.top + (rect.bottom - rect.top - height) / 2,
+                        MonitorFromWindow(owner, MONITOR_DEFAULTTONEAREST),
+                    )
+                }
+                None => {
+                    let mut point = POINT::default();
+                    let _ = GetCursorPos(&mut point);
+                    let monitor = MonitorFromPoint(point, MONITOR_DEFAULTTONEAREST);
+                    let mut info = MONITORINFO {
+                        cbSize: size_of::<MONITORINFO>() as u32,
+                        ..Default::default()
+                    };
+                    let _ = GetMonitorInfoW(monitor, &mut info);
+                    let work = info.rcWork;
+                    (
+                        work.left + (work.right - work.left - width) / 2,
+                        work.top + (work.bottom - work.top - height) / 2,
+                        monitor,
+                    )
+                }
+            };
+            let mut info = MONITORINFO {
+                cbSize: size_of::<MONITORINFO>() as u32,
+                ..Default::default()
+            };
+            if GetMonitorInfoW(monitor, &mut info).as_bool() {
+                let work = info.rcWork;
+                let max_x = (work.right - width).max(work.left);
+                let max_y = (work.bottom - height).max(work.top);
+                x = x.clamp(work.left, max_x);
+                y = y.clamp(work.top, max_y);
+            }
+            (x, y)
+        }
+    }
+
+    unsafe extern "system" fn wndproc(
+        hwnd: HWND,
+        msg: u32,
+        wparam: WPARAM,
+        lparam: LPARAM,
+    ) -> LRESULT {
+        if msg == WM_NCCREATE {
+            // SAFETY: `lparam` is the CREATESTRUCTW of this WM_NCCREATE and
+            // `lpCreateParams` is the boxed State from `show`.
+            unsafe {
+                let create = lparam.0 as *const CREATESTRUCTW;
+                if !create.is_null() {
+                    let state = (*create).lpCreateParams as isize;
+                    SetWindowLongPtrW(hwnd, GWLP_USERDATA, state);
+                }
+            }
+            return LRESULT(1);
+        }
+        // SAFETY: the pointer was stored in WM_NCCREATE and is cleared on
+        // WM_NCDESTROY before the box is freed.
+        let pointer = unsafe { GetWindowLongPtrW(hwnd, GWLP_USERDATA) } as *mut State;
+        if pointer.is_null() {
+            return unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) };
+        }
+        let state = unsafe { &mut *pointer };
+        match msg {
+            WM_PAINT => {
+                paint(hwnd, state);
+                LRESULT(0)
+            }
+            WM_ERASEBKGND => LRESULT(1),
+            WM_MOUSEMOVE => {
+                let x = (lparam.0 & 0xffff) as i16 as i32;
+                let y = ((lparam.0 >> 16) & 0xffff) as i16 as i32;
+                let hit = state.hit(x, y);
+                if hit != state.hover {
+                    state.hover = hit;
+                    invalidate(hwnd);
+                }
+                if !state.tracking {
+                    state.tracking = true;
+                    let mut track = TRACKMOUSEEVENT {
+                        cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
+                        dwFlags: TME_LEAVE,
+                        hwndTrack: hwnd,
+                        dwHoverTime: 0,
+                    };
+                    // SAFETY: `track` is a live TRACKMOUSEEVENT for the call.
+                    let _ = unsafe { TrackMouseEvent(&mut track) };
+                }
+                LRESULT(0)
+            }
+            WM_MOUSELEAVE => {
+                state.tracking = false;
+                if state.hover != Hit::None {
+                    state.hover = Hit::None;
+                    invalidate(hwnd);
+                }
+                LRESULT(0)
+            }
+            WM_LBUTTONDOWN => {
+                let x = (lparam.0 & 0xffff) as i16 as i32;
+                let y = ((lparam.0 >> 16) & 0xffff) as i16 as i32;
+                match state.hit(x, y) {
+                    Hit::Close => return finish(hwnd, state, state.cancel),
+                    Hit::Button(index) => {
+                        state.pressed = Some(index);
+                        state.focused = index;
+                        // SAFETY: `hwnd` is the live dialog window.
+                        unsafe {
+                            SetCapture(hwnd);
+                        }
+                        invalidate(hwnd);
+                    }
+                    Hit::None => {
+                        if y < state.layout.header {
+                            // Drag the frameless window from its caption strip.
+                            // SAFETY: `hwnd` is the live dialog window.
+                            unsafe {
+                                let _ = ReleaseCapture();
+                                SendMessageW(
+                                    hwnd,
+                                    WM_NCLBUTTONDOWN,
+                                    WPARAM(HTCAPTION as usize),
+                                    LPARAM(0),
+                                );
+                            }
+                        }
+                    }
+                }
+                LRESULT(0)
+            }
+            WM_LBUTTONUP => {
+                if let Some(index) = state.pressed.take() {
+                    // SAFETY: the capture was taken on WM_LBUTTONDOWN.
+                    unsafe {
+                        let _ = ReleaseCapture();
+                    }
+                    let x = (lparam.0 & 0xffff) as i16 as i32;
+                    let y = ((lparam.0 >> 16) & 0xffff) as i16 as i32;
+                    if state.hit(x, y) == Hit::Button(index) {
+                        return finish(hwnd, state, index);
+                    }
+                    invalidate(hwnd);
+                }
+                LRESULT(0)
+            }
+            WM_KEYDOWN => {
+                let key = wparam.0 as u16;
+                match key {
+                    k if k == VK_RETURN.0 => return finish(hwnd, state, state.default),
+                    k if k == VK_ESCAPE.0 => return finish(hwnd, state, state.cancel),
+                    k if k == VK_TAB.0 || k == VK_RIGHT.0 || k == VK_LEFT.0 => {
+                        let count = state.buttons.len();
+                        if count > 1 {
+                            let backwards = k == VK_LEFT.0
+                                || (k == VK_TAB.0
+                                    && (unsafe { GetKeyState(VK_SHIFT.0 as i32) } as u16 & 0x8000)
+                                        != 0);
+                            state.focused = if backwards {
+                                (state.focused + count - 1) % count
+                            } else {
+                                (state.focused + 1) % count
+                            };
+                            invalidate(hwnd);
+                        }
+                    }
+                    k if k == VK_SPACE.0 => return finish(hwnd, state, state.focused),
+                    _ => {}
+                }
+                LRESULT(0)
+            }
+            WM_CLOSE => finish(hwnd, state, state.cancel),
+            WM_DESTROY => {
+                // SAFETY: ends the modal loop in `show`.
+                unsafe {
+                    PostQuitMessage(0);
+                }
+                LRESULT(0)
+            }
+            WM_NCDESTROY => {
+                // SAFETY: the pointer came from Box::into_raw in `show` and
+                // is released exactly once here.
+                unsafe {
+                    SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
+                    if !pointer.is_null() {
+                        drop(Box::from_raw(pointer));
+                    }
+                }
+                unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
+            }
+            _ => unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) },
+        }
+    }
+
+    fn invalidate(hwnd: HWND) {
+        // SAFETY: `hwnd` is the live dialog window.
+        unsafe {
+            let _ = windows::Win32::Graphics::Gdi::InvalidateRect(hwnd, None, false);
+        }
+    }
+
+    fn finish(hwnd: HWND, state: &State, index: usize) -> LRESULT {
+        state.result.set(Some(index));
+        // SAFETY: `hwnd` is the live dialog window; destroying it ends the
+        // modal message loop.
+        unsafe {
+            let _ = DestroyWindow(hwnd);
+        }
+        LRESULT(0)
+    }
+
+    fn paint(hwnd: HWND, state: &mut State) {
+        // SAFETY: all GDI objects are created, used and released inside this
+        // function; the window is live for the duration of WM_PAINT.
+        unsafe {
+            let mut ps = PAINTSTRUCT::default();
+            let hdc = BeginPaint(hwnd, &mut ps);
+            let mut rect = RECT::default();
+            let _ = GetClientRect(hwnd, &mut rect);
+            let width = rect.right.max(1);
+            let height = rect.bottom.max(1);
+            let mem = CreateCompatibleDC(hdc);
+            let bitmap = CreateCompatibleBitmap(hdc, width, height);
+            let old_bitmap = SelectObject(mem, bitmap);
+            let theme = state.theme.clone();
+            let layout = &state.layout;
+
+            fill(mem, 0, 0, width, height, theme.background);
+            let header_bg = theme.background.blend(theme.foreground, 0.05);
+            fill(mem, 0, 0, width, layout.header, header_bg);
+
+            let old_font = SelectObject(mem, state.fonts.title);
+            SetBkMode(mem, TRANSPARENT);
+            let title_color = theme.background.blend(theme.foreground, 0.9);
+            SetTextColor(mem, COLORREF(colorref(title_color)));
+            let mut tm: TEXTMETRICW = std::mem::zeroed();
+            let _ = GetTextMetricsW(mem, &mut tm);
+            let title_y = (layout.header - tm.tmHeight) / 2;
+            let _ = TextOutW(mem, layout.side, title_y, &state.title);
+
+            let hover_close = state.hover == Hit::Close;
+            if hover_close {
+                let close = layout.close;
+                fill(
+                    mem,
+                    close.left,
+                    close.top,
+                    close.right - close.left,
+                    close.bottom - close.top,
+                    CLOSE_HOVER,
+                );
+            }
+            let cross = if hover_close {
+                Color::new(255, 255, 255)
+            } else {
+                theme.background.blend(theme.foreground, 0.62)
+            };
+            draw_cross(mem, &layout.close, layout.scale, cross);
+
+            SelectObject(mem, state.fonts.body);
+            SetTextColor(mem, COLORREF(colorref(theme.foreground)));
+            for (index, line) in layout.lines.iter().enumerate() {
+                if line.is_empty() {
+                    continue;
+                }
+                let y = layout.body_top + index as i32 * layout.line_height;
+                let _ = TextOutW(mem, layout.side, y, line);
+            }
+
+            SelectObject(mem, state.fonts.button);
+            for (index, button) in layout.buttons.iter().enumerate() {
+                let role = state.buttons[index].role;
+                let hovered = state.hover == Hit::Button(index);
+                let pressed = state.pressed == Some(index) && hovered;
+                let (fill_color, text_color) = button_colors(&theme, role, hovered, pressed);
+                let brush = CreateSolidBrush(COLORREF(colorref(fill_color)));
+                let pen = CreatePen(PS_SOLID, 1, COLORREF(colorref(fill_color)));
+                let old_pen = SelectObject(mem, pen);
+                let old_brush = SelectObject(mem, brush);
+                let r = layout.radius;
+                let _ = RoundRect(
+                    mem,
+                    button.rect.left,
+                    button.rect.top,
+                    button.rect.right,
+                    button.rect.bottom,
+                    r * 2,
+                    r * 2,
+                );
+                SelectObject(mem, old_pen);
+                SelectObject(mem, old_brush);
+                let _ = DeleteObject(HGDIOBJ::from(pen));
+                let _ = DeleteObject(HGDIOBJ::from(brush));
+
+                if state.focused == index {
+                    let ring = match role {
+                        Role::Secondary => theme.accent,
+                        Role::Primary | Role::Danger => {
+                            theme.background.blend(theme.foreground, 0.85)
+                        }
+                    };
+                    let gap = layout.focus_gap;
+                    let ring_pen =
+                        CreatePen(PS_SOLID, layout.focus_width, COLORREF(colorref(ring)));
+                    let old_ring_pen = SelectObject(mem, ring_pen);
+                    let old_ring_brush = SelectObject(mem, GetStockObject(NULL_BRUSH));
+                    let _ = RoundRect(
+                        mem,
+                        button.rect.left - gap,
+                        button.rect.top - gap,
+                        button.rect.right + gap,
+                        button.rect.bottom + gap,
+                        (r + gap) * 2,
+                        (r + gap) * 2,
+                    );
+                    SelectObject(mem, old_ring_pen);
+                    SelectObject(mem, old_ring_brush);
+                    let _ = DeleteObject(HGDIOBJ::from(ring_pen));
+                }
+
+                SetTextColor(mem, COLORREF(colorref(text_color)));
+                let mut size = SIZE::default();
+                if !button.label.is_empty() {
+                    let _ = GetTextExtentPoint32W(mem, &button.label, &mut size);
+                }
+                let x = (button.rect.left + button.rect.right - size.cx) / 2;
+                let y = (button.rect.top + button.rect.bottom - size.cy) / 2;
+                let _ = TextOutW(mem, x, y, &button.label);
+            }
+
+            SelectObject(mem, old_font);
+            let _ = BitBlt(hdc, 0, 0, width, height, mem, 0, 0, SRCCOPY);
+            SelectObject(mem, old_bitmap);
+            let _ = DeleteObject(HGDIOBJ::from(bitmap));
+            let _ = DeleteDC(mem);
+            let _ = EndPaint(hwnd, &ps);
+        }
+    }
+
+    fn button_colors(theme: &Theme, role: Role, hovered: bool, pressed: bool) -> (Color, Color) {
+        match role {
+            Role::Secondary => {
+                let amount = if pressed {
+                    0.28
+                } else if hovered {
+                    0.20
+                } else {
+                    0.12
+                };
+                (
+                    theme.background.blend(theme.foreground, amount),
+                    theme.background.blend(theme.foreground, 0.88),
+                )
+            }
+            Role::Primary | Role::Danger => {
+                let base = if role == Role::Primary {
+                    theme.accent
+                } else {
+                    theme.danger
+                };
+                let fill = if pressed {
+                    base.blend(theme.background, 0.18)
+                } else if hovered {
+                    base.blend(theme.foreground, 0.16)
+                } else {
+                    base
+                };
+                let text = if fill.contrast(theme.background) >= fill.contrast(theme.foreground) {
+                    theme.background
+                } else {
+                    theme.foreground
+                };
+                (fill, text)
+            }
+        }
+    }
+
+    fn fill(hdc: HDC, x: i32, y: i32, width: i32, height: i32, color: Color) {
+        let rect = RECT {
+            left: x,
+            top: y,
+            right: x + width,
+            bottom: y + height,
+        };
+        // SAFETY: `hdc` is live and the brush is released after the fill.
+        unsafe {
+            let brush = CreateSolidBrush(COLORREF(colorref(color)));
+            FillRect(hdc, &rect, brush);
+            let _ = DeleteObject(HGDIOBJ::from(brush));
+        }
+    }
+
+    fn draw_cross(hdc: HDC, rect: &RECT, scale: f32, color: Color) {
+        let half = (5.0 * scale).round().max(1.0) as i32;
+        let cx = (rect.left + rect.right) / 2;
+        let cy = (rect.top + rect.bottom) / 2;
+        let stroke = (1.4 * scale).round().max(1.0) as i32;
+        // SAFETY: `hdc` is live; the pen is deselected and released before
+        // returning.
+        unsafe {
+            let pen = CreatePen(PS_SOLID, stroke, COLORREF(colorref(color)));
+            let old = SelectObject(hdc, pen);
+            let _ = MoveToEx(hdc, cx - half, cy - half, None);
+            let _ = LineTo(hdc, cx + half, cy + half);
+            let _ = MoveToEx(hdc, cx + half, cy - half, None);
+            let _ = LineTo(hdc, cx - half, cy + half);
+            SelectObject(hdc, old);
+            let _ = DeleteObject(HGDIOBJ::from(pen));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Color, Theme};
+
+    #[test]
+    fn blend_reaches_both_ends() {
+        let dark = Color::hex(0x282a36);
+        let light = Color::hex(0xf8f8f2);
+        assert_eq!(dark.blend(light, 0.0), dark);
+        assert_eq!(dark.blend(light, 1.0), light);
+        assert_eq!(dark.blend(light, 0.5), Color::new(144, 145, 148));
+    }
+
+    #[test]
+    fn themes_keep_readable_contrast() {
+        let dark = Theme::dracula();
+        assert!(dark.is_dark());
+        assert!(dark.background.contrast(dark.foreground) > 7.0);
+        let light = Theme {
+            background: Color::hex(0xfafafa),
+            foreground: Color::hex(0x1f2328),
+            ..Theme::dracula()
+        };
+        assert!(!light.is_dark());
+        assert!(light.background.contrast(light.foreground) > 7.0);
+    }
+}

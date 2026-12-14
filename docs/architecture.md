@@ -8,6 +8,8 @@
 |   winit window, D3D11 renderer, clipboard, IME, config,    |
 |   WinHTTP update check                                     |
 +-----------------------------------------------------------+
+| crates/dialog   themed modal dialogs (Win32 GDI)           |
++-----------------------------------------------------------+
 | crates/ui       render-state -> scene (quads, glyphs)      |
 |   OS-free; no GPU calls, testable headlessly               |
 +-----------------------------------------------------------+
@@ -129,6 +131,19 @@ pointer shape. The app turns those hits into workspace actions, drags the
 window from empty header space (`Window::drag_window`), resizes from its own
 edge band (`Window::drag_resize_window`) and toggles maximize on a double
 click, because a frameless winit window answers `HTCLIENT` everywhere.
+
+## Dialogs
+
+Modal confirmations and installer prompts use `crates/dialog` (ADR 0021):
+a frameless Win32 window painted with GDI in the palette it is given — a
+36 px caption strip with the title and a close mark, wrapped message text
+and rounded buttons (`Secondary`, `Primary`, `Danger`). `Dialog::show`
+disables the owner, centres the window, runs its own modal message loop and
+returns the chosen button index; Enter picks the default button, Escape and
+the close mark pick cancel, Tab/arrows move the focus and Space activates.
+The app maps its active theme (`background`, `foreground`, `ansi[4]`,
+`ansi[1]`); the installer uses Dracula. The header separates from the panes
+by shade alone — there is no bottom rule.
 
 ## Input
 

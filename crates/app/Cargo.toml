@@ -14,6 +14,7 @@ path = "src/main.rs"
 
 [dependencies]
 tking-core.workspace = true
+tking-dialog.workspace = true
 tking-font.workspace = true
 tking-pty.workspace = true
 tking-ui.workspace = true
