@@ -13,12 +13,13 @@ Backlog in `docs/ROADMAP.md` when asked.
 
 ## Now
 
-- M14 code, docs and release `v0.10.0` done; CI and release evidence is in
-  `docs/history.md`.
+- M14 code, docs and release `v0.10.0` done (release 49358026558, CI
+  49358019830, both green); evidence in `docs/history.md`.
 - Live pitfalls: libghostty-vt applies GB9 only (extend/ZWJ attach
-  leftwards); Segoe UI Emoji has no flag glyph (regional indicators read
-  "R U"); ConPTY drops kitty APC/DCS before Windows 11 24H2.
-- Last release: `v0.10.0` (2026-12-14), exe `tking 0.10.0`, subsystem 2.
+  leftwards); Segoe UI Emoji has no flag glyph; ConPTY drops kitty APC/DCS
+  before Windows 11 24H2.
+- Last release: `v0.10.0` (2026-12-14), `SHA256SUMS` ok, exe `tking 0.10.0`,
+  subsystem 2; installer `--wait-pid`/`--launch` and uninstall verified.
 
 ## Milestones
 

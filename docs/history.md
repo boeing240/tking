@@ -907,3 +907,12 @@ showed it; against a local HTTP fixture `auto-update = true` downloaded
 `tking update` dialog (440×193) appeared, dismissing kept the app alive.
 Not verified here: real global chord keypress, desktop translucency/blur
 look (`PrintWindow` composites opaque), autohide on real focus loss.
+
+M14 shipped as `0.10.0` (release run 49358026558, CI run 49358019830,
+both green). `sha256sum -c SHA256SUMS` passes on the downloaded zip and
+installer; the unpacked exe reports `tking 0.10.0`, PE subsystem 2. The
+released `tking-setup-0.10.0.exe /S --dir=<tmp> --no-shortcut
+--wait-pid=<pid> --launch` waited for a 3 s sleeper (3.3 s total), installed
+the five files, launched `tking.exe`, added the directory to the user PATH
+and the uninstall entry; `uninstall.exe --uninstall /S` removed the
+directory, the PATH entry and the registry key.
