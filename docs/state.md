@@ -6,15 +6,16 @@
 
 ## Goal
 
-Next milestone from the ROADMAP backlog after `0.11.2` (extension overlay
-panes).
+Next milestone from the ROADMAP backlog after `0.11.3` (close-hang and
+agent live-region fixes).
 
 ## Now
 
-- `0.11.2` released (tag `v0.11.2`): extension surfaces open as overlay
-  panes and never resize the terminal (ADR 0024); ConPTY sessions disable
-  libghostty resize scrollback pull; agent catalog at 0.1.2 (`--set-key`
-  NUL-terminated target). Evidence: history.
+- `0.11.3` released (tag `v0.11.3`): closing an extension pane no longer
+  hangs the window (the bridge pipe is cancelled with `CancelIoEx` before
+  its handle is dropped); agent 0.1.3 keeps its live input region in place
+  while typing (clear moves up `1 + cursor_row` rows, wrap and newline
+  aware). Evidence: history.
 - Next: pick the next milestone from the backlog; on Windows that is
   Accessibility (UI Automation); macOS/Linux need another host.
 - Live pitfalls: libghostty-vt applies GB9 only (extend/ZWJ attach
@@ -24,9 +25,9 @@ panes).
 
 ## Milestones
 
-M0–M15 shipped through `0.11.0`; `0.11.2` adds overlay panes (ADR 0024).
-Table: `docs/ROADMAP.md`; decisions: ADR 0004–0024; evidence:
-`docs/history.md`.
+M0–M15 shipped through `0.11.0`; `0.11.2` adds overlay panes (ADR 0024);
+`0.11.3` fixes the extension-close hang. Table: `docs/ROADMAP.md`;
+decisions: ADR 0004–0024; evidence: `docs/history.md`.
 
 ## Pitfalls that still bite
 
@@ -46,12 +47,8 @@ Full list: `docs/history.md`.
 - Swap chain is DirectComposition premultiplied alpha: clear alpha is
   `background-opacity`, base solids scale, overlays stay 1.0; `PrintWindow`
   is opaque. `Present(1)` blocks (~20 ms); interval is 0.
-- `RegisterHotKey(None, …)` posts `WM_HOTKEY` to the thread queue; post
-  `WM_HOTKEY` (wParam 1) to the process threads in tests.
 - `WinHTTP` needs `WINHTTP_OPTION_REDIRECT_POLICY_ALWAYS` for GitHub asset
   redirects; session and connect handles must outlive the request.
-- `tking-setup --wait-pid=N` waits before copying; `--launch` starts the exe
-  without prompting.
 - `cargo build --release` builds libraries only; the window is `-p tking-app`.
 
 ### Dialogs
@@ -59,7 +56,6 @@ Full list: `docs/history.md`.
 - `crates/dialog` paints frameless GDI windows in the palette with a modal
   loop; `WS_EX_DLGMODALFRAME` adds a 3 px white border — keep it plain;
   state in `GWLP_USERDATA`, choice via `Rc<Cell<Option<usize>>>`.
-- No Win32 integration tests: unit-test pure math, verify with `PrintWindow`.
 
 ### Panes, rendering, search
 
@@ -111,16 +107,11 @@ Full list: `docs/history.md`.
   colors; swapping `StyleColor` values does nothing when both are `None`.
 - `ghostty_tracked_grid_ref_snapshot(ref, out)` takes no terminal; a drag
   anchor must be tracked (plain refs die on mutation).
-- `Ctrl+Shift+C` never reaches the window here; `Ctrl+Insert` is a default
-  copy binding. IME is wired (`set_ime_allowed`, `Ime::Commit`) but no real
-  CJK IME was tested.
-- Posted `WM_KEYDOWN` lacks winit modifiers, so a synthetic chord arrives
-  as plain text.
+- IME is wired (`set_ime_allowed`, `Ime::Commit`) but no real CJK IME was
+  tested.
 
 ### Config and themes
 
-- `Config::set` parses file lines and `--key=value`; `config-file` is
-  intercepted by `ConfigLoad::feed` first.
 - Line order matters: `theme = X` replaces the theme at its line; later
   color lines live in `ThemeOverrides` so a light/dark pair re-resolves.
   `theme_name`, `theme_pair` and overrides count in `Config` equality.
@@ -138,21 +129,20 @@ Full list: `docs/history.md`.
   DX12 needs 0.62). See ADR 0008.
 - `Session` is `!Send`: UI thread only; a PTY reader thread forwards bytes
   via `EventLoopProxy`. `UiConfig` is not `Copy`.
-- Release builds need `ghostty-vt.dll` next to `tking.exe`; `vt-sys` copies
-  it. `tking.exe` is console-subsystem, `tking-gui.exe` window-subsystem:
-  `Run` spawns it detached, the shortcut and `--launch` target it,
-  `package`/`icon` patch both. CLI actions stay in `tking.exe`: shells
-  never wait for a GUI-subsystem exe.
+- Release builds need `ghostty-vt.dll` next to `tking.exe` (`vt-sys` copies
+  it). `tking.exe` is console-subsystem and holds all CLI actions;
+  `tking-gui.exe` is window-subsystem (`Run`, shortcut and `--launch`
+  target it).
 
 ### Shell integration
 
 - PowerShell 5.1 clears the screen (`ESC[2J`) on the first prompt after its
   marks and libghostty-vt drops that row; prompt rows live in
   `Session::prompt_rows`.
-- `OSC 133;A` starts a fresh line off the left margin: the script writes
-  `9;9`/`133;A` from the prompt function, `133;D`/`133;B` from a
-  `PSConsoleHostReadLine` wrapper. `Restricted` refuses `.ps1` in
-  `%APPDATA%`; `-EncodedCommand` is base64 UTF-16LE.
+- `OSC 133;A` starts a fresh line off the left margin (`9;9`/`133;A` from
+  the prompt function, `133;D`/`133;B` from a `PSConsoleHostReadLine`
+  wrapper); `Restricted` refuses `.ps1` in `%APPDATA%` (`-EncodedCommand`
+  is base64 UTF-16LE).
 - PowerShell/cmd title the window with their exe path at startup;
   `tab_title` ignores that. A prompt row whose first cell is blank is
   skipped when painting bars.
@@ -167,8 +157,6 @@ Full list: `docs/history.md`.
   `TKING_BRIDGE` + `TKING_BRIDGE_TOKEN`; first request must be
   `hello {token, api}`. Bad token closes the pipe; other methods check
   `known_method` + `allows` (`permission denied` if missing).
-- Agent `--set-key` needed a NUL-terminated UTF-16 target; without it
-  `CredWriteW` stored an unreachable name (fixed in agent 0.1.2).
 - `workspace.close` only closes panes opened by that extension via
   `workspace.open`; restored extension panes have `linked: None`.
 - Fixture `examples/extensions/echo`: `TKING_ECHO_SCRIPT` (script mode),
@@ -178,6 +166,15 @@ Full list: `docs/history.md`.
   strips a BOM, the JSON parser doesn't.
 - Windows named pipes serialize I/O per file object: read and write on one
   thread or deadlock (the agent does).
+- Closing a bridge pipe from the UI thread hung the window: `CloseHandle`
+  waits for the reader thread's synchronous `ReadFile`. `Pipe::close` sets
+  the flag and calls `CancelIoEx`; the handle closes in `Pipe::drop` when
+  the last `Arc` is gone (test
+  `dropping_a_bridge_with_a_silent_client_does_not_block`).
+- The agent's live region is a status row plus the input area; `clear_live`
+  moves up `1 + cursor_row` rows from `live_layout` (wrap and Shift+Enter
+  newlines), not a fixed two. The old `MoveUp(2)` erased a transcript row
+  per keystroke.
 - crossterm on Windows sends Press and Release events; ignore
   `KeyEventKind::Release` or characters double.
 - The agent's permission prompt is a modal `tking` window `Agent
@@ -185,13 +182,15 @@ Full list: `docs/history.md`.
   `navigate_search:next`, so the agent binds `ctrl+shift+a`;
   `TKING_AGENT_DEBUG` logs startup.
 - git-bash mangles `taskkill /IM`: use PowerShell `Stop-Process -Name tking
-  -Force`. `computer.press` fails on a Cyrillic layout: use `keybd_event`.
+  -Force`.
 
 ### Process and verification
 
 - `cargo fmt --check && … ; echo DONE` hides failures; run checks separately.
-- Synthetic input does not reach the window here and `CopyFromScreen`
-  fails: post `WM_*` messages, capture with `PrintWindow(hwnd, hdc, 2)`.
+- No foreground window here (`SendInput` fails with error 5): post `WM_*`
+  messages; mouse clicks drive the header and dialogs, a `WM_KEYDOWN`
+  (VK_PACKET) followed at once by `WM_CHAR` types into a pane, capture
+  with `PrintWindow(hwnd, hdc, 2)`.
 - CI (GNU host + MinGW) cannot run locally: the first run is a push. Assets
   are immutable per tag: a changed build needs a new version and tag; check
   the run before tagging.

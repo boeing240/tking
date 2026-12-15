@@ -16,6 +16,7 @@ use tking_core::extension::{API_VERSION, Manifest, Surface, allows, known_method
 use tking_core::json::Value;
 use windows::Win32::Foundation::{CloseHandle, ERROR_PIPE_CONNECTED, GetLastError, HANDLE};
 use windows::Win32::Storage::FileSystem::{PIPE_ACCESS_DUPLEX, ReadFile, WriteFile};
+use windows::Win32::System::IO::CancelIoEx;
 use windows::Win32::System::Pipes::{
     ConnectNamedPipe, CreateNamedPipeW, PIPE_READMODE_BYTE, PIPE_TYPE_BYTE, PIPE_WAIT,
 };
@@ -346,15 +347,15 @@ impl Bridge {
     /// Mark the pipe closed; the reader exits after its current reply.
     pub fn close(&self) {
         self.close.store(true, Ordering::Relaxed);
+        if let Some(pipe) = &self.pipe {
+            pipe.close();
+        }
     }
 }
 
 impl Drop for Bridge {
     fn drop(&mut self) {
         self.close();
-        if let Some(pipe) = &self.pipe {
-            pipe.close();
-        }
     }
 }
 
@@ -383,11 +384,17 @@ impl Pipe {
 }
 
 impl Pipe {
+    /// Mark the pipe closed and abort I/O pending on it, so a thread blocked
+    /// in a synchronous read or write returns. The handle itself is closed by
+    /// [`Drop`], once the last holder is gone: closing it while another thread
+    /// waits in `ReadFile` would block the caller (the UI thread when a pane
+    /// closes) until the extension happens to write something.
     fn close(&self) {
         if !self.closed.swap(true, Ordering::AcqRel) {
-            // SAFETY: the wrapper owns the handle and closes it once.
+            // SAFETY: the handle stays open until every `Arc<Pipe>` is gone;
+            // `CancelIoEx` only aborts I/O pending on it.
             unsafe {
-                let _ = CloseHandle(self.handle);
+                let _ = CancelIoEx(self.handle, None);
             }
         }
     }
@@ -396,6 +403,11 @@ impl Pipe {
 impl Drop for Pipe {
     fn drop(&mut self) {
         self.close();
+        // SAFETY: no other holder of the pipe remains, so no read or write is
+        // pending and closing the handle cannot wait.
+        unsafe {
+            let _ = CloseHandle(self.handle);
+        }
     }
 }
 
@@ -526,6 +538,48 @@ mod tests {
         assert!(params_pane(&params).is_err());
         let params = Value::Object(vec![("pane".to_owned(), Value::Null)]);
         assert_eq!(params_pane(&params).unwrap(), None);
+    }
+
+    #[test]
+    fn dropping_a_bridge_with_a_silent_client_does_not_block() {
+        use std::time::Duration;
+
+        let manifest = tking_core::parse_manifest(
+            r#"{
+                "id": "echo",
+                "name": "Echo",
+                "version": "0.1.0",
+                "api": 1,
+                "min_tking": "0.10.0",
+                "permissions": [],
+                "surfaces": [{"id": "echo", "title": "Echo", "program": "echo.ps1"}]
+            }"#,
+        )
+        .unwrap();
+        let surface = manifest.surface(None).unwrap().clone();
+        let endpoint = Endpoint::new();
+        let bridge =
+            Bridge::start(endpoint.clone(), &manifest, &surface, |_, _| {}, || {}).unwrap();
+        // The client connects and stays quiet, so the bridge reader sits in
+        // `ReadFile` while the pane closes.
+        let client = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&endpoint.pipe)
+            .unwrap();
+        thread::sleep(Duration::from_millis(100));
+        let (done, dropped) = mpsc::channel();
+        let closer = thread::spawn(move || {
+            drop(bridge);
+            let _ = done.send(());
+        });
+        let outcome = dropped.recv_timeout(Duration::from_secs(2));
+        drop(client);
+        closer.join().unwrap();
+        assert!(
+            outcome.is_ok(),
+            "dropping the bridge blocked on the reader's pending read"
+        );
     }
 
     #[test]

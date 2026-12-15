@@ -1195,3 +1195,41 @@ points at `v0.11.2`. Assets: `tking-0.11.2-x86_64-pc-windows-gnu.zip`
 `tking 0.11.2`) and `tking-gui.exe` (subsystem 2). Installed agent updated
 to 0.1.2 with `tking extension update agent --yes` against the updated
 catalog.
+
+Agent live region stays put while typing (2026-12-15): typing in the
+agent pane moved the status line and prompt up one row per keystroke,
+eating the transcript above. Cause: `Tui::clear_live` issued `MoveUp(2)`,
+but `draw_live` leaves the cursor on the prompt row, one row below the
+status row, so the clear started one row above the status line. Fix in
+`tking-agent` 0.1.3 (`src/tui.rs`): `live_layout(width)` simulates the
+prompt and input (wrap by cell width, Shift+Enter newlines, cursor
+position) and `clear_live` moves up `1 + cursor_row`; `draw_live` places
+the cursor from the last input row; `status_line` truncates by cells, not
+chars; `\x1b[K` is skipped on a full row so pending wrap cannot erase the
+last cell. Tests:
+`the_live_region_stays_on_the_status_row_while_typing`,
+`live_layout_tracks_wrapped_and_multiline_input`,
+`status_is_truncated_by_cells_not_chars`. Verified in a temp-profile
+debug `tking-gui` with the debug agent: typing `абвгде` through posted
+`WM_KEYDOWN`+`WM_CHAR` left the welcome lines and status row in place.
+Agent CI run `49618988364` green; release run `49618996224` success;
+`agent-0.1.3.zip` sha256
+`fb8a4951ffec528b5b688e3a93f7419733138cb55b7714e298dc2a8a4edbf9a3`
+(manifest 0.1.3, `agent.exe --version` prints `agent 0.1.3`);
+`extensions/index.json` updated to 0.1.3.
+
+Closing an extension pane hung tking (2026-12-15): closing the tab or pane
+of the agent froze the window (Not Responding) with the agent still alive
+and the state file not rewritten. Repro: restored `[H 0.5 shell agent]`,
+clicked the tab close button, confirmed the close dialog — tking froze.
+Cause: `close_surface_handle` drops the pane's `Bridge` before killing the
+PTY; `Bridge::drop` called `CloseHandle` on the pipe while the bridge
+reader thread sat in a synchronous `ReadFile` on the same handle, and
+`CloseHandle` waits for pending synchronous I/O — the agent was idle and
+never wrote, so the UI thread blocked forever. Fix: `Pipe::close` only
+marks the pipe closed and calls `CancelIoEx` to wake the reader/writer;
+the handle is closed in `Pipe::drop` once the last `Arc<Pipe>` is gone
+(`Bridge::close` now cancels too). Test:
+`dropping_a_bridge_with_a_silent_client_does_not_block`. Verified with
+the same repro after the fix: tab close and confirm exit cleanly; fmt,
+clippy `-D warnings`, `cargo test --workspace` green.
