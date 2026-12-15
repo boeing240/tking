@@ -685,6 +685,13 @@ impl State {
         if cli.new_tab && !quick {
             workspace.new_tab();
         }
+        // Extension surfaces are overlay panes; the saved state only records
+        // what each leaf runs, so the flag comes back from the kind.
+        for (pane, kind) in &restored_kinds {
+            if kind.extension_id().is_some() {
+                workspace.set_floating(*pane, true);
+            }
+        }
         let mut state = State {
             proxy,
             role,
@@ -1390,12 +1397,33 @@ impl State {
     fn find_hit(&self, position: PhysicalPosition<f64>) -> Option<FindBarHit> {
         self.find.as_ref()?;
         let pane = self.workspace.focused_pane();
-        let rect = self
+        let rect = self.find_rect(pane)?;
+        self.ui.find_bar_layout(rect).hit(position.x, position.y)
+    }
+
+    /// The part of `pane`'s rect the find bar may use: a floating overlay
+    /// covers the right side of its sibling, so the bar stays in the part
+    /// that is still visible.
+    fn find_rect(&self, pane: PaneId) -> Option<Rect> {
+        let mut rect = self
             .pane_rects
             .iter()
             .find(|(id, _)| *id == pane)
             .map(|(_, rect)| *rect)?;
-        self.ui.find_bar_layout(rect).hit(position.x, position.y)
+        if !self.workspace.is_floating(pane) {
+            for (other, cover) in &self.pane_rects {
+                if *other != pane
+                    && self.workspace.is_floating(*other)
+                    && cover.x > rect.x
+                    && cover.x < rect.x + rect.width
+                    && cover.y < rect.y + rect.height
+                    && rect.y < cover.y + cover.height
+                {
+                    rect.width = cover.x - rect.x;
+                }
+            }
+        }
+        Some(rect)
     }
 
     fn find_bar_click(&mut self, hit: FindBarHit) {
@@ -2249,6 +2277,9 @@ impl State {
         let Some(pane) = self.workspace.new_split(SplitAxis::Horizontal) else {
             return Err("cannot split the focused pane".to_owned());
         };
+        if kind.extension_id().is_some() {
+            self.workspace.set_floating(pane, true);
+        }
         self.kinds.insert(pane, kind);
         if let Some(cwd) = cwd {
             self.restore_cwds.insert(pane, cwd.display().to_string());
@@ -2404,6 +2435,7 @@ impl State {
 
     fn spawn_surface(&mut self, pane: PaneId, cols: u16, rows: u16) -> Result<(), Box<dyn Error>> {
         let mut session = Session::new(cols, rows)?;
+        session.set_resize_pull_scrollback(false)?;
         session.set_scrollback_lines(self.config.scrollback_lines)?;
         session.apply_theme(&self.config.theme)?;
         session.set_cursor(self.config.cursor_style, self.config.cursor_blink)?;
@@ -2664,6 +2696,7 @@ impl State {
         let Some(pane) = self.workspace.new_split(SplitAxis::Horizontal) else {
             return;
         };
+        self.workspace.set_floating(pane, true);
         self.kinds.insert(pane, target);
         self.pending_links.insert(pane, previous);
         self.apply_layout();
@@ -2832,6 +2865,7 @@ impl State {
         let (pane, rect) = self
             .pane_rects
             .iter()
+            .rev()
             .find(|(_, rect)| rect.contains(position.x, position.y))?;
         let (x, y) = self.ui.cell_at(
             position.x - rect.x as f64,
@@ -3118,6 +3152,7 @@ impl State {
         let (pane, rect) = self
             .pane_rects
             .iter()
+            .rev()
             .find(|(_, rect)| rect.contains(position.x, position.y))?;
         let surface = self.surfaces.get(pane)?;
         let bar = surface.session.scrollbar().ok()?;
@@ -3344,6 +3379,7 @@ impl State {
 
         let scene = {
             let focused = self.workspace.focused_pane();
+            let find_pane = self.find_rect(focused);
             let rects: HashMap<PaneId, Rect> = self.pane_rects.iter().copied().collect();
             let mut panes = Vec::with_capacity(self.pane_rects.len());
             for (pane, surface) in self.surfaces.iter_mut() {
@@ -3354,18 +3390,20 @@ impl State {
                         session: &mut surface.session,
                         focused: *pane == focused,
                         scrollbar: self.config.scrollbar,
+                        overlay: self.workspace.is_floating(*pane),
                     });
                 }
             }
+            // Floating panes paint over their siblings, so they go last.
+            panes.sort_by_key(|pane| pane.overlay);
             let bar = find.as_ref().and_then(|bar| {
-                let pane = rects.get(&focused)?;
                 Some(FindBar {
                     needle: &bar.needle,
                     focused: bar.focused,
                     total: bar.total,
                     selected: bar.selected,
                     running: bar.running,
-                    pane: *pane,
+                    pane: find_pane?,
                 })
             });
             let mut frame = Frame {

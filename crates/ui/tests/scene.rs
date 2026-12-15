@@ -411,6 +411,7 @@ fn panes_draw_inside_their_own_rectangles() {
                 session: &mut left,
                 focused: true,
                 scrollbar: false,
+                overlay: false,
             },
             PaneView {
                 id: PaneId(2),
@@ -423,6 +424,7 @@ fn panes_draw_inside_their_own_rectangles() {
                 session: &mut right,
                 focused: false,
                 scrollbar: false,
+                overlay: false,
             },
         ],
         header: None,
@@ -447,6 +449,81 @@ fn panes_draw_inside_their_own_rectangles() {
         .collect();
     assert_eq!(blocks.len(), 1, "only the focused pane draws a cursor");
     assert!(blocks[0].x < 200.0);
+}
+
+#[test]
+fn an_overlay_pane_covers_its_sibling_in_the_overlay_layer() {
+    let mut ui = ui();
+    let mut base = Session::new(20, 4).expect("session");
+    base.feed(b"B");
+    let mut overlay = Session::new(20, 4).expect("session");
+    overlay.feed(b"O");
+    let background = overlay
+        .render_mut()
+        .expect("render")
+        .background()
+        .expect("background");
+
+    let mut frame = Frame {
+        width: 400,
+        height: 200,
+        panes: vec![
+            PaneView {
+                id: PaneId(1),
+                rect: Rect {
+                    // The terminal keeps its full width under the overlay.
+                    x: 0,
+                    y: 0,
+                    width: 400,
+                    height: 200,
+                },
+                session: &mut base,
+                focused: false,
+                scrollbar: false,
+                overlay: false,
+            },
+            PaneView {
+                id: PaneId(2),
+                rect: Rect {
+                    x: 200,
+                    y: 0,
+                    width: 200,
+                    height: 200,
+                },
+                session: &mut overlay,
+                focused: true,
+                scrollbar: false,
+                overlay: true,
+            },
+        ],
+        header: None,
+        find: None,
+    };
+    let scene = ui.build_frame(&mut frame).expect("scene");
+
+    let (overlay_solid, overlay_glyph) = scene.overlay.expect("an overlay layer");
+    assert!(
+        scene.solids[overlay_solid..]
+            .iter()
+            .any(|quad| quad.x <= 200.0
+                && quad.y == 0.0
+                && quad.width >= 200.0
+                && quad.height == 200.0
+                && quad.color == background),
+        "the overlay pane fills its rect with the default background"
+    );
+    assert!(
+        scene.glyphs[..overlay_glyph]
+            .iter()
+            .all(|quad| quad.x < 200.0),
+        "the covered pane stays in the base layer"
+    );
+    assert!(
+        scene.glyphs[overlay_glyph..]
+            .iter()
+            .any(|quad| quad.x >= 200.0),
+        "the overlay pane's glyph paints after the boundary"
+    );
 }
 
 #[test]
@@ -485,6 +562,7 @@ fn the_header_draws_each_title_inside_its_tab() {
             session: &mut session,
             focused: true,
             scrollbar: false,
+            overlay: false,
         }],
         header: Some(Header {
             titles: &titles,
@@ -695,6 +773,7 @@ fn the_find_bar_draws_only_inside_its_rect() {
             session: &mut session,
             focused: true,
             scrollbar: false,
+            overlay: false,
         }],
         header: None,
         find: None,
@@ -710,6 +789,7 @@ fn the_find_bar_draws_only_inside_its_rect() {
             session: &mut session,
             focused: true,
             scrollbar: false,
+            overlay: false,
         }],
         header: None,
         find: Some(tking_ui::FindBar {
@@ -764,6 +844,7 @@ fn the_find_bar_paints_in_the_overlay_layer() {
             session: &mut session,
             focused: true,
             scrollbar: false,
+            overlay: false,
         }],
         header: None,
         find: None,
@@ -779,6 +860,7 @@ fn the_find_bar_paints_in_the_overlay_layer() {
             session: &mut session,
             focused: true,
             scrollbar: false,
+            overlay: false,
         }],
         header: None,
         find: Some(tking_ui::FindBar {
@@ -851,6 +933,7 @@ fn search_matches_take_the_selection_colors() {
             session: &mut session,
             focused: true,
             scrollbar: false,
+            overlay: false,
         }],
         header: None,
         find: None,
@@ -889,6 +972,7 @@ fn the_selected_match_gets_an_outline() {
             session: &mut session,
             focused: true,
             scrollbar: false,
+            overlay: false,
         }],
         header: None,
         find: None,

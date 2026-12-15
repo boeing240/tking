@@ -67,6 +67,8 @@ impl Rect {
 #[derive(Debug, Clone, PartialEq)]
 pub struct SplitTree {
     root: Node,
+    /// Panes that overlay their sibling instead of taking space from it.
+    floating: Vec<PaneId>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -139,6 +141,7 @@ impl SplitTree {
     pub fn new(pane: PaneId) -> SplitTree {
         SplitTree {
             root: Node::Leaf(pane),
+            floating: Vec::new(),
         }
     }
 
@@ -160,7 +163,27 @@ impl SplitTree {
         let root = std::mem::replace(&mut self.root, Node::Leaf(pane));
         let (root, _) = close_node(root, pane);
         self.root = root;
+        self.floating.retain(|id| *id != pane);
         true
+    }
+
+    /// Make `pane` overlay its sibling. The sibling keeps its full area and
+    /// the floating pane takes its own side of the split on top of it, so
+    /// resizing never reflows what is underneath. `false` puts it back in
+    /// the layout.
+    pub fn set_floating(&mut self, pane: PaneId, floating: bool) {
+        if floating {
+            if self.contains(pane) && !self.floating.contains(&pane) {
+                self.floating.push(pane);
+            }
+        } else {
+            self.floating.retain(|id| *id != pane);
+        }
+    }
+
+    /// Whether `pane` overlays its sibling.
+    pub fn is_floating(&self, pane: PaneId) -> bool {
+        self.floating.contains(&pane)
     }
 
     /// Whether the tree holds `pane`.
@@ -185,16 +208,19 @@ impl SplitTree {
     pub fn from_shape(shape: &TreeShape, mut pane: impl FnMut() -> PaneId) -> SplitTree {
         SplitTree {
             root: Node::from_shape(shape, &mut pane),
+            floating: Vec::new(),
         }
     }
 
-    /// The area of every pane, row-major in tree order.
+    /// The area of every pane, row-major in tree order, floating panes last.
     ///
     /// `min_width` and `min_height` keep both sides of a split usable; when
     /// the area is too small for that, it is divided evenly instead.
     pub fn rects(&self, area: Rect, min_width: u32, min_height: u32) -> Vec<(PaneId, Rect)> {
         let mut rects = Vec::new();
-        self.root.rects(area, min_width, min_height, &mut rects);
+        self.root
+            .rects(area, min_width, min_height, &self.floating, &mut rects);
+        rects.sort_by_key(|(pane, _)| self.floating.contains(pane));
         rects
     }
 
@@ -396,7 +422,14 @@ impl Node {
         }
     }
 
-    fn rects(&self, rect: Rect, min_width: u32, min_height: u32, out: &mut Vec<(PaneId, Rect)>) {
+    fn rects(
+        &self,
+        rect: Rect,
+        min_width: u32,
+        min_height: u32,
+        floating: &[PaneId],
+        out: &mut Vec<(PaneId, Rect)>,
+    ) {
         match self {
             Node::Leaf(id) => out.push((*id, rect)),
             Node::Split {
@@ -406,8 +439,31 @@ impl Node {
                 second,
             } => {
                 let (a, b) = divide(rect, *axis, *ratio, min_width, min_height);
-                first.rects(a, min_width, min_height, out);
-                second.rects(b, min_width, min_height, out);
+                let first_floats = first.has_floating(floating);
+                let second_floats = second.has_floating(floating);
+                // A floating second child covers the first instead of taking
+                // space from it; the first keeps the whole node's area.
+                let first_rect = if second_floats && !first_floats {
+                    rect
+                } else {
+                    a
+                };
+                let second_rect = if first_floats && !second_floats {
+                    rect
+                } else {
+                    b
+                };
+                first.rects(first_rect, min_width, min_height, floating, out);
+                second.rects(second_rect, min_width, min_height, floating, out);
+            }
+        }
+    }
+
+    fn has_floating(&self, floating: &[PaneId]) -> bool {
+        match self {
+            Node::Leaf(id) => floating.contains(id),
+            Node::Split { first, second, .. } => {
+                first.has_floating(floating) || second.has_floating(floating)
             }
         }
     }
@@ -657,6 +713,21 @@ impl Workspace {
         self.active = self.tabs.len() - 1;
         self.zoomed = false;
         (self.active, pane)
+    }
+
+    /// Make a pane overlay its sibling; see [`SplitTree::set_floating`].
+    pub fn set_floating(&mut self, pane: PaneId, floating: bool) {
+        for tab in &mut self.tabs {
+            if tab.layout.contains(pane) {
+                tab.layout.set_floating(pane, floating);
+                return;
+            }
+        }
+    }
+
+    /// Whether `pane` is a floating overlay pane; see [`SplitTree::is_floating`].
+    pub fn is_floating(&self, pane: PaneId) -> bool {
+        self.tabs.iter().any(|tab| tab.layout.is_floating(pane))
     }
 
     /// Split the focused pane; the new pane takes focus.
@@ -1237,5 +1308,74 @@ mod tests {
         assert!(workspace.toggle_zoom());
         assert!(workspace.goto_tab(1));
         assert!(!workspace.zoomed());
+    }
+
+    #[test]
+    fn a_floating_pane_overlays_its_sibling_without_taking_space() {
+        let mut tree = SplitTree::new(PaneId(1));
+        assert!(tree.split(PaneId(1), SplitAxis::Horizontal, PaneId(2)));
+        tree.set_floating(PaneId(2), true);
+        assert!(tree.is_floating(PaneId(2)));
+        let rects = tree.rects(AREA, MIN_W, MIN_H);
+        assert_eq!(rects[0], (PaneId(1), AREA));
+        assert_eq!(
+            rects[1],
+            (
+                PaneId(2),
+                Rect {
+                    x: 500,
+                    width: 500,
+                    ..AREA
+                }
+            )
+        );
+    }
+
+    #[test]
+    fn resizing_a_floating_split_moves_only_the_overlay() {
+        let mut tree = SplitTree::new(PaneId(1));
+        tree.split(PaneId(1), SplitAxis::Horizontal, PaneId(2));
+        tree.set_floating(PaneId(2), true);
+        assert!(tree.resize(PaneId(2), SplitDirection::Left, 100, AREA, MIN_W, MIN_H));
+        let rects = tree.rects(AREA, MIN_W, MIN_H);
+        assert_eq!(rects[0], (PaneId(1), AREA));
+        assert_eq!(rects[1].1.x, 400);
+        assert_eq!(rects[1].1.width, 600);
+    }
+
+    #[test]
+    fn closing_a_floating_pane_clears_its_flag() {
+        let (mut workspace, first) = Workspace::new();
+        let second = workspace.new_split(SplitAxis::Horizontal).expect("split");
+        workspace.set_floating(second, true);
+        assert!(workspace.is_floating(second));
+        let rects = workspace.visible_rects(AREA, MIN_W, MIN_H);
+        assert_eq!(rects[0], (first, AREA));
+        assert_eq!(rects[1].1.width, 500);
+
+        workspace.close_surface(second);
+        assert!(!workspace.is_floating(second));
+        assert_eq!(
+            workspace.visible_rects(AREA, MIN_W, MIN_H),
+            vec![(first, AREA)]
+        );
+    }
+
+    #[test]
+    fn unsetting_floating_restores_the_normal_split() {
+        let mut tree = SplitTree::new(PaneId(1));
+        tree.split(PaneId(1), SplitAxis::Horizontal, PaneId(2));
+        tree.set_floating(PaneId(2), true);
+        tree.set_floating(PaneId(2), false);
+        let rects = tree.rects(AREA, MIN_W, MIN_H);
+        assert_eq!(rects[0].1.width, 500);
+        assert_eq!(
+            rects[1].1,
+            Rect {
+                x: 500,
+                width: 500,
+                ..AREA
+            }
+        );
     }
 }

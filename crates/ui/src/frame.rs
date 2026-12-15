@@ -13,6 +13,10 @@ pub struct PaneView<'a> {
     pub focused: bool,
     /// Draw the scrollbar overlay when the pane has scrollback.
     pub scrollbar: bool,
+    /// Paint the pane in the overlay layer over its sibling, filling its
+    /// area with the default background first. The panes before it keep
+    /// their own rects and never see a resize.
+    pub overlay: bool,
 }
 
 /// The window header: one tab per surface, the new-tab button and the window

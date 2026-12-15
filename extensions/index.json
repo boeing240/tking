@@ -4,15 +4,15 @@
     {
       "id": "agent",
       "name": "AI Agent",
-      "version": "0.1.1",
+      "version": "0.1.2",
       "api": 1,
       "min_tking": "0.11.0",
       "summary": "AI agent in the terminal with tools, permissions and tking pane context",
       "author": "boeing240",
       "homepage": "https://github.com/boeing240/tking-agent",
       "permissions": ["terminal.read", "terminal.input", "workspace", "dialogs", "notify"],
-      "url": "https://github.com/boeing240/tking-agent/releases/download/v0.1.1/agent-0.1.1.zip",
-      "sha256": "eb05764f337022f5b661071f3a1c86ccd213b3c80b6b69703eb6d5016d8df5db"
+      "url": "https://github.com/boeing240/tking-agent/releases/download/v0.1.2/agent-0.1.2.zip",
+      "sha256": "63230c334b6db5e4f117f7d5bc16322168b32379b5db4beed657b250ca068c1c"
     }
   ]
 }

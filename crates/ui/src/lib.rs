@@ -460,6 +460,7 @@ impl Ui {
                 session,
                 focused: true,
                 scrollbar: false,
+                overlay: false,
             }],
             header: None,
             find: None,
@@ -492,8 +493,13 @@ impl Ui {
             if let Some(header) = &frame.header {
                 self.fill_header(&mut scene, header, &mut overflow);
             }
+            let has_overlay = frame.panes.iter().any(|pane| pane.overlay);
             for pane in &mut frame.panes {
-                if pane.scrollbar
+                // An overlay pane covers the scrollbar of the panes under it
+                // and its own text paints in the overlay layer, above any
+                // scrollbar solid, so no scrollbar is drawn while one is up.
+                if !has_overlay
+                    && pane.scrollbar
                     && let Ok(bar) = pane.session.scrollbar()
                 {
                     scrollbars.push((pane.rect, bar, pane.focused));
@@ -557,6 +563,9 @@ impl Ui {
         pane: &mut PaneView<'_>,
         overflow: &mut bool,
     ) -> Result<(), UiError> {
+        if pane.overlay {
+            scene.begin_overlay();
+        }
         let (cols, rows) = pane.session.size()?;
         let selected = pane.session.selection_cells(cols, rows);
         let search = pane.session.search_cells(cols, rows);
@@ -607,6 +616,26 @@ impl Ui {
         let render = pane.session.render_mut()?;
         let default_bg = render.background()?;
         let default_fg = render.foreground()?;
+        if pane.overlay {
+            // The pane sits over its sibling, so it needs its own backdrop:
+            // the sibling's background and glyphs are in the base layer and
+            // would otherwise show through every empty cell.
+            scene.solids.push(SolidQuad {
+                x: pane.rect.x as f32,
+                y: pane.rect.y as f32,
+                width: pane.rect.width as f32,
+                height: pane.rect.height as f32,
+                color: default_bg,
+            });
+            let edge = self.scale.round().max(1.0);
+            scene.solids.push(SolidQuad {
+                x: pane.rect.x as f32,
+                y: pane.rect.y as f32,
+                width: edge,
+                height: pane.rect.height as f32,
+                color: blend(default_bg, default_fg, 0.18),
+            });
+        }
         let palette = render.palette()?;
         let cursor = render.cursor()?;
         let cursor_color = render.cursor_color()?.unwrap_or(default_fg);

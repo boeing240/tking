@@ -780,6 +780,25 @@ impl Terminal {
         )
     }
 
+    /// Whether a resize may pull rows out of scrollback into the active area.
+    ///
+    /// ConPTY keeps its own screen buffer, so a pty-backed surface turns this
+    /// off: the rows it would pull back are not the ones the pty repaints.
+    pub fn set_resize_pull_scrollback(&mut self, enabled: bool) -> Result<()> {
+        let value = enabled;
+        check(
+            // SAFETY: option expects a `bool*`; `value` outlives the call.
+            unsafe {
+                ghostty_terminal_set(
+                    self.handle,
+                    GhosttyTerminalOption::ResizePullScrollback,
+                    (&value as *const bool).cast(),
+                )
+            },
+            "ghostty_terminal_set(ResizePullScrollback)",
+        )
+    }
+
     /// Cap the bytes stored for Kitty images; `None` restores the default.
     ///
     /// A zero limit is how Kitty graphics are turned off: the terminal

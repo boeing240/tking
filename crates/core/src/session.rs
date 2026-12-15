@@ -763,6 +763,15 @@ impl Session {
         self.render.update(&self.terminal)
     }
 
+    /// Whether a resize may pull rows out of scrollback into the active area.
+    ///
+    /// A pty with its own screen buffer (ConPTY) needs this off: the grid
+    /// must not show scrollback rows the pty will not repaint.
+    pub fn set_resize_pull_scrollback(&mut self, enabled: bool) -> Result<()> {
+        self.terminal.set_resize_pull_scrollback(enabled)?;
+        self.render.update(&self.terminal)
+    }
+
     /// Apply a theme: the 16 ANSI colors on top of the library palette, plus
     /// the default background, foreground and cursor colors.
     ///
@@ -1122,6 +1131,33 @@ mod tests {
         let render = session.render_mut().expect("render snapshot");
         assert_eq!(render.size().expect("snapshot size"), (30, 6));
         assert_eq!(render.row_text(0).expect("first row"), "hello");
+    }
+
+    #[test]
+    fn resize_with_pull_disabled_keeps_the_viewport_anchored() {
+        let feed = |session: &mut Session| session.feed(b"a\r\nb\r\nc\r\nd\r\ne");
+
+        let mut pulled = Session::new(5, 3).expect("create session");
+        feed(&mut pulled);
+        pulled.resize(5, 4, 8, 16).expect("resize");
+        assert_eq!(
+            pulled.text().expect("text")[0],
+            "b",
+            "the default pulls a scrollback row into the viewport"
+        );
+
+        let mut anchored = Session::new(5, 3).expect("create session");
+        anchored
+            .set_resize_pull_scrollback(false)
+            .expect("pull flag");
+        feed(&mut anchored);
+        anchored.resize(5, 4, 8, 16).expect("resize");
+        let rows = anchored.text().expect("text");
+        assert_eq!(
+            rows[0], "c",
+            "without pull the viewport keeps its first row"
+        );
+        assert_eq!(rows[3], "", "the added row is blank");
     }
 
     #[test]

@@ -1141,3 +1141,44 @@ points at `v0.11.1`. Assets: `tking-0.11.1-x86_64-pc-windows-gnu.zip`
 Issue `boeing240/tking-agent#1` closed with the cause and fix comment;
 the agent repo stays at `v0.1.1` (no commits after the tag). The
 `v0.11.0` tag stayed without the `679adae` fixes, which shipped here.
+
+Extension overlay panes (2026-12-15): opening the agent pane narrowed the
+terminal (190 → 94 columns maximized, 80 → 39 at the default 816 px
+window) and libghostty-vt reflowed the scrollback; ConPTY programs that
+format to the console width (the PowerShell `ls` table at 56 columns)
+hard-wrap with real line breaks and never unwrap when the pane widens, so
+the text stayed mangled. A second ConPTY mismatch: `ResizePullScrollback`
+defaulted to true, pulling scrollback rows into the viewport when the pane
+grows, which ConPTY then overwrote. Fix (ADR 0024): extension surfaces are
+floating overlay panes (`SplitTree::floating`, `Workspace::set_floating`);
+the terminal keeps its whole rect and grid, the overlay takes its split
+side on top (`PaneView.overlay` paints it in the overlay layer with an
+opaque default-background fill and a 1 px separator, sorted last); no
+scrollbars while an overlay is up, `pane_at`/`scrollbar_hit` iterate in
+reverse, the find bar clips to the visible part of a covered pane, and
+restore derives floating from the extension kind. `spawn_surface` also
+calls `Session::set_resize_pull_scrollback(false)`. Verified in a
+temp-profile debug `tking-gui`: 1936×1048 window with 166-char ROW lines —
+before the split one line per row, after it the same unwrapped rows with
+the right half covered by the Agent pane; 816×508 window with `ls` at 80
+columns — the table stayed unchanged after the split (was 80 → 39 reflow).
+Tests: `layout::tests::a_floating_pane_overlays_its_sibling_without_taking_space`,
+`resizing_a_floating_split_moves_only_the_overlay`,
+`closing_a_floating_pane_clears_its_flag`,
+`unsetting_floating_restores_the_normal_split`,
+`session::tests::resize_with_pull_disabled_keeps_the_viewport_anchored`,
+`an_overlay_pane_covers_its_sibling_in_the_overlay_layer`; fmt, clippy
+`-D warnings`, `cargo test --workspace` green.
+
+Agent provider, key and 0.1.2 (2026-12-15): `%APPDATA%\tking-agent\config.json`
+now defaults to `starimg` (`kind: openai`, `https://ai.starimg.ru/v1`, model
+`deepseek-v4.1-flash-1017`), with `openai` and `anthropic` entries kept;
+`STARIMG_API_KEY` is stored in Windows Credential Manager as
+`tking-agent:starimg` and `agent --once` replies (`pong`). `agent 0.1.1
+--set-key` stored an unreachable credential: `set_key` encoded the target
+without the NUL terminator `CredReadW` reads, so `key_for` never found it.
+Fixed in `tking-agent` 0.1.2 (`credential_target_utf16`, test
+`credential_targets_end_with_a_nul`); CI run `49607908165` green, release
+run `49607913473` success, `agent-0.1.2.zip` sha256
+`63230c334b6db5e4f117f7d5bc16322168b32379b5db4beed657b250ca068c1c`;
+`extensions/index.json` updated to 0.1.2.

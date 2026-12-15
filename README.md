@@ -339,9 +339,10 @@ tking extension remove <id>
 tking extension update [<id>]
 ```
 
-An extension surface is an ordinary pane with a kind: the action
+An extension surface is a floating pane with a kind: the action
 `extension:<id>[.<surface>]` focuses a matching pane in the active tab or
-splits the focused pane to the right and links the new pane to it. The
+opens an overlay pane on the right and links the new pane to it; the
+terminal underneath keeps its grid and is never resized (ADR 0024). The
 surface program receives `TKING_SURFACE`, `TKING_PANE`, `TKING_BRIDGE`,
 `TKING_BRIDGE_TOKEN` and the theme colors, and talks to tking over a private
 named pipe (context of the linked pane, typing into it, opening panes, themed
@@ -357,7 +358,8 @@ another catalog with `extension-catalog = URL` in the config or
 The `agent` extension ([`boeing240/tking-agent`](https://github.com/boeing240/tking-agent))
 is an AI agent in a tking pane: install it from the manager or with
 `tking extension install agent --yes`, then press `ctrl+shift+a` to open it
-split beside the focused pane. It reads the linked pane's working directory,
+as an overlay pane on the right without resizing the terminal. It reads the
+linked pane's working directory,
 viewport and selection, calls OpenAI-compatible or Anthropic endpoints, and
 works through tools — files, search, shell, subagents, skills, memory, MCP
 servers and LSP diagnostics — with a permission dialog in tking for

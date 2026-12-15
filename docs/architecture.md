@@ -116,7 +116,11 @@
 binary splits (axis, ratio), and a `Workspace` of `Tab`s with a focused pane
 and a pane-id allocator. It computes pane rectangles for an area with a
 minimum size, geometric focus, split resizing (the nearest ancestor on the
-matching axis, clamped by the minimum) and the zoomed view. `crates/app` maps
+matching axis, clamped by the minimum) and the zoomed view. A floating pane
+(extension surfaces, ADR 0024) overlays its sibling: it takes its side of
+the split on top while the sibling keeps the whole area, so opening or
+closing it never resizes the terminal; `SplitTree::rects` returns floating
+panes last. `crates/app` maps
 `PaneId` to a `Surface { Session, Pty, exited }` and owns the geometry pass:
 one layout pass divides the area below the header and resizes every visible
 pane's session and pty.
@@ -173,8 +177,9 @@ surface }`: `spawn_surface` resolves the program inside the extension folder,
 skips shell integration and passes `TKING_SURFACE`, `TKING_PANE`,
 `TKING_BRIDGE`, `TKING_BRIDGE_TOKEN` and `TKING_THEME_*`. The
 `extension:<id>[.<surface>]` action focuses an existing pane, returns to its
-linked pane when focused, or splits the focused pane to the right and links
-the new pane to it; manifest `default_keybind`s form a binding layer after
+linked pane when focused, or opens a floating overlay pane to the right
+(ADR 0024) and links the new pane to it; manifest `default_keybind`s form a
+binding layer after
 the config's. The saved state adds `ext "<id>.<surface>"` to a pane and
 restore spawns the extension or falls back to the shell when it is missing.
 
