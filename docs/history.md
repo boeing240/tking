@@ -1325,3 +1325,14 @@ line with `echo one`, built-ins for `git` (history first after running
 suggestions file recorded `echo one` (2) and `git log` (1) with no prompt
 text. `cargo fmt --all`, `cargo clippy --workspace --all-targets -- -D
 warnings` and `cargo test --workspace` green.
+
+Release 0.11.4 (2026-12-15): CI `49660375316` on `f0e55c5` green; tag
+`v0.11.4` pushed; release run `49660994758` success; `releases/latest`
+points at `v0.11.4`. Assets: `tking-0.11.4-x86_64-pc-windows-gnu.zip`
+(2918041 bytes, sha256
+`223264f0dfcea53891e52ce2c4a89798372110c59ecb3dfbc9dbb0915aeed39f`),
+`tking-setup-0.11.4.exe` (7306752 bytes, sha256
+`b311ee1430376611af3faba231dfa8a0d356d1625f92dd31ed27429678a49d34`),
+`SHA256SUMS` (both OK); the zip holds `ghostty-vt.dll`,
+`LICENSE-libghostty-vt.txt`, `README.md`, `tking.exe` (prints
+`tking 0.11.4`) and `tking-gui.exe`.

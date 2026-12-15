@@ -10,11 +10,10 @@ Next milestone from the ROADMAP backlog after `0.11.4`.
 
 ## Now
 
-- `0.11.4` adds terminal command suggestions: popup while typing,
-  history + built-ins, frequency ordering, context-aware store
+- `0.11.4` (tag `v0.11.4`) adds terminal command suggestions: popup while
+  typing, history + built-ins, frequency ordering, context store
   (`%APPDATA%\tking\suggestions`, ADR 0025). Fixed the PowerShell blank
-  row from `133;A` (`tking.ps1` no longer sends it; prompt row/col
-  captured when drawn).
+  row from `133;A` (`tking.ps1` omits it; prompt row/col captured on draw).
 - `0.11.3` (tag `v0.11.3`) fixed the extension-close hang (`CancelIoEx`
   on the bridge pipe); agent 0.1.5 (tag `v0.1.5`, catalog updated) fixes
   status strip, SSE UTF-8, `cmd` CP866 output and Esc cancel (tree-kill).
