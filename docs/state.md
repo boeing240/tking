@@ -11,10 +11,10 @@ Next milestone from the ROADMAP backlog after `0.11.3`.
 ## Now
 
 - `0.11.3` (tag `v0.11.3`) fixed the extension-close hang (`CancelIoEx`
-  on the bridge pipe); agent 0.1.4 (tag `v0.1.4`, catalog updated) pins the
-  status strip during turns, decodes UTF-8 per SSE line (`SseBuffer` /
-  `Utf8Stream`, no `�` squares; WinHTTP read buffer 512), and cancels hung
-  provider/tool work with Esc (tree-kill). Evidence: history.
+  on the bridge pipe); agent 0.1.5 (tag `v0.1.5`, catalog updated) pins the
+  status strip during turns, decodes SSE UTF-8 per line, fixes `cmd`
+  output decoding (`chcp 65001` + OEM code page fallback for CP866), and
+  cancels hung provider/tool work with Esc (tree-kill). Evidence: history.
 - Next: pick the next milestone from the backlog; on Windows that is
   Accessibility (UI Automation); macOS/Linux need another host.
 - Live pitfalls: libghostty-vt applies GB9 only (extend/ZWJ attach
@@ -172,8 +172,8 @@ Full list: `docs/history.md`.
   a footer below streamed text (`stream_col` + `footer_below`).
 - WinHTTP `WinHttpReadData` blocks until its buffer fills or the response
   ends: 4096 buffered a whole 3.6 s stream; 512 gives ~0.3 s batches.
-  Decode UTF-8 only per full SSE line (`SseBuffer` / `Utf8Stream`), never
-  per read (`from_utf8_lossy` gives `�` squares).
+  Decode UTF-8 per full SSE line (`SseBuffer`); shell output is decoded
+  whole (UTF-8, else system OEM code page — `cmd` prints CP866).
 - Esc/Ctrl+C latch in `cancel` (UI thread polls keys, workers read
   `requested()`); shell kills use `taskkill /F /T` or grandchildren hold
   pipes and reader joins hang.

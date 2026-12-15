@@ -1281,3 +1281,19 @@ Agent CI run `49642779941` green; release run `49642784535` success;
 `f23fa5f505a1d2282e769d5d917d4deeb52c0205f6239e1f6965e5c08f370c9e`
 (manifest 0.1.4, `agent.exe --version` prints `agent 0.1.4`);
 `extensions/index.json` updated to 0.1.4.
+
+Agent 0.1.5: cmd output decoded from the OEM code page (2026-12-15): the
+user still saw squares when the agent ran `ls`. The session log showed
+the real cause: `cmd /C` writes its own messages and legacy output in
+the console OEM code page (CP866 on Russian Windows), while the agent
+decoded every shell stream as UTF-8. `shell_command` now prefixes
+`chcp 65001>nul &` so builtins and UTF-8-aware tools emit UTF-8, and
+shell output is accumulated as bytes and decoded whole: valid UTF-8 as
+UTF-8, otherwise `MultiByteToWideChar(CP_OEMCP)` (tests
+`output_decodes_utf8_and_oem_codepage`,
+`shell_output_has_no_replacement_characters`). Agent 0.1.5 (`e8a471e`,
+tag `v0.1.5`): CI run `49646458331` green, release run `49646464147`
+success, `agent-0.1.5.zip` sha256
+`14b4b897edfb7a1c53b672f3b2b7572ec735499df1b85cebd62299d46ff22d38`
+(manifest 0.1.5, `agent.exe --version` prints `agent 0.1.5`);
+`extensions/index.json` updated to 0.1.5.
