@@ -1182,3 +1182,16 @@ Fixed in `tking-agent` 0.1.2 (`credential_target_utf16`, test
 run `49607913473` success, `agent-0.1.2.zip` sha256
 `63230c334b6db5e4f117f7d5bc16322168b32379b5db4beed657b250ca068c1c`;
 `extensions/index.json` updated to 0.1.2.
+
+Release 0.11.2 (2026-12-15): CI `49609502307` on `f02258a` green; tag
+`v0.11.2` pushed; release run `49610422130` success; `releases/latest`
+points at `v0.11.2`. Assets: `tking-0.11.2-x86_64-pc-windows-gnu.zip`
+(2875548 bytes, sha256
+`a5e88a85b5319abd7fc2f3ecb05cdd8876d5c4b03bb530431d0dcba62da009c1`),
+`tking-setup-0.11.2.exe` (7207936 bytes, sha256
+`4c2455236f1aa51f6d89d05d32d5daf4776dc61662e03d09f3b1287edcba26a3`),
+`SHA256SUMS` (both `sha256sum -c` OK); the zip holds `ghostty-vt.dll`,
+`LICENSE-libghostty-vt.txt`, `README.md`, `tking.exe` (subsystem 3, prints
+`tking 0.11.2`) and `tking-gui.exe` (subsystem 2). Installed agent updated
+to 0.1.2 with `tking extension update agent --yes` against the updated
+catalog.
