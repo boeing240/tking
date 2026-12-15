@@ -6,16 +6,15 @@
 
 ## Goal
 
-Next milestone from the ROADMAP backlog after `0.11.3` (close-hang and
-agent live-region fixes).
+Next milestone from the ROADMAP backlog after `0.11.3`.
 
 ## Now
 
-- `0.11.3` released (tag `v0.11.3`): closing an extension pane no longer
-  hangs the window (the bridge pipe is cancelled with `CancelIoEx` before
-  its handle is dropped); agent 0.1.3 keeps its live input region in place
-  while typing (clear moves up `1 + cursor_row` rows, wrap and newline
-  aware). Evidence: history.
+- `0.11.3` (tag `v0.11.3`) fixed the extension-close hang (`CancelIoEx`
+  on the bridge pipe); agent 0.1.4 (tag `v0.1.4`, catalog updated) pins the
+  status strip during turns, decodes UTF-8 per SSE line (`SseBuffer` /
+  `Utf8Stream`, no `�` squares; WinHTTP read buffer 512), and cancels hung
+  provider/tool work with Esc (tree-kill). Evidence: history.
 - Next: pick the next milestone from the backlog; on Windows that is
   Accessibility (UI Automation); macOS/Linux need another host.
 - Live pitfalls: libghostty-vt applies GB9 only (extend/ZWJ attach
@@ -151,36 +150,36 @@ Full list: `docs/history.md`.
 
 - Extensions live in `%APPDATA%\tking\extensions\<id>`, staging in
   `%LOCALAPPDATA%\tking\extensions\tmp`; catalog fetched only on
-  manager/list/install. `extensions_stamp` in the 1 s poll and
-  `focused(true)` rescan out-of-window installs.
-- Bridge: per-surface named pipe `\\.\pipe\tking-ext-<pid>-<n>`, env
+  manager/list/install; the 1 s poll and `focused(true)` rescan installs.
+- Bridge: per-surface pipe `\\.\pipe\tking-ext-<pid>-<n>`, env
   `TKING_BRIDGE` + `TKING_BRIDGE_TOKEN`; first request must be
-  `hello {token, api}`. Bad token closes the pipe; other methods check
-  `known_method` + `allows` (`permission denied` if missing).
-- `workspace.close` only closes panes opened by that extension via
-  `workspace.open`; restored extension panes have `linked: None`.
+  `hello {token, api}`; other methods check `known_method` + `allows`.
+- `workspace.close` only closes panes opened via `workspace.open`;
+  restored extension panes have `linked: None`.
 - Fixture `examples/extensions/echo`: `TKING_ECHO_SCRIPT` (script mode),
   `TKING_ECHO_LOG`; otherwise the `echo>` loop.
 - PS 5.1 `Set-Content -Encoding UTF8` writes a BOM; `manifest.json` and
-  `index.json` must have none (parse fails at byte 0); `Config::parse`
-  strips a BOM, the JSON parser doesn't.
+  `index.json` must have none; `Config::parse` strips a BOM, the JSON
+  parser doesn't.
 - Windows named pipes serialize I/O per file object: read and write on one
   thread or deadlock (the agent does).
-- Closing a bridge pipe from the UI thread hung the window: `CloseHandle`
-  waits for the reader thread's synchronous `ReadFile`. `Pipe::close` sets
-  the flag and calls `CancelIoEx`; the handle closes in `Pipe::drop` when
-  the last `Arc` is gone (test
+- Closing a bridge pipe from the UI thread hung the window (`CloseHandle`
+  waits on the reader's `ReadFile`): `Pipe::close` sets the flag and calls
+  `CancelIoEx`; the handle closes in `Pipe::drop` (test
   `dropping_a_bridge_with_a_silent_client_does_not_block`).
-- The agent's live region is a status row plus the input area; `clear_live`
-  moves up `1 + cursor_row` rows from `live_layout` (wrap and Shift+Enter
-  newlines), not a fixed two. The old `MoveUp(2)` erased a transcript row
-  per keystroke.
-- crossterm on Windows sends Press and Release events; ignore
-  `KeyEventKind::Release` or characters double.
-- The agent's permission prompt is a modal `tking` window `Agent
-  permission`; keys queue until the turn ends. `ctrl+shift+g` is
-  `navigate_search:next`, so the agent binds `ctrl+shift+a`;
-  `TKING_AGENT_DEBUG` logs startup.
+- Agent live region: `clear_live` moves up `1 + cursor_row` from
+  `live_layout`; during a turn `begin_turn`/`end_turn` pin the status row as
+  a footer below streamed text (`stream_col` + `footer_below`).
+- WinHTTP `WinHttpReadData` blocks until its buffer fills or the response
+  ends: 4096 buffered a whole 3.6 s stream; 512 gives ~0.3 s batches.
+  Decode UTF-8 only per full SSE line (`SseBuffer` / `Utf8Stream`), never
+  per read (`from_utf8_lossy` gives `�` squares).
+- Esc/Ctrl+C latch in `cancel` (UI thread polls keys, workers read
+  `requested()`); shell kills use `taskkill /F /T` or grandchildren hold
+  pipes and reader joins hang.
+- crossterm on Windows sends Press+Release; ignore `KeyEventKind::Release`.
+- Agent permission is a modal `tking` window; keys queue until the turn
+  ends. `ctrl+shift+a` opens the agent; `TKING_AGENT_DEBUG` logs startup.
 - git-bash mangles `taskkill /IM`: use PowerShell `Stop-Process -Name tking
   -Force`.
 

@@ -1244,3 +1244,40 @@ points at `v0.11.3`. Assets: `tking-0.11.3-x86_64-pc-windows-gnu.zip`
 `SHA256SUMS` (both match); the zip holds `ghostty-vt.dll`,
 `LICENSE-libghostty-vt.txt`, `README.md`, `tking.exe` (subsystem 3, prints
 `tking 0.11.3`) and `tking-gui.exe` (subsystem 2).
+
+Agent 0.1.4: status strip during turns, UTF-8 squares, hung-turn cancel
+(2026-12-15): three user reports fixed in `tking-agent` 0.1.4 (`7490343`,
+tag `v0.1.4`).
+- Status strip disappeared on submit and came back only after the answer:
+  the main loop cleared the live region on submit and `run_turn` printed
+  without redrawing it. `Tui` now has a turn footer (`begin_turn`,
+  `end_turn`, `clear_footer`, `draw_footer`, `advance_stream`): the status
+  row stays under streamed text and printed tool lines, refreshed after
+  usage updates, and `end_turn` hands the row to the normal live region.
+  Verified in a temp-profile debug `tking-gui` with a local fake provider
+  streaming 20 Cyrillic lines: mid-turn the status row sat below partial
+  text, after the turn above the prompt.
+- Output occasionally showed `�` squares: `post_sse` decoded every
+  WinHTTP read with `String::from_utf8_lossy` (4096-byte buffer), so a
+  multi-byte character split across reads became U+FFFD; shell output
+  `Sink`/`spawn_reader` did the same. Added `SseBuffer` (whole SSE lines)
+  and `Utf8Stream` (streaming decoder keeping incomplete tails); tests
+  `sse_buffer_keeps_a_character_split_across_reads`,
+  `utf8_stream_keeps_a_character_split_across_reads`. Also found
+  `WinHttpReadData` waits until the buffer fills or the response ends:
+  with 4096 a 3.6 s stream arrived as one burst at 3.6 s; 512 delivers
+  batches every ~0.3 s, so streaming is visibly incremental.
+- A hung agent could not be interrupted: Esc only worked inside
+  `stream_step`; tools (shell, MCP, LSP, bridge waits) blocked the UI
+  thread. Added `cancel` (Esc/Ctrl+C latch, polled on the UI thread,
+  read by workers), detached parallel subagents with cancel checks, and
+  `taskkill /F /T` tree-kill for cancelled/timed-out shell commands
+  (killing only `cmd` left `ping` holding the pipes, so reader joins
+  hung). Verified in the real window: Esc cancels a hung provider stream
+  and a `ping -n 30` shell call, both print `[cancelled]` and return to
+  the prompt within a second.
+Agent CI run `49642779941` green; release run `49642784535` success;
+`agent-0.1.4.zip` sha256
+`f23fa5f505a1d2282e769d5d917d4deeb52c0205f6239e1f6965e5c08f370c9e`
+(manifest 0.1.4, `agent.exe --version` prints `agent 0.1.4`);
+`extensions/index.json` updated to 0.1.4.
