@@ -1233,3 +1233,14 @@ the handle is closed in `Pipe::drop` once the last `Arc<Pipe>` is gone
 `dropping_a_bridge_with_a_silent_client_does_not_block`. Verified with
 the same repro after the fix: tab close and confirm exit cleanly; fmt,
 clippy `-D warnings`, `cargo test --workspace` green.
+
+Release 0.11.3 (2026-12-15): CI `49619742836` on `e696425` green; tag
+`v0.11.3` pushed; release run `49621093706` success; `releases/latest`
+points at `v0.11.3`. Assets: `tking-0.11.3-x86_64-pc-windows-gnu.zip`
+(2875828 bytes, sha256
+`7864eb1ba734dcd6fc33c5a20aac8b16889b41c7c4ff7363fabfd11300b893ff`),
+`tking-setup-0.11.3.exe` (7207936 bytes, sha256
+`82f3c33ea37d81e8132a62e57f24bef15433c916334db4e81154b4f1d5ee7ade`),
+`SHA256SUMS` (both match); the zip holds `ghostty-vt.dll`,
+`LICENSE-libghostty-vt.txt`, `README.md`, `tking.exe` (subsystem 3, prints
+`tking 0.11.3`) and `tking-gui.exe` (subsystem 2).
