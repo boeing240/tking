@@ -13,7 +13,8 @@ use std::sync::Arc;
 
 pub use frame::{
     CaptionButton, FindBar, FindBarHit, FindBarLayout, Frame, Header, HeaderHit, HeaderLayout,
-    PaneView, ScrollbarHit, ScrollbarLayout, find_bar_layout, header_layout, scrollbar_layout,
+    PaneView, ScrollbarHit, ScrollbarLayout, SuggestionAnchor, SuggestionLayout, SuggestionPopup,
+    find_bar_layout, header_layout, scrollbar_layout, suggestion_layout,
 };
 pub use scene::{BackgroundQuad, GlyphQuad, ImageQuad, Scene, SolidQuad};
 
@@ -464,6 +465,7 @@ impl Ui {
             }],
             header: None,
             find: None,
+            suggestions: None,
         };
         self.build_frame(&mut frame)
     }
@@ -517,6 +519,10 @@ impl Ui {
                 // otherwise paint after every solid and bleed through it.
                 scene.begin_overlay();
                 self.fill_find(&mut scene, find, &mut overflow);
+            }
+            if let Some(suggestions) = &frame.suggestions {
+                scene.begin_overlay();
+                self.fill_suggestions(&mut scene, suggestions, &mut overflow);
             }
             scene.images.sort_by_key(|quad| (quad.layer as i32, quad.z));
             let shown: HashSet<(u32, u64)> = scene
@@ -923,6 +929,95 @@ impl Ui {
         push_chevron(scene, layout.next, true, stroke, dim);
         push_chevron(scene, layout.prev, false, stroke, dim);
         push_cross(scene, layout.close, stroke, dim);
+    }
+
+    fn fill_suggestions(
+        &mut self,
+        scene: &mut Scene,
+        popup: &SuggestionPopup<'_>,
+        overflow: &mut bool,
+    ) {
+        if popup.items.is_empty() {
+            return;
+        }
+        let layout = frame::suggestion_layout(
+            popup.pane,
+            SuggestionAnchor {
+                col: popup.col,
+                row: popup.row,
+                cell_width: self.cell.cell_width,
+                cell_height: self.cell.cell_height,
+                padding: self.padding,
+            },
+            popup.items.len(),
+            self.scale,
+        );
+        let background = self.background;
+        let foreground = self.foreground;
+        let fill = blend(background, foreground, 0.18);
+        let border = self
+            .selection_background
+            .unwrap_or_else(|| blend(background, foreground, 0.45));
+        let selected_fill = blend(background, foreground, 0.30);
+        let dim = blend(background, foreground, 0.62);
+        let radius = scaled(frame::SUGGESTION_RADIUS, self.scale);
+        push_rounded(scene, layout.rect, radius, fill);
+        push_outline(
+            scene,
+            layout.rect.x as f32,
+            layout.rect.y as f32,
+            layout.rect.width as f32,
+            layout.rect.height as f32,
+            1.0,
+            border,
+        );
+        let cell_w = self.cell.cell_width as f32;
+        let row_h = layout.row_height;
+        let pad = layout.pad;
+        for (index, item) in popup.items.iter().enumerate() {
+            let top = layout.rect.y + pad + index as u32 * row_h;
+            let row_rect = Rect {
+                x: layout.rect.x + pad,
+                y: top,
+                width: layout.rect.width.saturating_sub(2 * pad),
+                height: row_h,
+            };
+            let selected = index == popup.selected;
+            if selected {
+                push_rounded(scene, row_rect, scaled(4.0, self.scale), selected_fill);
+            }
+            let baseline = top as f32
+                + row_h.saturating_sub(self.cell.cell_height) as f32 / 2.0
+                + self.cell.baseline as f32;
+            let inner = scaled(8.0, self.scale) as f32;
+            let detail = truncate(&item.detail, 12);
+            let detail_width = detail.chars().count() as f32 * cell_w;
+            let text_width = (row_rect.width as f32 - inner * 2.0 - detail_width - cell_w).max(0.0);
+            let max_chars = (text_width / cell_w).floor().max(0.0) as usize;
+            let shown = truncate(&item.text, max_chars);
+            self.push_text(
+                scene,
+                TextRun {
+                    text: &shown,
+                    x: row_rect.x as f32 + inner,
+                    baseline,
+                    color: foreground,
+                    max_width: text_width,
+                },
+                overflow,
+            );
+            self.push_text(
+                scene,
+                TextRun {
+                    text: &detail,
+                    x: row_rect.x as f32 + row_rect.width as f32 - inner - detail_width,
+                    baseline,
+                    color: if selected { foreground } else { dim },
+                    max_width: detail_width + 1.0,
+                },
+                overflow,
+            );
+        }
     }
 
     /// Box the selected match on one row; a match that wraps gets one box per

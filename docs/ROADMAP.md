@@ -20,6 +20,7 @@ Ordered milestones. Each one must leave the repository in a buildable state.
 | M13 | Configuration depth | done | Hot reload, `config-file` includes, CLI flags for every key, a 75-theme catalog plus user themes, light/dark auto (ADR 0020) |
 | M14 | Desktop extras | done | Opacity/blur/background image, scrollbar, geometry persistence, session restore, quick terminal, auto-update, single instance (ADR 0022) |
 | M15 | Extensions and the agent | done | Native extension manifest/catalog/install/manager, host bridge with permissions, extension panes with keybinds and state restore, `tking extension` CLI; `extensions/index.json` catalog in tking and the `agent` extension in `tking-agent` (ADR 0023) |
+| M16 | Command suggestions | done | Prompt popup while typing with history + built-in commands, frequency ordering, context-aware store, Tab/↑/↓/Esc handling, and PowerShell prompt fixes (ADR 0025) |
 
 Milestone closures and their verification evidence are in
 [docs/history.md](history.md); the current position is in

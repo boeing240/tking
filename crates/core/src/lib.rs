@@ -16,6 +16,7 @@ pub mod links;
 pub mod pty;
 pub mod session;
 pub mod state;
+pub mod suggest;
 pub mod theme;
 pub mod update;
 
@@ -36,6 +37,7 @@ pub use layout::{
 pub use pty::{CommandSpec, Pty, PtySize, PtySystem};
 pub use session::{PromptMark, PromptMarkKind, SearchProgress, Session, SessionEvent};
 pub use state::{AppState, WindowGeometry, WorkArea};
+pub use suggest::{Suggestion, Suggestions, TERMINAL_CONTEXT};
 pub use theme::{
     DEFAULT_THEME, Theme, builtin as builtin_theme, builtin_names as theme_names, parse_color,
     user_names as user_theme_names,

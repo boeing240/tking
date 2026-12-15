@@ -429,6 +429,7 @@ fn panes_draw_inside_their_own_rectangles() {
         ],
         header: None,
         find: None,
+        suggestions: None,
     };
     let scene = ui.build_frame(&mut frame).expect("scene");
 
@@ -498,6 +499,7 @@ fn an_overlay_pane_covers_its_sibling_in_the_overlay_layer() {
         ],
         header: None,
         find: None,
+        suggestions: None,
     };
     let scene = ui.build_frame(&mut frame).expect("scene");
 
@@ -572,6 +574,7 @@ fn the_header_draws_each_title_inside_its_tab() {
             focused: true,
         }),
         find: None,
+        suggestions: None,
     };
     let scene = ui.build_frame(&mut frame).expect("scene");
 
@@ -777,6 +780,7 @@ fn the_find_bar_draws_only_inside_its_rect() {
         }],
         header: None,
         find: None,
+        suggestions: None,
     };
     let without = ui.build_frame(&mut bare).expect("scene");
 
@@ -800,6 +804,7 @@ fn the_find_bar_draws_only_inside_its_rect() {
             running: false,
             pane,
         }),
+        suggestions: None,
     };
     let scene = ui.build_frame(&mut with_bar).expect("scene");
 
@@ -848,6 +853,7 @@ fn the_find_bar_paints_in_the_overlay_layer() {
         }],
         header: None,
         find: None,
+        suggestions: None,
     };
     let without = ui.build_frame(&mut bare).expect("scene");
 
@@ -871,6 +877,7 @@ fn the_find_bar_paints_in_the_overlay_layer() {
             running: false,
             pane,
         }),
+        suggestions: None,
     };
     let scene = ui.build_frame(&mut with_bar).expect("scene");
 
@@ -937,6 +944,7 @@ fn search_matches_take_the_selection_colors() {
         }],
         header: None,
         find: None,
+        suggestions: None,
     };
     let scene = ui.build_frame(&mut frame).expect("scene");
     let matched = scene
@@ -976,6 +984,7 @@ fn the_selected_match_gets_an_outline() {
         }],
         header: None,
         find: None,
+        suggestions: None,
     };
     let scene = ui.build_frame(&mut frame).expect("scene");
     let width = 4.0 * cell.cell_width as f32;

@@ -1297,3 +1297,31 @@ success, `agent-0.1.5.zip` sha256
 `14b4b897edfb7a1c53b672f3b2b7572ec735499df1b85cebd62299d46ff22d38`
 (manifest 0.1.5, `agent.exe --version` prints `agent 0.1.5`);
 `extensions/index.json` updated to 0.1.5.
+
+Command suggestions at the terminal prompt (2026-12-15): added a popup while
+typing at a shell prompt. New `crates/core/src/suggest.rs` stores counts and
+recency per context in `%APPDATA%\tking\suggestions` (atomic save, format
+`version = 1`), merges `TERMINAL_BUILTINS` with history, and ranks by count,
+recency, built-in order, then text; tests
+`frequent_prefix_matches_come_first`,
+`builtins_are_offered_and_recent_breaks_frequency_ties`,
+`round_trips_counts_and_recent`. `Session::input_text()` reads the typed
+prefix from a captured prompt start to the cursor; `replace_input()` sends
+backspaces and pastes the accepted text. `Frame` gains
+`SuggestionPopup` / `suggestion_layout` (above the input row, else below,
+clamped) drawn as an overlay; the app shows up to 8 suggestions, ↑/↓ wrap,
+Tab accepts, Esc dismisses per pane/query, Enter passes to the shell, and
+`CommandFinished` records the command. While verifying in a real window, a
+pre-existing PowerShell bug surfaced: char-by-char input left an extra blank
+row and the cursor on a ghost row after the second command, because
+libghostty-vt starts a fresh line on `133;A` and ConPTY delivers the prompt
+marks before PSReadLine's newline. `tking.ps1` now omits `133;A` and the
+prompt row/col is captured when the prompt is actually drawn (tests
+`input_text_reads_the_prompt_line_and_captures_the_command`,
+`input_text_follows_the_drawn_prompt_row`). Verified in a temp-profile debug
+`tking-gui` (Cascadia Mono 16): history popup for `echo`, Tab replaced the
+line with `echo one`, built-ins for `git` (history first after running
+`git log`), ↓ selected `git log`, Tab accepted it, Esc hid the popup; the
+suggestions file recorded `echo one` (2) and `git log` (1) with no prompt
+text. `cargo fmt --all`, `cargo clippy --workspace --all-targets -- -D
+warnings` and `cargo test --workspace` green.

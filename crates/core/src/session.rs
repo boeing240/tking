@@ -132,6 +132,10 @@ pub struct Session {
     input_start_col: Option<u16>,
     /// The command between OSC 133 `C` and `D`.
     command: Option<RunningCommand>,
+    /// Whether the user sent input since the current prompt's `133;B`.
+    input_typed: bool,
+    /// Whether `133;A` already opened the current prompt's row.
+    prompt_started: bool,
 }
 
 /// What a find bar shows after a search step.
@@ -169,6 +173,8 @@ impl Session {
             input_abs_row: None,
             input_start_col: None,
             command: None,
+            input_typed: false,
+            prompt_started: false,
         };
         // Install the callbacks even before a writer exists, so shell
         // integration and notifications work in a bare session (tests,
@@ -315,6 +321,9 @@ impl Session {
                 "session has no pty writer attached",
             ));
         };
+        if !bytes.is_empty() {
+            self.input_typed = true;
+        }
         writer
             .lock()
             .map_err(|_| io::Error::other("pty writer poisoned"))?
@@ -329,7 +338,32 @@ impl Session {
     pub fn feed(&mut self, bytes: &[u8]) {
         self.terminal.vt_write(bytes);
         self.apply_events();
+        self.capture_input_start();
         self.search_after_output();
+    }
+
+    fn capture_input_start(&mut self) {
+        if self.input_typed || !self.cursor_at_prompt() {
+            return;
+        }
+        let Ok((cx, cy)) = self.cursor() else {
+            return;
+        };
+        if cx == 0 {
+            return;
+        }
+        let Ok(scrollbar) = self.terminal.scrollbar() else {
+            return;
+        };
+        let Some(abs_row) = u32::from(cy).checked_add(scrollbar.offset as u32) else {
+            return;
+        };
+        self.input_abs_row = Some(abs_row);
+        self.input_start_col = Some(cx);
+        match self.prompt_rows.last_mut() {
+            Some(last) => *last = abs_row,
+            None => self.push_prompt_row(Some(abs_row)),
+        }
     }
 
     /// Take the events collected since the last call.
@@ -349,6 +383,8 @@ impl Session {
                     self.input_abs_row = None;
                     self.input_start_col = None;
                     self.command = None;
+                    self.input_typed = false;
+                    self.prompt_started = false;
                     self.pending.push(SessionEvent::Reset);
                 }
                 RawEvent::Notification { title, body } => {
@@ -369,16 +405,27 @@ impl Session {
                         // `133;A` may arrive before the previous command's
                         // `133;D`, so the input row it closes stays put.
                         self.input_start_col = None;
-                        self.record_prompt_row(row);
+                        self.push_prompt_row(row);
+                        self.prompt_started = true;
                     }
                     PromptStep::InputStart => {
                         self.input_abs_row = row;
                         self.input_start_col = col;
-                        self.record_prompt_row(row);
+                        self.input_typed = false;
+                        if self.prompt_started {
+                            self.prompt_started = false;
+                        } else {
+                            self.push_prompt_row(row);
+                        }
                     }
                     PromptStep::OutputStart => {
+                        let line = if command.is_empty() {
+                            self.input_line().unwrap_or_default()
+                        } else {
+                            command
+                        };
                         self.command = Some(RunningCommand {
-                            line: command,
+                            line,
                             started: Instant::now(),
                         });
                     }
@@ -409,13 +456,10 @@ impl Session {
     /// state, which a screen clear (`\x1b[2J`) erases: Windows PowerShell
     /// clears the screen on its first prompt, right after the shell has sent
     /// the marks for it.
-    fn record_prompt_row(&mut self, row: Option<u32>) {
+    fn push_prompt_row(&mut self, row: Option<u32>) {
         let Some(row) = row else {
             return;
         };
-        if self.prompt_rows.last() == Some(&row) {
-            return;
-        }
         if self.prompt_rows.len() >= MAX_PROMPT_ROWS {
             self.prompt_rows.remove(0);
         }
@@ -699,6 +743,66 @@ impl Session {
         Ok(line)
     }
 
+    fn prompt_input_row(&self) -> Option<u32> {
+        let abs = self.input_abs_row?;
+        let offset = self.terminal.scrollbar().ok()?.offset as u32;
+        let (_cols, rows) = self.size().ok()?;
+        let row = abs.checked_sub(offset)?;
+        (row < u32::from(rows)).then_some(row)
+    }
+
+    fn input_line(&mut self) -> Option<String> {
+        let start = self.input_start_col?;
+        let row = self.prompt_input_row()?;
+        let line = self.line_cells(row).ok()?;
+        let text: String = line.get(start as usize..)?.iter().collect();
+        let text = text.trim_end().to_owned();
+        (!text.is_empty()).then_some(text)
+    }
+
+    /// The text typed at the current prompt, from the input start to the
+    /// cursor, when the cursor is at the end of a single input row.
+    pub fn input_text(&mut self) -> Option<(String, u16, u32)> {
+        if !self.cursor_at_prompt() {
+            return None;
+        }
+        let start = self.input_start_col?;
+        let row = self.prompt_input_row()?;
+        let (cx, cy) = self.cursor().ok()?;
+        if u32::from(cy) != row || cx < start {
+            return None;
+        }
+        let line = self.line_cells(row).ok()?;
+        let start = start as usize;
+        let end = (cx as usize).min(line.len());
+        if start > end {
+            return None;
+        }
+        if line
+            .get(end..)
+            .is_some_and(|rest| rest.iter().any(|ch| !ch.is_whitespace()))
+        {
+            return None;
+        }
+        let text: String = line[start..end].iter().collect();
+        Some((text, cx, row))
+    }
+
+    /// Replace the text typed at the current prompt with `text`.
+    pub fn replace_input(&mut self, text: &str) -> io::Result<()> {
+        let Some((current, _, _)) = self.input_text() else {
+            return Ok(());
+        };
+        for _ in 0..current.chars().count() {
+            self.send_key(GhosttyKey::Backspace)?;
+        }
+        if !text.is_empty() {
+            self.paste(text, true)
+                .map_err(|err| io::Error::other(err.to_string()))?;
+        }
+        Ok(())
+    }
+
     /// Encode one key event and send it to the pty.
     ///
     /// The encoder is synced from the terminal first, so cursor-key
@@ -731,7 +835,11 @@ impl Session {
     /// Paste clipboard text through the terminal's paste path, which applies
     /// bracketed paste and the line-break safety rule.
     pub fn paste(&mut self, text: &str, allow_unsafe: bool) -> Result<PasteOutcome> {
-        self.terminal.paste(text, allow_unsafe)
+        let outcome = self.terminal.paste(text, allow_unsafe);
+        if matches!(outcome, Ok(PasteOutcome::Written)) {
+            self.input_typed = true;
+        }
+        outcome
     }
 
     /// Scroll the viewport by `delta` rows; negative is up.
@@ -1558,6 +1666,42 @@ mod tests {
         session.feed(b"\x1b]52;c;?\x07");
         let allowed = String::from_utf8_lossy(&sink.0.lock().unwrap()).into_owned();
         assert!(allowed.contains("c2VjcmV0"), "allowed reply: {allowed:?}");
+    }
+
+    #[test]
+    fn input_text_reads_the_prompt_line_and_captures_the_command() {
+        let (mut session, _sink) = session_with_sink();
+        session.feed(b"\x1b]133;A\x07PS> \x1b]133;B\x07");
+        session.write(b"git st").expect("write input");
+        session.feed(b"git st");
+        let (text, col, row) = session.input_text().expect("input text");
+        assert_eq!(text, "git st");
+        assert_eq!((col, row), (10, 0));
+        session.feed(b"\x1b[D");
+        assert!(session.input_text().is_none(), "cursor is not at the end");
+        session.feed(b"\x1b[C\r\n\x1b]133;C\x07\x1b]133;D;0\x07");
+        let events = session.take_events();
+        assert_eq!(events.len(), 1, "{events:?}");
+        match &events[0] {
+            SessionEvent::CommandFinished { command, .. } => assert_eq!(command, "git st"),
+            other => panic!("expected a finished command, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn input_text_follows_the_drawn_prompt_row() {
+        let (mut session, _sink) = session_with_sink();
+        session.feed(b"\x1b]133;B\x07\r\nPS> ");
+
+        let (text, col, row) = session.input_text().expect("input text");
+        assert_eq!((text.as_str(), col, row), ("", 4, 1));
+        assert_eq!(
+            session.prompt_marks(),
+            vec![PromptMark {
+                row: 1,
+                kind: PromptMarkKind::Prompt
+            }]
+        );
     }
 
     #[test]

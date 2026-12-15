@@ -15,7 +15,7 @@ use tking_core::{
 use tking_pty::WinPtySystem;
 use tking_ui::{
     CaptionButton, FindBar, FindBarHit, Frame, Header, HeaderHit, HeaderLayout, PaneView,
-    ScrollbarHit, ScrollbarLayout, Ui, UiConfig, UiFont, scrollbar_layout,
+    ScrollbarHit, ScrollbarLayout, SuggestionPopup, Ui, UiConfig, UiFont, scrollbar_layout,
 };
 use tking_vt_sys::{PasteOutcome, Rgb, SearchStatus};
 use windows::Win32::UI::WindowsAndMessaging::HICON;
@@ -42,6 +42,8 @@ const INITIAL_ROWS: u16 = 24;
 const BLINK_INTERVAL: Duration = Duration::from_millis(500);
 /// How often the config files and the system theme are re-checked.
 const CONFIG_POLL: Duration = Duration::from_secs(1);
+/// The most suggestions shown in the popup at once.
+const MAX_SUGGESTIONS: usize = 8;
 const DEFAULT_SHELL: &str = "powershell.exe";
 const FALLBACK_SHELL: &str = "cmd.exe";
 /// The taskbar identity; it groups the window and makes Windows use the exe
@@ -411,6 +413,16 @@ struct Find {
     selected: Option<usize>,
 }
 
+/// The active command suggestion popup over the focused terminal pane.
+struct SuggestPopup {
+    pane: PaneId,
+    query: String,
+    anchor_col: u16,
+    anchor_row: u32,
+    items: Vec<tking_core::Suggestion>,
+    selected: usize,
+}
+
 /// A scrollbar thumb being dragged.
 #[derive(Debug, Clone, Copy)]
 struct ScrollbarDrag {
@@ -487,6 +499,12 @@ struct State {
     trace: bool,
     /// The find bar over the focused pane, when open.
     find: Option<Find>,
+    /// The command suggestion popup over the focused pane, when open.
+    suggest: Option<SuggestPopup>,
+    /// A query dismissed with Escape, hidden until the query changes.
+    suggest_dismissed: Option<(PaneId, String)>,
+    /// Command frequencies and history per context.
+    suggestions: tking_core::Suggestions,
     /// A search step is owed to the current frame.
     search_pending: bool,
     /// Ctrl is held over a link, so the pointer becomes a hand.
@@ -540,6 +558,9 @@ impl State {
             config_files.push(path);
         }
         let config_stamp = config_stamp(&config_files);
+        let suggestions = suggestions_path()
+            .and_then(|path| tking_core::Suggestions::load(&path))
+            .unwrap_or_default();
         let saved_state = if !quick && (config.save_window_state || config.session_restore) {
             state_path().and_then(|path| tking_core::state::load(&path))
         } else {
@@ -731,6 +752,9 @@ impl State {
             blink_at: Instant::now() + BLINK_INTERVAL,
             trace: std::env::var_os("TKING_TRACE").is_some(),
             find: None,
+            suggest: None,
+            suggest_dismissed: None,
+            suggestions,
             search_pending: false,
             link_hover: false,
             notifier,
@@ -868,6 +892,15 @@ impl State {
                     let ms = duration.as_millis() as u64;
                     if let Some(surface) = self.surfaces.get_mut(&pane) {
                         surface.last_command = Some((command.clone(), exit, ms));
+                    }
+                    let is_shell = self
+                        .surfaces
+                        .get(&pane)
+                        .is_some_and(|surface| matches!(surface.kind, SurfaceRef::Shell));
+                    if is_shell && !command.trim().is_empty() {
+                        self.suggestions
+                            .record(tking_core::TERMINAL_CONTEXT, &command);
+                        self.save_suggestions();
                     }
                     self.emit_event(
                         "command_finished",
@@ -1120,6 +1153,9 @@ impl State {
             if self.find_bar_key(&event) {
                 return;
             }
+            if self.suggestion_key(&event) {
+                return;
+            }
             if !event.repeat
                 && let Some(action) = self.binding_for(&event)
             {
@@ -1191,6 +1227,157 @@ impl State {
                 self.restart_search();
                 true
             }
+        }
+    }
+
+    fn suggestion_key(&mut self, event: &winit::event::KeyEvent) -> bool {
+        let Some(popup) = self.suggest.as_ref() else {
+            return false;
+        };
+        let pane = popup.pane;
+        let query = popup.query.clone();
+        let mods = input::modifiers(self.mods);
+        if mods
+            & (tking_vt_sys::GHOSTTY_MODS_CTRL
+                | tking_vt_sys::GHOSTTY_MODS_ALT
+                | tking_vt_sys::GHOSTTY_MODS_SUPER)
+            != 0
+        {
+            return false;
+        }
+        let shift = mods & tking_vt_sys::GHOSTTY_MODS_SHIFT != 0;
+        let key = input::pressed_code(event).map(input::ghostty_key);
+        match key {
+            Some(tking_core::GhosttyKey::Tab) if !shift => {
+                self.accept_suggestion();
+                true
+            }
+            Some(tking_core::GhosttyKey::ArrowUp) => {
+                self.move_suggestion(-1);
+                true
+            }
+            Some(tking_core::GhosttyKey::ArrowDown) => {
+                self.move_suggestion(1);
+                true
+            }
+            Some(tking_core::GhosttyKey::Escape) => {
+                self.suggest_dismissed = Some((pane, query));
+                self.clear_suggestions();
+                true
+            }
+            _ => false,
+        }
+    }
+
+    fn clear_suggestions(&mut self) {
+        if self.suggest.take().is_some() {
+            self.dirty = true;
+            self.window.request_redraw();
+        }
+    }
+
+    fn accept_suggestion(&mut self) {
+        let Some(popup) = self.suggest.take() else {
+            return;
+        };
+        let Some(item) = popup.items.get(popup.selected) else {
+            return;
+        };
+        let text = item.text.clone();
+        self.suggest_dismissed = Some((popup.pane, text.clone()));
+        if let Some(surface) = self.surfaces.get_mut(&popup.pane)
+            && let Err(err) = surface.session.replace_input(&text)
+        {
+            eprintln!("tking: {err}");
+        }
+        self.dirty = true;
+        self.window.request_redraw();
+    }
+
+    fn move_suggestion(&mut self, delta: isize) {
+        let Some(popup) = self.suggest.as_mut() else {
+            return;
+        };
+        let len = popup.items.len();
+        if len == 0 {
+            return;
+        }
+        let next = popup.selected as isize + delta;
+        popup.selected = if next < 0 {
+            len - 1
+        } else if next >= len as isize {
+            0
+        } else {
+            next as usize
+        };
+        self.dirty = true;
+        self.window.request_redraw();
+    }
+
+    fn refresh_suggestions(&mut self) {
+        let pane = self.workspace.focused_pane();
+        let Some(surface) = self.surfaces.get_mut(&pane) else {
+            self.clear_suggestions();
+            return;
+        };
+        let is_shell = matches!(surface.kind, SurfaceRef::Shell);
+        if !is_shell {
+            self.clear_suggestions();
+            return;
+        }
+        let Some((query, col, row)) = surface.session.input_text() else {
+            self.clear_suggestions();
+            return;
+        };
+        if query.trim().is_empty()
+            || self.suggest_dismissed.as_ref() == Some(&(pane, query.clone()))
+        {
+            self.clear_suggestions();
+            return;
+        }
+        let mut items = self
+            .suggestions
+            .suggest(tking_core::TERMINAL_CONTEXT, &query);
+        items.truncate(MAX_SUGGESTIONS);
+        if items.is_empty() {
+            self.clear_suggestions();
+            return;
+        }
+        let selected = self
+            .suggest
+            .as_ref()
+            .filter(|old| old.pane == pane && old.query == query)
+            .map_or(0, |old| old.selected.min(items.len() - 1));
+        let changed = match &self.suggest {
+            Some(old) => {
+                old.pane != pane
+                    || old.query != query
+                    || old.selected != selected
+                    || old.items != items
+                    || old.anchor_col != col
+                    || old.anchor_row != row
+            }
+            None => true,
+        };
+        if changed {
+            self.suggest = Some(SuggestPopup {
+                pane,
+                query,
+                anchor_col: col,
+                anchor_row: row,
+                items,
+                selected,
+            });
+            self.dirty = true;
+        }
+    }
+
+    fn save_suggestions(&self) {
+        let Some(path) = suggestions_path() else {
+            return;
+        };
+        if let Err(err) = self.suggestions.save(&path) {
+            eprintln!("tking: {}: {err}", path.display());
         }
     }
 
@@ -3333,6 +3520,7 @@ impl State {
     }
 
     fn redraw(&mut self) {
+        self.refresh_suggestions();
         self.search_tick();
         let visible: Vec<PaneId> = self.pane_rects.iter().map(|(pane, _)| *pane).collect();
         let mut render_dirty = false;
@@ -3381,6 +3569,16 @@ impl State {
             let focused = self.workspace.focused_pane();
             let find_pane = self.find_rect(focused);
             let rects: HashMap<PaneId, Rect> = self.pane_rects.iter().copied().collect();
+            let suggest = self.suggest.as_ref().and_then(|popup| {
+                let pane = *rects.get(&popup.pane)?;
+                Some(SuggestView {
+                    items: popup.items.clone(),
+                    selected: popup.selected,
+                    col: popup.anchor_col,
+                    row: popup.anchor_row,
+                    pane,
+                })
+            });
             let mut panes = Vec::with_capacity(self.pane_rects.len());
             for (pane, surface) in self.surfaces.iter_mut() {
                 if let Some(rect) = rects.get(pane) {
@@ -3406,12 +3604,20 @@ impl State {
                     pane: find_pane?,
                 })
             });
+            let suggestions = suggest.as_ref().map(|view| SuggestionPopup {
+                pane: view.pane,
+                col: view.col,
+                row: view.row,
+                items: &view.items,
+                selected: view.selected,
+            });
             let mut frame = Frame {
                 width: size.width,
                 height: size.height,
                 panes,
                 header: (self.role != Role::Quick).then_some(header),
                 find: bar,
+                suggestions,
             };
             match self.ui.build_frame(&mut frame) {
                 Ok(scene) => scene,
@@ -3616,6 +3822,15 @@ struct FindView {
     total: usize,
     selected: Option<usize>,
     running: bool,
+}
+
+/// The suggestion popup's data for one frame, owned so the frame can borrow it.
+struct SuggestView {
+    items: Vec<tking_core::Suggestion>,
+    selected: usize,
+    col: u16,
+    row: u32,
+    pane: Rect,
 }
 
 /// The system clipboard behind the core trait.
@@ -3881,6 +4096,11 @@ pub fn config_path() -> Option<PathBuf> {
 /// `%APPDATA%\tking\state`.
 pub fn state_path() -> Option<PathBuf> {
     std::env::var_os("APPDATA").map(|dir| PathBuf::from(dir).join("tking").join("state"))
+}
+
+/// `%APPDATA%\tking\suggestions`.
+pub fn suggestions_path() -> Option<PathBuf> {
+    std::env::var_os("APPDATA").map(|dir| PathBuf::from(dir).join("tking").join("suggestions"))
 }
 
 fn quick_placement() -> QuickPlacement {

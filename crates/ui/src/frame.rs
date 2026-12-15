@@ -41,6 +41,102 @@ pub struct Frame<'a> {
     pub header: Option<Header<'a>>,
     /// The find bar drawn over the focused pane.
     pub find: Option<FindBar<'a>>,
+    /// The command suggestion popup over the focused pane.
+    pub suggestions: Option<SuggestionPopup<'a>>,
+}
+
+/// The command suggestion popup: a list above or below the input row.
+pub struct SuggestionPopup<'a> {
+    pub pane: Rect,
+    /// Cursor column in viewport cells.
+    pub col: u16,
+    /// Input row in viewport cells.
+    pub row: u32,
+    pub items: &'a [tking_core::Suggestion],
+    pub selected: usize,
+}
+
+/// Where the suggestion popup draws, in physical pixels.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SuggestionLayout {
+    pub rect: Rect,
+    pub row_height: u32,
+    pub pad: u32,
+}
+
+pub(crate) const SUGGESTION_WIDTH: f32 = 420.0;
+pub(crate) const SUGGESTION_ROW: f32 = 24.0;
+pub(crate) const SUGGESTION_GAP: f32 = 4.0;
+pub(crate) const SUGGESTION_RADIUS: f32 = 6.0;
+pub(crate) const SUGGESTION_PAD: f32 = 4.0;
+
+/// Where the input row and cursor sit, in cells, plus the grid metrics.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SuggestionAnchor {
+    pub col: u16,
+    pub row: u32,
+    pub cell_width: u32,
+    pub cell_height: u32,
+    pub padding: u32,
+}
+
+/// Lay the suggestion popup out near the cursor, above the input row when
+/// there is room and below it otherwise, clamped to the pane.
+pub fn suggestion_layout(
+    pane: Rect,
+    anchor: SuggestionAnchor,
+    count: usize,
+    scale: f32,
+) -> SuggestionLayout {
+    let SuggestionAnchor {
+        col,
+        row,
+        cell_width,
+        cell_height,
+        padding,
+    } = anchor;
+    let pad = scaled(SUGGESTION_PAD, scale);
+    let gap = scaled(SUGGESTION_GAP, scale);
+    let row_height = scaled(SUGGESTION_ROW, scale).max(1);
+    let width = scaled(SUGGESTION_WIDTH, scale)
+        .min(pane.width.saturating_sub(2 * pad))
+        .max(1);
+    let height = (count as u32)
+        .saturating_mul(row_height)
+        .saturating_add(2 * pad);
+    let anchor_x = pane
+        .x
+        .saturating_add(padding)
+        .saturating_add(col as u32 * cell_width);
+    let input_top = pane
+        .y
+        .saturating_add(padding)
+        .saturating_add(row * cell_height);
+    let input_bottom = input_top.saturating_add(cell_height);
+    let mut y = if input_top >= pane.y.saturating_add(height).saturating_add(gap) {
+        input_top.saturating_sub(gap + height)
+    } else {
+        input_bottom.saturating_add(gap)
+    };
+    if y.saturating_add(height) > pane.y.saturating_add(pane.height) {
+        y = pane.y.saturating_add(pane.height).saturating_sub(height);
+    }
+    y = y.max(pane.y);
+    let mut x = anchor_x;
+    if x.saturating_add(width) > pane.x.saturating_add(pane.width) {
+        x = pane.x.saturating_add(pane.width).saturating_sub(width);
+    }
+    x = x.max(pane.x);
+    SuggestionLayout {
+        rect: Rect {
+            x,
+            y,
+            width,
+            height,
+        },
+        row_height,
+        pad,
+    }
 }
 
 /// The find bar: a small overlay in the top-right of the focused pane.
