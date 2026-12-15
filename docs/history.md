@@ -1110,3 +1110,21 @@ here). One detail left open: Ctrl+C while opencode is creating a session
 (`session.create` in flight) makes opencode submit an empty text part
 (`{"type":"text","text":""}` in `opencode.db`, prompt history entry
 #27); that is inside opencode, not reproducible from tking's encoder.
+
+GitHub issue boeing240/tking-agent#1 (2026-12-15): agent mode did not
+open on `ctrl+shift+a`. A running window built `extension_bindings` only
+at startup and after an in-window manager install/remove, so the agent
+installed by the CLI while tking was open (the #2 flow ran the CLI inside
+a terminal) left `installed` stale: the manifest keybind never matched
+and the chord went to the shell. Fix: `extensions_stamp()` (size + mtime
+of the extensions folder and every `manifest.json`) is checked in the
+1 s `poll_config`, and `focused(true)` calls `reload_extensions()` so a
+background CLI install lands on return; `reload_extensions` stores the
+stamp after scanning. Verified in a real debug `tking-gui` window with a
+temp profile: copying `agent 0.1.1` into `extensions/agent` while the
+window ran, waiting ~2 s, then `keybd_event` `ctrl+shift+a` opened the
+Agent split (the pane showed the no-key message from the temp profile);
+`tking.exe extension install agent --yes` into a fresh temp profile,
+then launching the window, opened the same split; fmt, clippy
+`-D warnings` (app) and `cargo test --workspace` green. Not verified: a
+real LLM turn (no API keys).

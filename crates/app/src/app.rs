@@ -505,6 +505,9 @@ struct State {
     config_files: Vec<PathBuf>,
     /// Size and mtime of those files, to notice a save.
     config_stamp: Vec<ConfigStamp>,
+    /// Size and mtime of the extension folders, to notice an install done
+    /// outside this window (the CLI, or another copy of tking).
+    extensions_stamp: Vec<ConfigStamp>,
     /// When the next config and system-theme check is due.
     config_check_at: Instant,
     /// Whether Windows is in dark app mode.
@@ -703,6 +706,7 @@ impl State {
             pending_links: HashMap::new(),
             installed: Vec::new(),
             extension_bindings: Vec::new(),
+            extensions_stamp: Vec::new(),
             bridges: HashMap::new(),
             last_focus: None,
             mods: ModifiersState::empty(),
@@ -905,6 +909,10 @@ impl State {
         self.focused = focused;
         if !focused {
             self.mods = ModifiersState::empty();
+        } else {
+            // An install or a removal from another process lands here first:
+            // the window has been in the background while it happened.
+            self.reload_extensions();
         }
         self.show_cursor(true);
         self.sync_taskbar();
@@ -967,8 +975,14 @@ impl State {
         let stamp = config_stamp(&self.config_files);
         let files_changed = stamp != self.config_stamp;
         self.config_stamp = stamp;
+        let extensions = extensions_stamp();
+        let extensions_changed = extensions != self.extensions_stamp;
+        self.extensions_stamp = extensions;
         if files_changed || system_changed {
             self.reload_config();
+        }
+        if extensions_changed {
+            self.reload_extensions();
         }
     }
 
@@ -2573,6 +2587,7 @@ impl State {
             .map(|root| extensions::scan(&root))
             .unwrap_or_default();
         self.extension_bindings = manifest_bindings(&self.installed);
+        self.extensions_stamp = extensions_stamp();
     }
 
     fn extension_title(&self, kind: &SurfaceRef) -> Option<String> {
@@ -3787,6 +3802,25 @@ pub fn load_config_at(path: Option<&Path>, overrides: &[(String, String)]) -> Co
 
 /// Size and modification time of every watched config file.
 type ConfigStamp = (PathBuf, Option<(u64, SystemTime)>);
+
+/// Stamps for the extensions folder and each installed manifest: an install,
+/// an update or a removal done by another process changes one of them.
+fn extensions_stamp() -> Vec<ConfigStamp> {
+    let Some(root) = extensions::extensions_dir() else {
+        return Vec::new();
+    };
+    let mut stamp = config_stamp(std::slice::from_ref(&root));
+    let Ok(entries) = std::fs::read_dir(&root) else {
+        return stamp;
+    };
+    let mut manifests: Vec<PathBuf> = entries
+        .flatten()
+        .map(|entry| entry.path().join("manifest.json"))
+        .collect();
+    manifests.sort();
+    stamp.extend(config_stamp(&manifests));
+    stamp
+}
 
 /// Watch stamps for `files`; a missing file is `None` and still watched.
 fn config_stamp(files: &[PathBuf]) -> Vec<ConfigStamp> {

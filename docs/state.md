@@ -6,15 +6,13 @@
 
 ## Goal
 
-Next milestone from the ROADMAP backlog after issues #1–#5 (done on top of
-`0.11.0`).
+Next milestone from the ROADMAP backlog after the issue fixes shipped in
+`0.11.1`.
 
 ## Now
 
-- Issues #1–#5 done (evidence in history): #1 `extension list` shows
-  `id: agent`; #2 `tking.exe` CLI + `tking-gui.exe` window; #3 paste
-  trims/confirms/retries; #4 `ctrl+v` pastes, `keybind = …=unbind`;
-  #5 numpad Enter reports Enter (see Input and vt).
+- `0.11.1` ships issues #1–#5 and tking-agent#1 (rescan extensions on
+  poll and focus). Evidence in history; tag `v0.11.1`.
 - Next: pick the next milestone from the backlog; on Windows that is
   Accessibility (UI Automation), macOS/Linux need another host.
 - Live pitfalls: libghostty-vt applies GB9 only (extend/ZWJ attach
@@ -164,7 +162,9 @@ Full list: `docs/history.md`.
 
 - Extensions live in `%APPDATA%\tking\extensions\<id>`, staging in
   `%LOCALAPPDATA%\tking\extensions\tmp`; the catalog is fetched only on
-  list/install/update/manager open.
+  list/install/update/manager open. `extensions_stamp` in the 1 s poll and
+  `focused(true)` rescan out-of-window installs; `extension_bindings` comes
+  only from `reload_extensions`.
 - Bridge: per-surface named pipe `\\.\pipe\tking-ext-<pid>-<n>`, env
   `TKING_BRIDGE` + `TKING_BRIDGE_TOKEN`; first request must be
   `hello {token, api}`. Bad token closes the pipe; other methods check
