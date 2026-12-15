@@ -11,8 +11,9 @@ Next milestone from the ROADMAP backlog after the issue fixes shipped in
 
 ## Now
 
-- `0.11.1` ships issues #1–#5 and tking-agent#1 (rescan extensions on
-  poll and focus). Evidence in history; tag `v0.11.1`.
+- `0.11.1` released (tag `v0.11.1`, run `49573623937`): issues #1–#5
+  and tking-agent#1 (rescan extensions on poll and focus). Evidence in
+  history.
 - Next: pick the next milestone from the backlog; on Windows that is
   Accessibility (UI Automation), macOS/Linux need another host.
 - Live pitfalls: libghostty-vt applies GB9 only (extend/ZWJ attach

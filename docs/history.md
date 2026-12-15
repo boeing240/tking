@@ -1128,3 +1128,16 @@ Agent split (the pane showed the no-key message from the temp profile);
 then launching the window, opened the same split; fmt, clippy
 `-D warnings` (app) and `cargo test --workspace` green. Not verified: a
 real LLM turn (no API keys).
+
+Release 0.11.1 (2026-12-15): CI `49572779509` on `81a9381` green; tag
+`v0.11.1` pushed; release run `49573623937` success; `releases/latest`
+points at `v0.11.1`. Assets: `tking-0.11.1-x86_64-pc-windows-gnu.zip`
+(2865148 bytes, sha256
+`ef49d0d7f35b7a47b70af0b11720ced444b2156a1610b3623260e86f2b712bad`),
+`tking-setup-0.11.1.exe` (7188992 bytes, sha256
+`cdc44f7fdd976bc6c794e27aa95c898855bfc3f62a4a13f4f664405c6f7b6dfb`),
+`SHA256SUMS` (both `sha256sum -c` OK); the zip holds `tking.exe`
+(subsystem 3, prints `tking 0.11.1`) and `tking-gui.exe` (subsystem 2).
+Issue `boeing240/tking-agent#1` closed with the cause and fix comment;
+the agent repo stays at `v0.1.1` (no commits after the tag). The
+`v0.11.0` tag stayed without the `679adae` fixes, which shipped here.
