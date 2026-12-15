@@ -163,9 +163,8 @@ Full list: `docs/history.md`.
 
 - Extensions live in `%APPDATA%\tking\extensions\<id>`, staging in
   `%LOCALAPPDATA%\tking\extensions\tmp`; the catalog is fetched only on
-  list/install/update/manager open. `extensions_stamp` in the 1 s poll and
-  `focused(true)` rescan out-of-window installs; `extension_bindings` comes
-  only from `reload_extensions`.
+  manager/list/install. `extensions_stamp` in the 1 s poll and
+  `focused(true)` rescan out-of-window installs.
 - Bridge: per-surface named pipe `\\.\pipe\tking-ext-<pid>-<n>`, env
   `TKING_BRIDGE` + `TKING_BRIDGE_TOKEN`; first request must be
   `hello {token, api}`. Bad token closes the pipe; other methods check
