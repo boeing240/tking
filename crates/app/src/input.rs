@@ -56,12 +56,28 @@ pub fn pressed_code(event: &KeyEvent) -> Option<KeyCode> {
         PhysicalKey::Unidentified(_) => None,
     };
     if let Some(code) = physical
-        && is_numpad(code)
-        && let Some(navigation) = navigation_code(&event.logical_key)
+        && let Some(mapped) = numpad_code(code, &event.logical_key)
     {
-        return Some(navigation);
+        return Some(mapped);
     }
     physical.or_else(|| logical_code(&event.key_without_modifiers()))
+}
+
+/// Numpad keys with NumLock off report the navigation key they produce, and
+/// the numpad Enter reports Enter: Windows consoles send the same key for both
+/// Enter keys, while a separate `kpenter` code makes TUI apps insert a newline
+/// where the main Enter submits.
+fn numpad_code(code: KeyCode, logical: &Key) -> Option<KeyCode> {
+    if !is_numpad(code) {
+        return None;
+    }
+    if let Some(navigation) = navigation_code(logical) {
+        return Some(navigation);
+    }
+    match (code, logical) {
+        (KeyCode::NumpadEnter, Key::Named(NamedKey::Enter)) => Some(KeyCode::Enter),
+        _ => None,
+    }
 }
 
 fn is_numpad(code: KeyCode) -> bool {
@@ -385,5 +401,33 @@ pub fn ghostty_key(code: KeyCode) -> GhosttyKey {
         K::Cut => GhosttyKey::Cut,
         K::Paste => GhosttyKey::Paste,
         _ => GhosttyKey::Unidentified,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn numpad_enter_reports_enter() {
+        let code = numpad_code(KeyCode::NumpadEnter, &Key::Named(NamedKey::Enter));
+        assert_eq!(code, Some(KeyCode::Enter));
+        assert_eq!(ghostty_key(code.unwrap()), GhosttyKey::Enter);
+    }
+
+    #[test]
+    fn numpad_navigation_and_plain_enter_keep_their_codes() {
+        assert_eq!(
+            numpad_code(KeyCode::Numpad5, &Key::Named(NamedKey::ArrowUp)),
+            Some(KeyCode::ArrowUp)
+        );
+        assert_eq!(
+            numpad_code(KeyCode::Numpad0, &Key::Character("0".into())),
+            None
+        );
+        assert_eq!(
+            numpad_code(KeyCode::Enter, &Key::Named(NamedKey::Enter)),
+            None
+        );
     }
 }

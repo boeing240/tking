@@ -1038,3 +1038,75 @@ CI `49396577122` on `f2c67c3` green. Tag `v0.11.0` pushed; release run
 `2681778e9083932e8d96233c44c08ef8ef4764723fadeab74c01e5e32ba480e0`), and
 `SHA256SUMS` (both checked with `sha256sum -c` OK); the zipped `tking.exe`
 prints `tking 0.11.0`, PE machine `0x20b`, subsystem 2 (GUI).
+
+GitHub issues #1–#5 (2026-12-15): #1 `extension list` now prints
+`AI Agent (id: agent) 0.1.1 — …` (`print_entry` and the `--installed`
+branch) and the manager subtitle reads `id: agent — …`. #2 reproduced in
+PowerShell: release `tking.exe` was window-subsystem, PowerShell returned
+to the prompt and PSReadLine consumed `y` while `tking.exe` blocked in
+`read_line()` on `Proceed? [y/N]` (same interleaving in the #1 screenshot;
+git-bash waited and worked). Fixed by splitting the binaries: `tking.exe`
+(console) runs CLI actions and spawns `tking-gui.exe` (window) with
+`DETACHED_PROCESS` and null stdio for `Run`; the shortcut, `--launch` and
+the setup launcher target `tking-gui.exe`; `xtask package`/`icon` patch
+both. Verified: PE subsystem 3 for `tking.exe` and 2 for `tking-gui.exe`;
+from PowerShell with a temp `APPDATA`, `--version` and `extension list`
+wait and print in order, interactive `extension install agent` read `y`
+and printed `installed agent 0.1.1`, `tking` returned at once and left
+one responding `tking-gui` window, `--new-tab` reached it; `cargo xtask
+package` zip and `cargo xtask setup` payload contain both exes; fmt,
+app/xtask clippy and `cargo test --workspace` green (local clippy 1.89
+flags the pre-existing `clippy::const_is_empty` on `payload::FILES` in
+setup, CI on stable is green). Issues #3–#5 remain.
+
+GitHub issue #3 (2026-12-15): two causes. (1) `paste_from_clipboard`
+answered `PasteOutcome::Unsafe` with stderr (nowhere in the GUI):
+`ghostty_terminal_paste` refuses any line terminator outside bracketed
+paste, and the default `powershell.exe` 5.1 ships PSReadLine 2.0.0, which
+has no bracketed paste (DLL strings carry neither "bracketed" nor
+"2004"), so every multiline paste was dropped silently; (2)
+`OpenClipboard` was called once, so a process holding the clipboard made
+`read_text` return `None`. Fix: `clipboard::open` retries with a doubling
+delay (10→320 ms, 630 ms total); `paste_from_clipboard` trims trailing
+whitespace and retries without consent (Windows Terminal's trimPaste),
+asks `dialog::confirm_paste` ("Paste anyway", Cancel default) otherwise,
+and reports an empty clipboard or an error in a message dialog. Tests:
+`paste_with_consent_writes_a_line_break_outside_bracketed_paste` (writes
+`a\rb`), `reads_text_while_another_process_holds_the_clipboard_open`
+(PowerShell helper holds `OpenClipboard` for 150 ms). Clipboard tests now
+share a mutex; not verified in the real window (synthetic input does not
+reach it here).
+
+GitHub issue #4 (2026-12-15): `ctrl+v` was not in
+`default_bindings` (only `ctrl+shift+v` and `shift+insert` pasted), so it
+reached the program as `^V`; Windows Terminal and conhost paste on
+`ctrl+v`. Added `bind(ctrl, V, Action::Paste)` and the `unbind` keybind
+action (`keybind = ctrl+v=unbind` removes a default binding, as in
+Ghostty). Tests: `defaults_cover_paste_and_copy` checks `ctrl+v`;
+`a_keybind_can_unbind_a_default` checks the removal leaves `ctrl+shift+v`
+pasting. README documents the keys and `unbind`.
+
+GitHub issue #5 (2026-12-15): Enter in opencode. opencode 1.19.6
+(OpenTUI, Bun) turns on the Kitty keyboard protocol with flags 5
+(`\x1b[>5u`). A PTY probe of the tking encoder against that opencode
+shows plain `GhosttyKey::Enter` sending `\r` and submitting (session
+created, `session.prompt` sent), while `GhosttyKey::NumpadEnter` sends
+`\x1b[57414u`; OpenTUI decodes 57414 as `kpenter`, and opencode binds
+`input_submit` to `return` only, so `kpenter` falls into the textarea's
+newline action and inserts `\n`. The prompt history of the incident
+matches: entry #26 ends in a trailing `\n`. `crates/app/src/input.rs`
+kept the physical `KeyCode::NumpadEnter`, which also kept numpad Enter
+from triggering Enter bindings and find-bar navigation. Fix:
+`pressed_code` now folds numpad keys through `numpad_code`, which maps
+`NumpadEnter` + logical `Enter` to `KeyCode::Enter` (the same value
+Windows consoles send for both Enter keys) next to the existing
+NumLock-off navigation rule. Tests: `input::tests::numpad_enter_reports_enter`
+and `numpad_navigation_and_plain_enter_keep_their_codes`;
+`crates/core/tests/kitty_keys.rs::enter_stays_carriage_return_in_every_mode`
+pins `\r` for legacy, `\x1b[>1u` and `\x1b[>5u`. Verified: fmt, clippy
+`-D warnings` on app/core, `cargo test -p tking-app -p tking-core` green.
+Not driven through the real window (synthetic input does not reach it
+here). One detail left open: Ctrl+C while opencode is creating a session
+(`session.create` in flight) makes opencode submit an empty text part
+(`{"type":"text","text":""}` in `opencode.db`, prompt history entry
+#27); that is inside opencode, not reproducible from tking's encoder.

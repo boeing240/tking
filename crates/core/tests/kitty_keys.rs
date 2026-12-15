@@ -1,7 +1,9 @@
-//! Ctrl+D encoding in legacy and Kitty keyboard modes.
+//! Ctrl+D and Enter encoding in legacy and Kitty keyboard modes.
 //!
 //! The Kitty protocol identifies modified keys by their unshifted codepoint;
-//! without it Ctrl+D encodes to nothing at all.
+//! without it Ctrl+D encodes to nothing at all. Plain Enter stays `\r` in every
+//! mode: opencode enables the protocol (`\x1b[>5u`) and submits on `\r`, while
+//! a separate `kpenter` code would insert a newline instead.
 
 use std::io::Write;
 use std::sync::{Arc, Mutex};
@@ -22,25 +24,53 @@ impl Write for Sink {
     }
 }
 
-/// Encode Ctrl+D after feeding `enable` (the mode-setting sequence) to the
-/// terminal, as a program such as a TUI editor would.
-fn ctrl_d(mode_sequence: &[u8]) -> Vec<u8> {
+/// Encode one key event after feeding `mode_sequence` (the mode-setting
+/// sequence a program such as a TUI editor would send) to the terminal.
+fn encode(mode_sequence: &[u8], input: KeyInput) -> Vec<u8> {
     let sink = Sink::default();
     let mut session = Session::new(80, 24).expect("session");
     session
         .attach_writer(Box::new(sink.clone()))
         .expect("writer");
     session.feed(mode_sequence);
-    session
-        .key(&KeyInput {
+    session.key(&input).expect("encode key");
+    sink.0.lock().unwrap().clone()
+}
+
+fn enter() -> KeyInput {
+    KeyInput {
+        key: GhosttyKey::Enter,
+        mods: 0,
+        action: KeyAction::Press,
+        text: String::new(),
+        unshifted: None,
+    }
+}
+
+/// Encode Ctrl+D after feeding `enable` (the mode-setting sequence) to the
+/// terminal, as a program such as a TUI editor would.
+fn ctrl_d(mode_sequence: &[u8]) -> Vec<u8> {
+    encode(
+        mode_sequence,
+        KeyInput {
             key: GhosttyKey::D,
             mods: GHOSTTY_MODS_CTRL,
             action: KeyAction::Press,
             text: String::new(),
             unshifted: Some('d'),
-        })
-        .expect("encode Ctrl+D");
-    sink.0.lock().unwrap().clone()
+        },
+    )
+}
+
+#[test]
+fn enter_stays_carriage_return_in_every_mode() {
+    for mode_sequence in [&b""[..], &b"\x1b[>1u"[..], &b"\x1b[>5u"[..]] {
+        assert_eq!(
+            encode(mode_sequence, enter()),
+            b"\r",
+            "mode {mode_sequence:?}"
+        );
+    }
 }
 
 #[test]

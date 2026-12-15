@@ -38,8 +38,11 @@ tking-setup.exe --launch        start tking after installing
 tking-setup.exe --uninstall     remove the installation
 ```
 
-A portable `tking-<version>-x86_64-pc-windows-gnu.zip` with `tking.exe` and
-`ghostty-vt.dll` is published next to the installer; unpack and run.
+A portable `tking-<version>-x86_64-pc-windows-gnu.zip` with `tking.exe`,
+`tking-gui.exe` and `ghostty-vt.dll` is published next to the installer;
+unpack and run `tking-gui.exe`. `tking.exe` is the console CLI and launcher:
+`tking ...` commands run in the shell, and a bare `tking` starts
+`tking-gui.exe` detached.
 
 ## Command line
 
@@ -160,9 +163,9 @@ With `title-from-shell = true` an OSC title wins and `title` is the fallback
 when the program sets none. The title names the tab and the taskbar entry;
 the header shows the tab titles instead.
 
-The icon ships in `tking.exe` (window, taskbar, Start Menu and Explorer) and
-in the window itself; it is drawn once by `assets/make-icon.ps1` into
-`assets/tking.ico`.
+The icon ships in `tking-gui.exe` and `tking.exe` (window, taskbar, Start Menu
+and Explorer) and in the window itself; it is drawn once by
+`assets/make-icon.ps1` into `assets/tking.ico`.
 
 ## Window and desktop
 
@@ -309,6 +312,11 @@ so the program knows.
 clipboard-write = allow   # or deny
 clipboard-read = deny     # or allow
 ```
+
+`ctrl+v`, `ctrl+shift+v` and `shift+insert` paste; `ctrl+insert` copies the
+selection. A multi-line paste into a program without bracketed paste asks
+first, and trailing whitespace is trimmed before pasting. A default binding
+can be dropped with `keybind = ctrl+v=unbind`.
 
 ## Extensions
 

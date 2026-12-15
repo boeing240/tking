@@ -1271,6 +1271,12 @@ fn apply_keybind(config: &mut Config, value: &str) -> Result<(), String> {
         None => (false, trigger.trim()),
     };
     let (mods, key) = parse_trigger(trigger)?;
+    if action.trim() == "unbind" {
+        config.bindings.retain(|binding| {
+            binding.key != key || binding.mods != mods || binding.global != global
+        });
+        return Ok(());
+    }
     let action = parse_action(action.trim())?;
     if global && action != Action::ToggleQuickTerminal {
         return Err("only `toggle_quick_terminal` can be bound globally".to_owned());
@@ -1572,6 +1578,7 @@ pub fn default_bindings() -> Vec<Binding> {
         bind(ctrl | shift, C, Action::Copy),
         bind(ctrl, Insert, Action::Copy),
         bind(ctrl | shift, V, Action::Paste),
+        bind(ctrl, V, Action::Paste),
         bind(shift, Insert, Action::Paste),
         bind(shift, PageUp, Action::ScrollPageUp),
         bind(shift, PageDown, Action::ScrollPageDown),
@@ -1703,8 +1710,23 @@ mod tests {
             Some(Action::Paste)
         );
         assert_eq!(
+            config.action_for(GhosttyKey::V, GHOSTTY_MODS_CTRL),
+            Some(Action::Paste)
+        );
+        assert_eq!(
             config.action_for(GhosttyKey::Insert, GHOSTTY_MODS_CTRL),
             Some(Action::Copy)
+        );
+    }
+
+    #[test]
+    fn a_keybind_can_unbind_a_default() {
+        let (config, errors) = Config::parse("keybind = ctrl+v=unbind");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(config.action_for(GhosttyKey::V, GHOSTTY_MODS_CTRL), None);
+        assert_eq!(
+            config.action_for(GhosttyKey::V, GHOSTTY_MODS_CTRL | GHOSTTY_MODS_SHIFT),
+            Some(Action::Paste)
         );
     }
 

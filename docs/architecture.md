@@ -262,9 +262,13 @@ writes per file object.
   scrolls the pane under the pointer.
 - IME composition is enabled with `set_ime_allowed(true)`; `Ime::Commit` text
   is written to the pty as literal input.
-- Paste reads the clipboard in `crates/app` and goes through
+- Paste reads the clipboard in `crates/app` (opening it with a doubling
+  retry delay while another process holds it) and goes through
   `ghostty_terminal_paste`, which applies bracketed paste and refuses text
-  that could inject commands unless the caller allows it.
+  that could inject commands unless the caller allows it. On `Unsafe` the
+  app trims trailing whitespace and retries, because a copied line often
+  ends with a line break; still unsafe text asks `dialog::confirm_paste`
+  and pastes only after consent. An empty clipboard shows a message dialog.
 - The find bar, when focused, takes bare printable text, `Backspace`,
   `Enter`/`Shift+Enter` and `Escape` before the binding table; every chord
   with ctrl, alt or super still goes through bindings to the program.
@@ -381,24 +385,32 @@ only. `ctrl+shift+,` forces the reload.
 
 ## Release and updates
 
+- `tking.exe` is the console-subsystem CLI and launcher: `--version`,
+  `--help`, `--show-config`, `--list-themes`, `--check-update` and
+  `tking extension ...` run in the shell (which waits for them, and the
+  interactive `[y/N]` reads the console), while opening the window spawns
+  `tking-gui.exe` next to it with `DETACHED_PROCESS` and returns at once.
+  `tking-gui.exe` is the window-subsystem application; the Start Menu
+  shortcut, `tking-setup --launch` and `--new-tab` all reach it, so no
+  console window ever appears next to the terminal.
 - `cargo xtask package` builds `tking-app` in release mode, stages
-  `dist/tking-<version>-x86_64-pc-windows-gnu/` (exe, DLL, README,
+  `dist/tking-<version>-x86_64-pc-windows-gnu/` (both exes, DLL, README,
   `libghostty-vt` license) and zips it; `cargo xtask setup` builds
   `crates/setup` with `TKING_SETUP_PAYLOAD` pointing at that stage, which
   embeds the files with `include_bytes!`; `cargo xtask checksums` writes
   `dist/SHA256SUMS`. `cargo xtask release` runs all three.
 - `crates/setup` is a separate binary: it copies the payload to
-  `%LOCALAPPDATA%\Programs\tking`, creates a Start Menu shortcut through
-  `IShellLinkW`, registers `HKCU\...\Uninstall\tking`, and installs
+  `%LOCALAPPDATA%\Programs\tking`, creates a Start Menu shortcut to
+  `tking-gui.exe` through `IShellLinkW`, registers `HKCU\...\Uninstall\tking`, and installs
   `uninstall.exe`. Uninstall spawns a temporary helper in `%TEMP%` that
   deletes the installation after the original process exits, so the running
   executable never blocks removal. No administrator rights are needed.
 - `cargo xtask sign` signs artifacts with `signtool.exe` when present and
   falls back to PowerShell's `Set-AuthenticodeSignature`. It is skipped (or
   fails with `--strict`) when no certificate is configured.
-- `cargo xtask icon` rewrites the icon group of a built exe with
-  `UpdateResourceW` from `assets/tking.ico`; `package` runs it on the staged
-  binary, so the zip, the installer and the shortcut carry the icon. The
+- `cargo xtask icon` rewrites the icon group of the built executables with
+  `UpdateResourceW` from `assets/tking.ico`; `package` runs it on both staged
+  binaries, so the zip, the installer and the shortcut carry the icon. The
   runtime window icon is embedded separately (`crates/app/src/icon.rs`).
 - The update check is split: `tking_core::Version`, `parse_release`,
   `Release::installer`/`checksums` and `checksum_for` parse and compare the
@@ -412,7 +424,7 @@ only. `ctrl+shift+,` forces the reload.
   asks through `dialog::confirm_update`; accepting spawns the installer with
   `/S --wait-pid=<pid> --launch` and quits. `crates/setup` waits up to 30 s
   for `--wait-pid` before copying and `--launch` starts the installed
-  `tking.exe` without the interactive prompt.
+  `tking-gui.exe` without the interactive prompt.
 - CI mirrors the local flow on `windows-latest` with the GNU host and
   MinGW, installing `libghostty-vt` through `cargo xtask dist` (no Zig), and
   publishes the zip, the installer and the checksums on a `v*` tag.

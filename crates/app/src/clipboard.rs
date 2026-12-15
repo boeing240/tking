@@ -1,26 +1,49 @@
 //! Clipboard access through Win32.
 
+use std::thread::sleep;
+use std::time::Duration;
 use windows::Win32::Foundation::{GlobalFree, HANDLE, HGLOBAL};
 use windows::Win32::System::DataExchange::{
-    CloseClipboard, EmptyClipboard, GetClipboardData, IsClipboardFormatAvailable, OpenClipboard,
-    SetClipboardData,
+    CloseClipboard, EmptyClipboard, GetClipboardData, OpenClipboard, SetClipboardData,
 };
 use windows::Win32::System::Memory::{
     GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock,
 };
 use windows::Win32::System::Ole::CF_UNICODETEXT;
 
+/// Open the clipboard, retrying while another process holds it open.
+///
+/// `OpenClipboard` fails outright when any other window has the clipboard
+/// open, and clipboard owners hold it briefly while copying, so the first
+/// call fails now and then. The delay doubles from 10 ms to 320 ms (630 ms
+/// in total): short enough for the UI thread that calls this.
+fn open() -> bool {
+    let mut delay = 10;
+    loop {
+        // SAFETY: `None` leaves the clipboard without an owner window, which
+        // is what a read or an unowned write wants.
+        if unsafe { OpenClipboard(None) }.is_ok() {
+            return true;
+        }
+        if delay > 320 {
+            return false;
+        }
+        sleep(Duration::from_millis(delay));
+        delay *= 2;
+    }
+}
+
 /// Read the clipboard as text, or `None` when it holds none.
 pub fn read_text() -> Option<String> {
-    // SAFETY: the clipboard is opened and closed within this call, and the
-    // memory is only read while it stays open.
-    unsafe {
-        IsClipboardFormatAvailable(CF_UNICODETEXT.0 as u32).ok()?;
-        OpenClipboard(None).ok()?;
-        let text = read_unicode_text();
-        let _ = CloseClipboard();
-        text
+    if !open() {
+        return None;
     }
+    // SAFETY: the clipboard stays open until the `CloseClipboard` below and
+    // the text is copied out while it is open.
+    let text = unsafe { read_unicode_text() };
+    // SAFETY: this closes the handle opened above.
+    let _ = unsafe { CloseClipboard() };
+    text
 }
 
 unsafe fn read_unicode_text() -> Option<String> {
@@ -45,12 +68,12 @@ unsafe fn read_unicode_text() -> Option<String> {
 
 /// Replace the clipboard with `text`; `false` when the clipboard was busy.
 pub fn write_text(text: &str) -> bool {
-    // SAFETY: the clipboard is opened and closed within this call; the global
+    if !open() {
+        return false;
+    }
+    // SAFETY: the clipboard is open until `CloseClipboard` below; the global
     // memory is filled before it is handed to the clipboard.
     unsafe {
-        if OpenClipboard(None).is_err() {
-            return false;
-        }
         let _ = EmptyClipboard();
 
         let mut units: Vec<u16> = text.encode_utf16().collect();

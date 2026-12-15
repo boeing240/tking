@@ -1,16 +1,24 @@
-#![cfg_attr(all(not(debug_assertions), windows), windows_subsystem = "windows")]
+//! `tking`: the console CLI and window launcher.
+//!
+//! Release builds are a console-subsystem executable, so shells wait for
+//! commands and `extension install` can read its `[y/N]` answer. Opening the
+//! window hands off to `tking-gui.exe` detached, so no console is attached to
+//! it.
 
 use std::io::Write;
-use std::path::PathBuf;
-use std::process::ExitCode;
+use std::path::{Path, PathBuf};
+use std::process::{Command, ExitCode, Stdio};
 
 use tking_app::cli::{Cli, CliAction, ExtensionCommand};
 use tking_app::extensions::{self, Installed, Status};
 use tking_core::{Entry, Version};
 
+const GUI_EXE: &str = "tking-gui.exe";
+const DETACHED_PROCESS: u32 = 0x0000_0008;
+
 fn main() -> ExitCode {
+    hide_owned_console();
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let console = !args.is_empty() && attach_console();
     let cli = match Cli::parse(&args) {
         Ok(cli) => cli,
         Err(message) => {
@@ -31,20 +39,68 @@ fn main() -> ExitCode {
         CliAction::ShowConfig => show_config(&cli),
         CliAction::ListThemes => list_themes(),
         CliAction::Extension => extension_command(&cli),
-        CliAction::Run => open(cli, console),
+        CliAction::Run => launch_gui(&args),
     }
 }
 
-fn open(cli: Cli, console: bool) -> ExitCode {
-    if let Err(err) = tking_app::run(cli) {
-        eprintln!("tking: {err}");
-        if !console {
-            message_box(&format!("tking could not start:\n{err}"));
-        }
+/// Start `tking-gui.exe` next to this executable, detached from the shell's
+/// console, and return at once so the shell prompt comes back.
+fn launch_gui(args: &[String]) -> ExitCode {
+    let Ok(current) = std::env::current_exe() else {
+        eprintln!("tking: cannot locate the executable");
+        return ExitCode::FAILURE;
+    };
+    let Some(dir) = current.parent() else {
+        eprintln!("tking: cannot locate the executable directory");
+        return ExitCode::FAILURE;
+    };
+    let gui = dir.join(GUI_EXE);
+    if let Err(err) = spawn_gui(&gui, args) {
+        eprintln!("tking: cannot start {}: {err}", gui.display());
         return ExitCode::FAILURE;
     }
     ExitCode::SUCCESS
 }
+
+fn spawn_gui(gui: &Path, args: &[String]) -> std::io::Result<()> {
+    let mut command = Command::new(gui);
+    command
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(DETACHED_PROCESS);
+    }
+    command.spawn().map(|_| ())
+}
+
+/// A console created for this process alone means a double-click; hide it so
+/// only the terminal window shows. A console shared with a shell is left
+/// alone so CLI output stays visible.
+#[cfg(windows)]
+fn hide_owned_console() {
+    use windows::Win32::System::Console::{GetConsoleProcessList, GetConsoleWindow};
+    use windows::Win32::UI::WindowsAndMessaging::{SW_HIDE, ShowWindow};
+
+    let mut pids = [0u32; 2];
+    // SAFETY: `pids` is a valid out slice for the call.
+    if unsafe { GetConsoleProcessList(&mut pids) } != 1 {
+        return;
+    }
+    // SAFETY: the returned window handle belongs to this process's console.
+    unsafe {
+        let console = GetConsoleWindow();
+        if !console.is_invalid() {
+            let _ = ShowWindow(console, SW_HIDE);
+        }
+    }
+}
+
+#[cfg(not(windows))]
+fn hide_owned_console() {}
 
 fn show_config(cli: &Cli) -> ExitCode {
     let load = tking_app::load_config_at(cli.config_file.as_deref(), &cli.overrides);
@@ -86,8 +142,8 @@ fn run_extension_command(cli: &Cli) -> Result<(), String> {
                     for item in &local {
                         let manifest = &item.manifest;
                         println!(
-                            "{} {} — {}",
-                            manifest.id, manifest.version, manifest.summary
+                            "{} (id: {}) {} — {}",
+                            manifest.name, manifest.id, manifest.version, manifest.summary
                         );
                     }
                 }
@@ -218,8 +274,8 @@ fn print_entry(entry: &Entry, installed: &[Installed], tking: Version) {
         ),
     };
     println!(
-        "{} {} — {} [{}]",
-        entry.id, entry.version, entry.summary, status
+        "{} (id: {}) {} — {} [{}]",
+        entry.name, entry.id, entry.version, entry.summary, status
     );
 }
 
@@ -283,71 +339,6 @@ fn check_update(cli: &Cli) -> ExitCode {
             ExitCode::FAILURE
         }
     }
-}
-
-/// A window-subsystem process starts without std handles when launched from a
-/// console, so the CLI flags attach to the parent console (or fall back to
-/// NUL, keeping `println!` from failing) before printing anything.
-#[cfg(windows)]
-fn attach_console() -> bool {
-    use windows::Win32::Foundation::HANDLE;
-    use windows::Win32::Storage::FileSystem::{
-        CreateFileW, FILE_FLAGS_AND_ATTRIBUTES, FILE_GENERIC_READ, FILE_GENERIC_WRITE,
-        FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING,
-    };
-    use windows::Win32::System::Console::{
-        ATTACH_PARENT_PROCESS, AttachConsole, GetStdHandle, STD_ERROR_HANDLE, STD_OUTPUT_HANDLE,
-        SetStdHandle,
-    };
-    use windows::core::w;
-
-    let current = unsafe { GetStdHandle(STD_OUTPUT_HANDLE) }.ok();
-    if let Some(handle) = current {
-        if !handle.is_invalid() && !handle.0.is_null() {
-            return true;
-        }
-    }
-    let attached = unsafe { AttachConsole(ATTACH_PARENT_PROCESS) }.is_ok();
-    let target = if attached { w!("CONOUT$") } else { w!("NUL") };
-    let opened = unsafe {
-        CreateFileW(
-            target,
-            (FILE_GENERIC_READ | FILE_GENERIC_WRITE).0,
-            FILE_SHARE_READ | FILE_SHARE_WRITE,
-            None,
-            OPEN_EXISTING,
-            FILE_FLAGS_AND_ATTRIBUTES(0),
-            None,
-        )
-    };
-    if let Ok(handle) = opened {
-        unsafe {
-            let _ = SetStdHandle(STD_OUTPUT_HANDLE, handle);
-            let _ = SetStdHandle(STD_ERROR_HANDLE, handle);
-        }
-    } else if !attached {
-        // No console and no NUL: keep the process from panicking on `println!`.
-        unsafe {
-            let _ = SetStdHandle(STD_OUTPUT_HANDLE, HANDLE::default());
-            let _ = SetStdHandle(STD_ERROR_HANDLE, HANDLE::default());
-        }
-    }
-    attached && !opened.is_err()
-}
-
-#[cfg(not(windows))]
-fn attach_console() -> bool {
-    true
-}
-
-#[cfg(windows)]
-fn message_box(text: &str) {
-    tking_app::dialog::error(text);
-}
-
-#[cfg(not(windows))]
-fn message_box(text: &str) {
-    eprintln!("tking: {text}");
 }
 
 fn print_help() {

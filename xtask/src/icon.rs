@@ -25,14 +25,19 @@ struct Image {
 }
 
 pub fn icon(root: &Path, args: &[String]) -> Result<(), String> {
-    let exe = match args {
-        [] => root.join("target").join("release").join("tking.exe"),
-        [flag, path] if flag == "--exe" => PathBuf::from(path),
+    let exes: Vec<PathBuf> = match args {
+        [] => {
+            let release = root.join("target").join("release");
+            vec![release.join("tking.exe"), release.join("tking-gui.exe")]
+        }
+        [flag, path] if flag == "--exe" => vec![PathBuf::from(path)],
         _ => return Err("usage: cargo xtask icon [--exe PATH]".to_owned()),
     };
     let source = root.join("assets").join("tking.ico");
-    patch_file(&exe, &source)?;
-    println!("icon: {} ({})", exe.display(), source.display());
+    for exe in exes {
+        patch_file(&exe, &source)?;
+        println!("icon: {} ({})", exe.display(), source.display());
+    }
     Ok(())
 }
 

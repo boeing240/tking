@@ -1253,6 +1253,17 @@ mod tests {
         assert!(sink.0.lock().unwrap().is_empty());
     }
 
+    #[test]
+    fn paste_with_consent_writes_a_line_break_outside_bracketed_paste() {
+        use tking_vt_sys::PasteOutcome;
+
+        let (mut session, sink) = session_with_sink();
+        let outcome = session.paste("a\nb", true).expect("paste");
+
+        assert_eq!(outcome, PasteOutcome::Written);
+        assert_eq!(sink.0.lock().unwrap().as_slice(), b"a\rb");
+    }
+
     fn feed_lines(session: &mut Session, count: usize) {
         for line in 0..count {
             session.feed(format!("line{line}\r\n").as_bytes());

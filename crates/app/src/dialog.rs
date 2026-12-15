@@ -35,6 +35,26 @@ pub fn confirm_update(owner: isize, theme: &CoreTheme, version: tking_core::Vers
         == 1
 }
 
+/// Ask whether a paste that contains line breaks may go ahead.
+///
+/// The terminal state could not frame it as a bracketed paste, so the text
+/// would reach the program as typed commands.
+pub fn confirm_paste(owner: isize, theme: &CoreTheme) -> bool {
+    let palette = palette(theme);
+    Dialog::new(
+        "tking",
+        "You are about to paste text that contains multiple lines. If you paste this text into your shell, it may run commands.\n\nDo you wish to continue?",
+        &palette,
+    )
+    .owner(owner)
+    .button("Cancel", Role::Secondary)
+    .button("Paste anyway", Role::Primary)
+    .default_button(0)
+    .cancel_button(0)
+    .show()
+        == 1
+}
+
 /// Ask whether a catalog extension may be installed with its permissions.
 pub fn confirm_extension(
     owner: isize,

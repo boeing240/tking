@@ -1495,7 +1495,7 @@ impl State {
                     };
                     tking_dialog::ListRow::new(
                         entry.name.clone(),
-                        format!("{} — {}", entry.id, entry.summary),
+                        format!("id: {} — {}", entry.id, entry.summary),
                         status,
                     )
                 })
@@ -2741,8 +2741,13 @@ impl State {
     }
 
     fn paste_from_clipboard(&mut self) {
-        let Some(text) = clipboard::read_text() else {
-            eprintln!("tking: the clipboard holds no text");
+        let Some(text) = clipboard::read_text().filter(|text| !text.is_empty()) else {
+            dialog::message(
+                self.hwnd,
+                &self.config.theme,
+                "tking",
+                "The clipboard holds no text.",
+            );
             return;
         };
         let pane = self.workspace.focused_pane();
@@ -2750,9 +2755,47 @@ impl State {
             return;
         };
         match surface.session.paste(&text, false) {
-            Ok(PasteOutcome::Unsafe) => eprintln!("tking: paste refused, it could run commands"),
-            Ok(_) => {}
-            Err(err) => eprintln!("tking: {err}"),
+            Ok(PasteOutcome::Written) => return,
+            Ok(PasteOutcome::Unsafe) => {}
+            Ok(PasteOutcome::Nothing) => {
+                dialog::message(
+                    self.hwnd,
+                    &self.config.theme,
+                    "tking",
+                    "The clipboard holds no text.",
+                );
+                return;
+            }
+            Err(err) => {
+                dialog::message(self.hwnd, &self.config.theme, "tking", &err.to_string());
+                return;
+            }
+        }
+        // Windows Terminal's trimPaste: a copied line often ends with a line
+        // break, and that break alone is what made the paste unsafe.
+        let trimmed = text.trim_end_matches([' ', '\t', '\r', '\n']);
+        if trimmed.is_empty() {
+            dialog::message(
+                self.hwnd,
+                &self.config.theme,
+                "tking",
+                "The clipboard holds no text.",
+            );
+            return;
+        }
+        if trimmed != text
+            && let Some(surface) = self.surfaces.get_mut(&pane)
+            && let Ok(PasteOutcome::Written) = surface.session.paste(trimmed, false)
+        {
+            return;
+        }
+        if !dialog::confirm_paste(self.hwnd, &self.config.theme) {
+            return;
+        }
+        if let Some(surface) = self.surfaces.get_mut(&pane)
+            && let Err(err) = surface.session.paste(trimmed, true)
+        {
+            dialog::message(self.hwnd, &self.config.theme, "tking", &err.to_string());
         }
     }
 

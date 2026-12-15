@@ -76,7 +76,7 @@ fn run() -> Result<Option<PathBuf>, String> {
     } else {
         let dir = install(&options)?;
         if options.launch {
-            Command::new(dir.join("tking.exe"))
+            Command::new(dir.join("tking-gui.exe"))
                 .spawn()
                 .map_err(|err| format!("cannot start tking: {err}"))?;
             Ok(None)
@@ -176,7 +176,7 @@ fn install(options: &Options) -> Result<PathBuf, String> {
         fs::write(&path, bytes).map_err(|err| format!("cannot write {}: {err}", path.display()))?;
     }
 
-    let exe = dir.join("tking.exe");
+    let gui = dir.join("tking-gui.exe");
     let uninstaller = dir.join("uninstall.exe");
     fs::copy(
         env::current_exe().map_err(|err| err.to_string())?,
@@ -185,9 +185,9 @@ fn install(options: &Options) -> Result<PathBuf, String> {
     .map_err(|err| format!("cannot write {}: {err}", uninstaller.display()))?;
 
     if options.shortcut {
-        create_shortcut(&exe, &dir)?;
+        create_shortcut(&gui, &dir)?;
     }
-    write_uninstall_entry(&dir, &exe, &uninstaller)?;
+    write_uninstall_entry(&dir, &gui, &uninstaller)?;
     add_to_user_path(&dir)?;
 
     if !options.silent {
@@ -296,7 +296,7 @@ fn ask_to_launch(dir: &Path) {
         .cancel_button(0)
         .show();
     if choice == 1
-        && let Err(err) = Command::new(dir.join("tking.exe")).spawn()
+        && let Err(err) = Command::new(dir.join("tking-gui.exe")).spawn()
     {
         show_error(&format!("Cannot start tking: {err}"));
     }

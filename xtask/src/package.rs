@@ -27,9 +27,9 @@ pub fn package(root: &Path, args: &[String]) -> Result<(), String> {
     }
 
     let release = root.join("target").join("release");
-    let exe = release.join("tking.exe");
+    let exes = [release.join("tking.exe"), release.join("tking-gui.exe")];
     let dll = release.join("ghostty-vt.dll");
-    for file in [&exe, &dll] {
+    for file in exes.iter().chain(std::iter::once(&dll)) {
         if !file.is_file() {
             return Err(format!(
                 "{} is missing; run `cargo build --release` first",
@@ -48,11 +48,12 @@ pub fn package(root: &Path, args: &[String]) -> Result<(), String> {
     fs::create_dir_all(&stage)
         .map_err(|err| format!("cannot create {}: {err}", stage.display()))?;
 
-    copy(&exe, &stage.join("tking.exe"))?;
-    crate::icon::patch_file(
-        &stage.join("tking.exe"),
-        &root.join("assets").join("tking.ico"),
-    )?;
+    for exe in &exes {
+        let name = exe.file_name().expect("exe name");
+        let staged = stage.join(name);
+        copy(exe, &staged)?;
+        crate::icon::patch_file(&staged, &root.join("assets").join("tking.ico"))?;
+    }
     copy(&dll, &stage.join("ghostty-vt.dll"))?;
     copy(&root.join("README.md"), &stage.join("README.md"))?;
 
