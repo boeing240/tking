@@ -1,7 +1,7 @@
 # Agent — QA 0.2/0.3 и оставшийся бэклог (P1–P2)
 
-Date: 2026-12-16. Status: approved; Phase 0 QA done 2026-12-16, next
-A-QA1 (`v0.3.1`).
+Date: 2026-12-16. Status: approved; Phase 0 QA done 2026-12-16, A-QA1
+shipped (`v0.3.1`), next A-QA2 (`v0.3.2`).
 Repos: `boeing240/tking-agent` (основной), `boeing240/tking` (интеграция и
 каталог). Источник пунктов: `docs/plans/agent-capabilities.md` (P1 №6–10,
 P2 №11–15) и незакрытый раздел Verification из `docs/plans/agent-0.2.md`.
@@ -65,7 +65,7 @@ Atomic items:
   проверены (две оговорки: `unknown method` не воспроизведён — fallback
   проверен запуском без моста; тост не снят), evidence в `docs/history.md`;
   найдены дефекты A-QA1–A-QA3 (открыты, каждый — отдельный patch-релиз).
-- Не сделано: фиксы A-QA1–A-QA3; пункты P1 и P2 из
+- Не сделано: фиксы A-QA2, A-QA3; пункты P1 и P2 из
   `agent-capabilities.md`.
 
 ## Decisions
