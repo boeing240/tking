@@ -10,8 +10,9 @@ Next milestone: pick agent features to implement in tking-agent.
 
 ## Now
 
-- Compared tking-agent 0.1.5 with senpi/omo; proposal in
-  `docs/plans/agent-capabilities.md`; waiting for scope approval.
+- Plan for tking-agent 0.2 (P0 context/shell + interactive TUI) and
+  Phase 2 (tking bridge `dialog.choose`) in `docs/plans/agent-0.2.md`;
+  awaiting approval. Research: `docs/plans/agent-capabilities.md`.
 - `0.11.6` (tag `v0.11.6`): plain ↑/↓ browse history with the suggestion
   popup open; Ctrl+↑/↓ select, Tab accepts, Esc dismisses (ADR 0025).
 - `0.11.5` (tag `v0.11.5`): extension spawn env drops Windows hidden keys
