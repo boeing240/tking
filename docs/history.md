@@ -1731,3 +1731,22 @@ sha256 `869937de0e58814209efa06eb082f25419e2b32d41f6d3890efe87290d364f33`
 (matches `SHA256SUMS`; manifest 0.4.0, `agent.exe --version` prints
 `agent 0.4.0`); `extensions/index.json` updated to 0.4.0. Next: 0.5.0
 P1-8a task params.
+
+Agent 0.5.0 — P1-8a task params (2026-12-16, tking-agent `3e9e9ae`, no tag yet:
+0.5.0 is released at REL-0.5.0): `task` accepts optional `provider` (a name
+from `config.json`; unknown name or missing key -> tool error, omitted or the
+current provider -> the current provider instance) and `max_steps` (default
+8, max 32; non-string `provider` or non-positive-integer `max_steps` -> tool
+error, values above 32 clamp to 32, `subagent::run` clamps to 1..=32).
+`task_args` parses/validates the arguments and
+`Agent::task_provider` resolves the provider before the parallel threads
+start (`src/lib.rs`); `subagent::run` takes `max_steps` and reports
+`subagent stopped after N steps` (`src/subagent.rs`); the `task` schema and
+README document both parameters. Tests:
+`task_args_parse_optional_provider_and_max_steps`,
+`task_provider_resolves_config_name_or_falls_back_to_current`,
+`task_call_uses_requested_provider_and_reports_bad_args` (fixture server sees
+`"model":"other-model"`), `subagent_stops_after_max_steps`,
+`subagent_caps_max_steps_at_32`; `cargo test` 103 passed, fmt/clippy clean;
+reviewer APPROVE (WATCH: non-string provider error, literal 8/32 test pins
+and `max_steps: 0` rejection applied). Next: P1-8b background subagents.

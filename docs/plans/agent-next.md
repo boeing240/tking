@@ -3,8 +3,8 @@
 Date: 2026-12-16. Status: approved; Phase 0 QA done 2026-12-16, A-QA1–A-QA3
 shipped (`v0.3.1`–`v0.3.3`), P1-6a done (`tking-agent 5258168`), P1-6b done
 (`30422e5`), P1-10a done (`d0d5bd5`), P1-10b done (`3c0a649`), P1-9 done
-(`e365965`), `REL-0.4.0` shipped (`18fe7d9`, tag `v0.4.0`), next `0.5.0`
-(`P1-8a` task params).
+(`e365965`), `REL-0.4.0` shipped (`18fe7d9`, tag `v0.4.0`), `P1-8a` done
+(`3e9e9ae`), next `P1-8b` background subagents.
 Repos: `boeing240/tking-agent` (основной), `boeing240/tking` (интеграция и
 каталог). Источник пунктов: `docs/plans/agent-capabilities.md` (P1 №6–10,
 P2 №11–15) и незакрытый раздел Verification из `docs/plans/agent-0.2.md`.
@@ -49,9 +49,10 @@ Atomic items:
   `P1-10b` `/fork` (done 2026-12-16, `tking-agent 3c0a649`); `P1-9`
   tking integration (done 2026-12-16, `tking-agent e365965`); `REL-0.4.0`
   shipped (`18fe7d9`, tag `v0.4.0`).
-- 0.5.0: `P1-8a` task params (`provider`/`max_steps`); `P1-8b` background
-  subagents + `task_output`/`task_send`/`task_cancel`; `P1-8c` git
-  worktree isolation (`isolate`); `P1-8d` opt-in auto-merge (`merge`).
+- 0.5.0: `P1-8a` task params (`provider`/`max_steps`, done 2026-12-16,
+  `tking-agent 3e9e9ae`); `P1-8b` background subagents +
+  `task_output`/`task_send`/`task_cancel`; `P1-8c` git worktree isolation
+  (`isolate`); `P1-8d` opt-in auto-merge (`merge`).
 - 0.6.0: `P2-11` `webfetch`; `P2-12a` MCP resources + reconnect;
   `P2-12b` LSP `definition`/`references`/`hover`.
 - 0.7.0: `P2-13` model profiles; `P2-14a` hooks; `P2-14b` custom
@@ -70,6 +71,8 @@ Atomic items:
   inline fallback). 75 unit-тестов.
 - `tking-agent 0.4.0` (`v0.4.0`, `18fe7d9`): P1-6a/b, P1-10a/b, P1-9
   (98 tests); catalog points at 0.4.0.
+- `tking-agent` после 0.4.0: `P1-8a` task params (`provider`/`max_steps`)
+  done (`3e9e9ae`, 103 tests).
 - `tking 0.12.0` (`v0.12.0`): мост `dialog.choose` (ADR 0026), каталог
   указывает на агента 0.4.0.
 - Сделано 2026-12-16: реальное оконное QA 0.2/0.3 — все строки Phase 0
@@ -77,7 +80,7 @@ Atomic items:
   проверен запуском без моста; тост не снят), evidence в `docs/history.md`;
   найдены дефекты A-QA1–A-QA3 (каждый — отдельный patch-релиз). A-QA1
   исправлен в 0.3.1, A-QA2 — в 0.3.2, A-QA3 — в 0.3.3 (78 unit-тестов).
-- Не сделано: 0.5.0 `P1-8` (субагенты v2) и P2 из
+- Не сделано: 0.5.0 `P1-8b`–`P1-8d` (субагенты v2) и P2 из
   `agent-capabilities.md`.
 
 ## Decisions
@@ -235,9 +238,18 @@ TUI дополняет id сессий и для `/fork`. Тесты: копия
 `src/subagent.rs`, `src/tools.rs`, `src/lib.rs`, `src/config.rs`,
 `src/tui.rs`.
 
-- **Параметры `task` (`P1-8a`)**: `prompt` (как сейчас), опциональные
-  `provider` (имя из конфига), `max_steps` (по умолчанию 8, максимум 32),
-  `background: bool`, `isolate: bool`.
+- **Параметры `task` (`P1-8a`, сделано 2026-12-16, `tking-agent 3e9e9ae`):**
+  `prompt` (как сейчас), опциональные `provider` (имя из конфига;
+  неизвестное имя или нет ключа → ошибка инструмента, пустое/текущее имя →
+  текущий провайдер) и `max_steps` (по умолчанию 8, максимум 32; не число →
+  ошибка, значения зажимаются в 1..=32). `task_args` + `Agent::task_provider`
+  в `src/lib.rs`, `subagent::run(..., max_steps)` в `src/subagent.rs`, схема
+  `task` в `src/tools.rs` и README. Тесты:
+  `task_args_parse_optional_provider_and_max_steps`,
+  `task_provider_resolves_config_name_or_falls_back_to_current`,
+  `task_call_uses_requested_provider_and_reports_bad_args`,
+  `subagent_stops_after_max_steps`, `subagent_caps_max_steps_at_32`;
+  103 теста, fmt/clippy clean, ревью CLEAR.
 - **Фон (`P1-8b`)**: фоновый субагент получает id и регистрируется в
   `BackgroundTasks` (как `shell background`), его завершение приходит
   событием в `run_turn`; новые инструменты `task_output` (хвост/статус),

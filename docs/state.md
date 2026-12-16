@@ -7,19 +7,17 @@
 ## Goal
 
 QA 0.2/0.3 verified; A-QA1–A-QA3 shipped (`v0.3.1`–`v0.3.3`); agent 0.4.0
-shipped (`v0.4.0`, `18fe7d9`); next 0.5.0 `P1-8a` task params, then P2,
-Accessibility.
+shipped (`v0.4.0`, `18fe7d9`); 0.5.0 P1-8a done (`3e9e9ae`); next P1-8b, then
+P2, Accessibility.
 
 ## Now
 
 - `0.12.0` (tag `v0.12.0`): bridge `dialog.choose` (`{title, message,
   options}` → `{"index": N|null}`, permission `dialogs`, `ListDialog`
   Cancel/Choose); catalog at agent `0.4.0`.
-  Plan `agent-next.md`: Phase 0 + 0.4.0 items done; P1-6a `5258168`,
-  P1-6b `30422e5`, P1-10a `d0d5bd5`, P1-10b `3c0a649`, P1-9 `e365965`;
-  REL-0.4.0 shipped (`v0.4.0`, `18fe7d9`).
-- Next: 0.5.0 `P1-8a` task params (`provider`/`max_steps`), then P2,
-  Accessibility.
+  Plan `agent-next.md`: 0.4.0 shipped (`v0.4.0`, `18fe7d9`); 0.5.0 P1-8a
+  task params (`provider`/`max_steps`) done (`3e9e9ae`).
+- Next: 0.5.0 P1-8b background subagents, then P1-8c/8d, P2, Accessibility.
 - Live pitfalls: libghostty-vt GB9; no flag emoji glyph; ConPTY drops kitty
   APC/DCS pre-24H2 and owns the screen buffer; PowerShell omits `133;A`.
 
