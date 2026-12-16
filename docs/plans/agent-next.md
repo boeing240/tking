@@ -5,8 +5,9 @@ shipped (`v0.3.1`–`v0.3.3`), P1-6a done (`tking-agent 5258168`), P1-6b done
 (`30422e5`), P1-10a done (`d0d5bd5`), P1-10b done (`3c0a649`), P1-9 done
 (`e365965`), `REL-0.4.0` shipped (`18fe7d9`, tag `v0.4.0`), `P1-8a` done
 (`3e9e9ae`), `P1-8b` done (`tking-agent 3ea85ca`), `P1-8c` done
-(`tking-agent f35d40c`), `P1-8d` done (`tking-agent 412a677`); next
-`REL-0.5.0` (bump, tag, release, catalog).
+(`tking-agent f35d40c`), `P1-8d` done (`tking-agent 412a677`), `REL-0.5.0`
+shipped (`tking-agent da1a8c5`, tag `v0.5.0`, catalog 0.5.0); next `P2-11`
+`webfetch` (0.6.0).
 Repos: `boeing240/tking-agent` (основной), `boeing240/tking` (интеграция и
 каталог). Источник пунктов: `docs/plans/agent-capabilities.md` (P1 №6–10,
 P2 №11–15) и незакрытый раздел Verification из `docs/plans/agent-0.2.md`.
@@ -56,15 +57,16 @@ Atomic items:
   `task_output`/`task_send`/`task_cancel` (done 2026-12-16, `tking-agent
   3ea85ca`); `P1-8c` git worktree isolation (`isolate`, done 2026-12-16,
   `tking-agent f35d40c`); `P1-8d` opt-in auto-merge (`merge`, done
-  2026-12-16, `tking-agent 412a677`).
+  2026-12-16, `tking-agent 412a677`); `REL-0.5.0` shipped (`tking-agent
+  da1a8c5`, tag `v0.5.0`).
 - 0.6.0: `P2-11` `webfetch`; `P2-12a` MCP resources + reconnect;
   `P2-12b` LSP `definition`/`references`/`hover`.
 - 0.7.0: `P2-13` model profiles; `P2-14a` hooks; `P2-14b` custom
   commands; `P2-15a` code highlighting; `P2-15b` diff blocks; `P2-15c`
   long-output collapsing.
-- Releases: `REL-0.4.0` done (`18fe7d9`, tag `v0.4.0`); `REL-0.5.0`,
-  `REL-0.6.0`, `REL-0.7.0` (bump, tag, release, catalog) after the last
-  item of each release.
+- Releases: `REL-0.4.0` done (`18fe7d9`, tag `v0.4.0`); `REL-0.5.0` done
+  (`tking-agent da1a8c5`, tag `v0.5.0`); `REL-0.6.0`, `REL-0.7.0` (bump,
+  tag, release, catalog) after the last item of each release.
 
 ## Current state (2026-12-16)
 
@@ -74,21 +76,19 @@ Atomic items:
   chooser/`ask_user`, сессии/todo/notify), C2 (`dialog.choose` клиент с
   inline fallback). 75 unit-тестов.
 - `tking-agent 0.4.0` (`v0.4.0`, `18fe7d9`): P1-6a/b, P1-10a/b, P1-9
-  (98 tests); catalog points at 0.4.0.
-- `tking-agent` после 0.4.0: `P1-8a` task params (`provider`/`max_steps`)
-  done (`3e9e9ae`, 103 tests); `P1-8b` background subagents +
-  `task_output`/`task_send`/`task_cancel` done (`3ea85ca`, 111 tests);
-  `P1-8c` git worktree isolation done (`f35d40c`, 123 tests); `P1-8d`
-  opt-in auto-merge done (`412a677`, 134 tests).
+  (98 tests).
+- `tking-agent 0.5.0` (`v0.5.0`, `da1a8c5`): P1-8a task params
+  (`provider`/`max_steps`), P1-8b background subagents +
+  `task_output`/`task_send`/`task_cancel`, P1-8c git worktree isolation,
+  P1-8d opt-in auto-merge (134 tests).
 - `tking 0.12.0` (`v0.12.0`): мост `dialog.choose` (ADR 0026), каталог
-  указывает на агента 0.4.0.
+  указывает на агента 0.5.0.
 - Сделано 2026-12-16: реальное оконное QA 0.2/0.3 — все строки Phase 0
   проверены (две оговорки: `unknown method` не воспроизведён — fallback
   проверен запуском без моста; тост не снят), evidence в `docs/history.md`;
   найдены дефекты A-QA1–A-QA3 (каждый — отдельный patch-релиз). A-QA1
   исправлен в 0.3.1, A-QA2 — в 0.3.2, A-QA3 — в 0.3.3 (78 unit-тестов).
-- Не сделано: `REL-0.5.0` (bump, tag, release, catalog) и P2 из
-  `agent-capabilities.md`.
+- Не сделано: P2 из `agent-capabilities.md` (0.6.0–0.7.0).
 
 ## Decisions
 

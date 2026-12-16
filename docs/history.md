@@ -1869,3 +1869,13 @@ addressed: in-process mutex around check+merge, background follow-up and
 merge-failure tests, abort/branch-delete error reporting, dead wrapper,
 stale follow-up prompt path, README). Evidence: `.omo/evidence/p1-8d-code-review.md`.
 Next: REL-0.5.0 (version bump, tag, release, catalog).
+
+REL-0.5.0 (2026-12-16, tking-agent `da1a8c5`, tag `v0.5.0`): version bumped
+0.4.0 -> 0.5.0 in `Cargo.toml`, `Cargo.lock`, `manifest.json` (README already
+documented P1-8a–8d); `cargo fmt --all --check` clean, `cargo test --workspace`
+134 passed; release run 49912128682 success; release assets `agent-0.5.0.zip`
+and `SHA256SUMS`; downloaded zip sha256
+`0bf066ab0915c3bb9f4ff4676d08d39b753f20da3c0e1eb2f62b6963af6ab9f9` matches
+`SHA256SUMS`, extracted `agent.exe --version` prints `agent 0.5.0` and
+`manifest.json` has version 0.5.0; `extensions/index.json` in tking points at
+0.5.0 (`min_tking` 0.11.0, same sha256). Next: P2-11 `webfetch` (0.6.0).

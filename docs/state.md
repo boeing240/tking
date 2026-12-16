@@ -6,22 +6,20 @@
 
 ## Goal
 
-Agent 0.5.0 items P1-8a–8d done; next REL-0.5.0 (bump/tag/release/
-catalog), then P2, Accessibility. tking 0.12.0 (`v0.12.0`), catalog agent
-0.4.0.
+Agent 0.5.0 shipped (`v0.5.0`, `da1a8c5`, catalog 0.5.0); next P2-11
+`webfetch` (0.6.0), then 0.7.0, Accessibility. tking 0.12.0 (`v0.12.0`).
 
 ## Now
 
-- Plan `agent-next.md`: 0.4.0 shipped (`v0.4.0`, `18fe7d9`); 0.5.0 P1-8a
-  task params (`3e9e9ae`), P1-8b background subagents (`3ea85ca`), P1-8c
-  git worktree isolation (`f35d40c`), P1-8d opt-in auto-merge (`412a677`)
-  done; next REL-0.5.0 bump/tag/release/catalog.
+- Plan `agent-next.md`: 0.4.0 shipped (`v0.4.0`, `18fe7d9`); 0.5.0
+  P1-8a–8d done (`3e9e9ae`…`412a677`) and REL-0.5.0 shipped (`da1a8c5`,
+  tag `v0.5.0`, release, catalog 0.5.0); next P2-11 `webfetch` (0.6.0).
 - Live pitfalls: libghostty-vt GB9; no flag emoji glyph; ConPTY drops kitty
   APC/DCS pre-24H2 and owns the screen buffer; PowerShell omits `133;A`.
 
 ## Milestones
 
-Through `0.12.0` (ADR 0026); agent `0.4.0` shipped (`v0.3.1`–`v0.4.0`).
+Through `0.12.0` (ADR 0026); agent `0.5.0` shipped (`v0.3.1`–`v0.5.0`).
 Table: `docs/ROADMAP.md`; ADRs 0004–0026; evidence: `docs/history.md`.
 
 ## Pitfalls
