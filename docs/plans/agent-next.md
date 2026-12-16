@@ -1,7 +1,7 @@
 # Agent — QA 0.2/0.3 и оставшийся бэклог (P1–P2)
 
 Date: 2026-12-16. Status: approved; Phase 0 QA done 2026-12-16, A-QA1
-shipped (`v0.3.1`), next A-QA2 (`v0.3.2`).
+and A-QA2 shipped (`v0.3.1`, `v0.3.2`), next A-QA3 (`v0.3.3`).
 Repos: `boeing240/tking-agent` (основной), `boeing240/tking` (интеграция и
 каталог). Источник пунктов: `docs/plans/agent-capabilities.md` (P1 №6–10,
 P2 №11–15) и незакрытый раздел Verification из `docs/plans/agent-0.2.md`.
@@ -38,7 +38,8 @@ Atomic items:
   or split per line); every defect becomes its own atomic fix item.
   Done 2026-12-16; fix items: `A-QA1` completion overlay ghost rows
   (`v0.3.1`, done 2026-12-16), `A-QA2` `bg N` hidden by the phase footer
-  (`v0.3.2`), `A-QA3` timed-out shell shown as `✓ exit -1` (`v0.3.3`).
+  (`v0.3.2`, done 2026-12-16), `A-QA3` timed-out shell shown as `✓ exit -1`
+  (`v0.3.3`).
 - 0.4.0: `P1-6a` todo phases; `P1-6b` plan chooser; `P1-10a` session
   search; `P1-10b` `/fork`; `P1-9` tking integration.
 - 0.5.0: `P1-8a` task params (`provider`/`max_steps`); `P1-8b` background
@@ -60,13 +61,13 @@ Atomic items:
   chooser/`ask_user`, сессии/todo/notify), C2 (`dialog.choose` клиент с
   inline fallback). 75 unit-тестов.
 - `tking 0.12.0` (`v0.12.0`): мост `dialog.choose` (ADR 0026), каталог
-  указывает на агента 0.3.0.
+  указывает на агента 0.3.2 (QA-фиксы A-QA1, A-QA2).
 - Сделано 2026-12-16: реальное оконное QA 0.2/0.3 — все строки Phase 0
   проверены (две оговорки: `unknown method` не воспроизведён — fallback
   проверен запуском без моста; тост не снят), evidence в `docs/history.md`;
-  найдены дефекты A-QA1–A-QA3 (открыты, каждый — отдельный patch-релиз).
-- Не сделано: фиксы A-QA2, A-QA3; пункты P1 и P2 из
-  `agent-capabilities.md`.
+  найдены дефекты A-QA1–A-QA3 (каждый — отдельный patch-релиз). A-QA1
+  исправлен в 0.3.1, A-QA2 — в 0.3.2 (78 unit-тестов).
+- Не сделано: фикс A-QA3; пункты P1 и P2 из `agent-capabilities.md`.
 
 ## Decisions
 
@@ -137,11 +138,15 @@ evidence в `docs/history.md` (раздел «Agent 0.2/0.3 real-window QA»).
   `drawn_layout` хранит раскладку нарисованного кадра, `clear_live`
   стирает по ней; Enter отправляет, Tab принимает. Релиз `v0.3.1`,
   evidence в `docs/history.md` tking.
-- **A-QA2 (0.3.2).** `bg N` не виден, пока идёт фоновая задача: во время
-  хода `footer_line` печатает фазу и усекает правый статус по остатку
-  ширины (`thinking… 2.8s · agent 0.3.0 · fixture2/fixture-model-2 · exec`),
-  а `update_status` вызывается только после инструмента. `src/tui.rs`
-  `footer_line`, `src/lib.rs` `build_status_right`/`update_status`.
+- **A-QA2 (0.3.2, done 2026-12-16).** `bg N` не виден, пока идёт фоновая
+  задача: во время хода `footer_line` печатает фазу и усекает правый
+  статус по остатку ширины (`thinking… 2.8s · agent 0.3.0 ·
+  fixture2/fixture-model-2 · exec`), а `update_status` вызывается только
+  после инструмента. Теперь статус обновляется после каждого вызова
+  инструмента и при завершении фоновой задачи, а `bg N` в фазе стоит перед
+  длинным статусом (`src/tui.rs` `footer_line`/`status_line_with_right`,
+  `src/lib.rs` `run_calls`/`drain_background_events`). Релиз `v0.3.2`,
+  evidence в `docs/history.md` tking.
 - **A-QA3 (0.3.3).** Таймаут shell (`exit: -1`, `ToolOutcome::ok`) рисуется
   как `✓ exit -1 · 4.1s` вместо ошибки. `src/render.rs`
   `tool_result_lines`, ветка `name == "shell"`; тест

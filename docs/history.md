@@ -1564,3 +1564,27 @@ accepting `/model ` (`88`), `hello` rendered cleanly after (`87`). CI run
 `agent-0.3.1.zip` sha256
 `5314951195e5d3988422f7ded484117a41a26b4ee5c176e9fa20063429b57126`,
 `extensions/index.json` updated to 0.3.1. Next QA fix: A-QA2 (`v0.3.2`).
+
+Agent 0.3.2 — A-QA2 fix (2026-12-16, tking-agent `f57080d`, tag `v0.3.2`):
+`bg N` was invisible while a background task ran. `Agent::run_calls` now
+calls `update_status` + `refresh_footer` after every tool call (a
+`shell background:true` call shows `bg 1` immediately) and
+`drain_background_events` refreshes when a task finishes; `Tui::footer_line`
+hoists the `bg N` badge (matched as `bg <digits>` via `rposition`) ahead of
+the long left status during an active phase and passes the remaining right
+parts to `status_line_with_right`, so the badge is never pushed off and is
+not duplicated. New tests
+`footer_keeps_background_badge_before_the_status_during_a_phase` and
+`background_task_start_and_finish_refresh_the_status`; `cargo test
+--workspace` 78 passed, `cargo fmt --all --check`, `cargo clippy
+--workspace --all-targets -- -D warnings` clean; reviewer approved (both
+MEDIUM findings fixed). Real window (QA copy of `tking-gui 0.12.0`, temp
+profile, fixture on 8767, agent 0.3.2, standalone pane): `bg` printed
+`started background task 1`, the footer during the phase showed
+`⠋ thinking… 2.3s · bg 1 · agent 0.3.2 · fixture/fixture-model-reloaded · exec`
+(`shots/105`), then `[background task 1 finished: exited 0]` + `BG-DONE`
+and the footer dropped `bg 1` (`106`), final answer and idle status clean
+(`107`). CI run `49857355740` success, release run `49857365988` success:
+`agent-0.3.2.zip` sha256
+`74fb60c4dd40f7a27a90f7033b96ab449a590144b62df9d1e68f9712a0f701d6`,
+`extensions/index.json` updated to 0.3.2. Next QA fix: A-QA3 (`v0.3.3`).
