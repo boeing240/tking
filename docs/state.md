@@ -13,9 +13,10 @@ Agent 0.2 shipped; next: real-window QA of the agent, then Accessibility.
 - `0.12.0` (tag `v0.12.0`): bridge `dialog.choose` (`{title, message,
   options}` → `{"index": N|null}`, permission `dialogs`, `ListDialog`
   Cancel/Choose); catalog at agent `0.3.0` (tag `v0.3.0`, client with inline
-  fallback). Plan: `docs/plans/agent-0.2.md`.
+  fallback). Plans: `agent-0.2.md` (QA pending), `agent-next.md`.
 - `0.11.6`: history arrows with suggestions (ADR 0025).
-- Next: real-window QA of agent 0.2/0.3; Accessibility (UI Automation).
+- Next: real-window QA of agent 0.2/0.3; then P1–P2; Accessibility
+  (UI Automation).
 - Live pitfalls: libghostty-vt GB9 only; Segoe UI Emoji has no flag
   glyph; ConPTY drops kitty APC/DCS before Win11 24H2 and keeps its own
   screen buffer (`ResizePullScrollback` false); PowerShell omits `133;A`
