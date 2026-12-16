@@ -1825,3 +1825,47 @@ all fixed (fail_worker keeps the worktree on commit failure, shell/background
 killed before commit, detach keeps `attached` on failure, branch line last,
 per-batch `abandoned` flag, tests for commit failure/foreground error/lib
 background+isolate) and re-review APPROVE/CLEAR. Next: P1-8d opt-in auto-merge.
+
+Agent 0.5.0 — P1-8d opt-in auto-merge (2026-12-16, tking-agent `412a677`, no
+log yet: 0.5.0 is released at REL-0.5.0): `task isolate: true, merge: true` is
+parsed in `task_args` (`merge` must be boolean; `merge: true` without
+`isolate: true` returns `` `merge` requires `isolate: true` ``; default
+`merge: false` keeps the P1-8c branch+report behavior). `Worktree` gains a
+`merge` flag and `create_with`/`create_in_with`: with `merge` it checks
+`git status --porcelain` in the main repository before creating the worktree
+and records `base = HEAD` (dirty tree -> `merge requires a clean working tree
+in the main repository`, no worktree or branch created). `Worktree::merge_into_base`
+runs under a process-wide `MERGE_LOCK`, re-checks the clean tree and
+`HEAD == base`, then `git merge --no-edit tking-agent/<id>` in the main repo:
+on success it deletes the branch (`git branch -d`; a delete failure is noted
+in the result) and returns `merged into <branch> (<summary>)`; on failure it
+runs `git merge --abort` when `MERGE_HEAD` exists and returns the git error
+(branch kept). Foreground `task` commits, detaches keeping the branch, then
+merges if requested and detach succeeded: success renders `branch
+<id> auto-merged: merged into ...` with the diff stat, failure appends
+`merge failed: <err> (branch <id> kept)` after the normal stat+branch report.
+Background `spawn_background` carries the merge flag and `create_in_with` on
+re-create; after a successful turn it commits, detaches and merges: success
+appends the auto-merged report, sets `worktree = None` and `keep_branch =
+false` so the next `task_send` creates a fresh worktree from the new `HEAD`;
+merge failure appends `merge failed: ... (branch <id> kept)` and keeps the
+detached branch for re-attach. `WorkerState::set_root` also refreshes the
+subagent system prompt path after worktree re-create/re-attach. Removed dead
+`Worktree::create_in`. README updated (merge param, follow-up wording). Tests:
+`task_args_parse_optional_provider_and_max_steps` (merge parsing/errors),
+`worktree_merge_into_base_merges_and_deletes_branch`,
+`worktree_merge_refuses_dirty_main_tree_and_keeps_branch`,
+`worktree_merge_refuses_moved_head_and_keeps_branch`,
+`worktree_merge_git_failure_keeps_branch_and_leaves_main_clean`,
+`worktree_create_with_merge_requires_clean_main_tree`,
+`task_isolate_merge_merges_branch_into_clean_main_tree`,
+`task_isolate_merge_requires_clean_main_tree`,
+`task_isolate_merge_failure_keeps_branch_and_reports_stat`,
+`background_isolated_merge_merges_into_main_tree`,
+`background_isolated_merge_creates_fresh_worktree_on_follow_up`,
+`background_isolated_merge_failure_keeps_branch_and_reports_stat`; `cargo test`
+134 passed, fmt/clippy clean; reviewer APPROVE/WATCH with no blockers (findings
+addressed: in-process mutex around check+merge, background follow-up and
+merge-failure tests, abort/branch-delete error reporting, dead wrapper,
+stale follow-up prompt path, README). Evidence: `.omo/evidence/p1-8d-code-review.md`.
+Next: REL-0.5.0 (version bump, tag, release, catalog).

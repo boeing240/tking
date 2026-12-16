@@ -6,17 +6,16 @@
 
 ## Goal
 
-Agent 0.5.0 in progress (P1-8a/8b/8c done); next P1-8d, then P2,
-Accessibility. tking 0.12.0 (`v0.12.0`), catalog agent 0.4.0.
+Agent 0.5.0 items P1-8a–8d done; next REL-0.5.0 (bump/tag/release/
+catalog), then P2, Accessibility. tking 0.12.0 (`v0.12.0`), catalog agent
+0.4.0.
 
 ## Now
 
-- `0.12.0` (tag `v0.12.0`): bridge `dialog.choose` (`{title, message,
-  options}` → `{"index": N|null}`, permission `dialogs`, `ListDialog`
-  Cancel/Choose).
 - Plan `agent-next.md`: 0.4.0 shipped (`v0.4.0`, `18fe7d9`); 0.5.0 P1-8a
   task params (`3e9e9ae`), P1-8b background subagents (`3ea85ca`), P1-8c
-  git worktree isolation (`f35d40c`) done; next P1-8d opt-in auto-merge.
+  git worktree isolation (`f35d40c`), P1-8d opt-in auto-merge (`412a677`)
+  done; next REL-0.5.0 bump/tag/release/catalog.
 - Live pitfalls: libghostty-vt GB9; no flag emoji glyph; ConPTY drops kitty
   APC/DCS pre-24H2 and owns the screen buffer; PowerShell omits `133;A`.
 
@@ -156,9 +155,8 @@ Table: `docs/ROADMAP.md`; ADRs 0004–0026; evidence: `docs/history.md`.
 
 ### Agent
 
-- QA the installed `tking-gui` as a copy with the mutex renamed
-  (`Local\boeing240-tking` → `…tkinG`), else the new process only activates
-  the user's window.
+- QA installed `tking-gui` as a copy with mutex renamed
+  (`Local\boeing240-tking` → `…tkinG`), else it only activates the user's window.
 - Type with `WM_KEYDOWN(VK_PACKET)`+`WM_CHAR`; drive a dialog through its own
   `TkingListDialogWindow`/`TkingDialogWindow` handle (`-Hwnd` on `post.ps1`).
   Enter with the completion popup open accepts the completion, not sends; Esc
@@ -184,7 +182,6 @@ Table: `docs/ROADMAP.md`; ADRs 0004–0026; evidence: `docs/history.md`.
   (this agent's shell runs inside tking).
 - No foreground window here (`SendInput` fails with error 5): post `WM_*`
   messages; capture with `PrintWindow(hwnd, hdc, 2)`.
-- CI (GNU host + MinGW) cannot run locally: first run is a push. Assets are
-  immutable per tag: a changed build needs a new version and tag. Repo is
-  public: `releases/latest` and assets download anonymously; 404 means no
-  release.
+- CI (GNU+MinGW) can't run locally: first run is a push. Assets immutable per
+  tag: changed build needs a new tag. Repo public: `releases/latest` and
+  assets download anonymously; 404 = no release.

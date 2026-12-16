@@ -5,7 +5,8 @@ shipped (`v0.3.1`–`v0.3.3`), P1-6a done (`tking-agent 5258168`), P1-6b done
 (`30422e5`), P1-10a done (`d0d5bd5`), P1-10b done (`3c0a649`), P1-9 done
 (`e365965`), `REL-0.4.0` shipped (`18fe7d9`, tag `v0.4.0`), `P1-8a` done
 (`3e9e9ae`), `P1-8b` done (`tking-agent 3ea85ca`), `P1-8c` done
-(`tking-agent f35d40c`), next `P1-8d` opt-in auto-merge.
+(`tking-agent f35d40c`), `P1-8d` done (`tking-agent 412a677`); next
+`REL-0.5.0` (bump, tag, release, catalog).
 Repos: `boeing240/tking-agent` (основной), `boeing240/tking` (интеграция и
 каталог). Источник пунктов: `docs/plans/agent-capabilities.md` (P1 №6–10,
 P2 №11–15) и незакрытый раздел Verification из `docs/plans/agent-0.2.md`.
@@ -54,8 +55,8 @@ Atomic items:
   `tking-agent 3e9e9ae`); `P1-8b` background subagents +
   `task_output`/`task_send`/`task_cancel` (done 2026-12-16, `tking-agent
   3ea85ca`); `P1-8c` git worktree isolation (`isolate`, done 2026-12-16,
-  `tking-agent f35d40c`); `P1-8d` opt-in
-  auto-merge (`merge`).
+  `tking-agent f35d40c`); `P1-8d` opt-in auto-merge (`merge`, done
+  2026-12-16, `tking-agent 412a677`).
 - 0.6.0: `P2-11` `webfetch`; `P2-12a` MCP resources + reconnect;
   `P2-12b` LSP `definition`/`references`/`hover`.
 - 0.7.0: `P2-13` model profiles; `P2-14a` hooks; `P2-14b` custom
@@ -77,7 +78,8 @@ Atomic items:
 - `tking-agent` после 0.4.0: `P1-8a` task params (`provider`/`max_steps`)
   done (`3e9e9ae`, 103 tests); `P1-8b` background subagents +
   `task_output`/`task_send`/`task_cancel` done (`3ea85ca`, 111 tests);
-  `P1-8c` git worktree isolation done (`f35d40c`, 123 tests).
+  `P1-8c` git worktree isolation done (`f35d40c`, 123 tests); `P1-8d`
+  opt-in auto-merge done (`412a677`, 134 tests).
 - `tking 0.12.0` (`v0.12.0`): мост `dialog.choose` (ADR 0026), каталог
   указывает на агента 0.4.0.
 - Сделано 2026-12-16: реальное оконное QA 0.2/0.3 — все строки Phase 0
@@ -85,7 +87,7 @@ Atomic items:
   проверен запуском без моста; тост не снят), evidence в `docs/history.md`;
   найдены дефекты A-QA1–A-QA3 (каждый — отдельный patch-релиз). A-QA1
   исправлен в 0.3.1, A-QA2 — в 0.3.2, A-QA3 — в 0.3.3 (78 unit-тестов).
-- Не сделано: 0.5.0 `P1-8b`–`P1-8d` (субагенты v2) и P2 из
+- Не сделано: `REL-0.5.0` (bump, tag, release, catalog) и P2 из
   `agent-capabilities.md`.
 
 ## Decisions
@@ -306,13 +308,38 @@ TUI дополняет id сессий и для `/fork`. Тесты: копия
   commit до остановки shell, detach терял worktree при ошибке удаления,
   хвост события обрезал ветку, гонка отмены в foreground), всё исправлено,
   re-review APPROVE/CLEAR.
-- **Opt-in auto-merge (`P1-8d`)**: `task isolate: true, merge: true` —
-  перед стартом проверить, что рабочее дерево основной папки чистое, и
-  запомнить `HEAD`; после успешного субагента — `git merge --no-edit
-  tking-agent/<id>` в основной папке, если дерево всё ещё чистое и `HEAD`
-  не сдвинулся. При конфликте/ошибке — `git merge --abort`, ветка
-  остаётся, в ответе её имя и `git diff --stat`; по умолчанию
-  `merge: false` — только ветка и отчёт.
+- **Opt-in auto-merge (`P1-8d`, сделано 2026-12-16, `tking-agent
+  412a677`):** `task isolate: true, merge: true` (без `isolate` — ошибка
+  `` `merge` requires `isolate: true` ``; по умолчанию `merge: false` —
+  только ветка и отчёт). Перед стартом `Worktree::create_with` проверяет
+  чистое рабочее дерево основной папки (`git status --porcelain`) и
+  запоминает `HEAD` (`base`). После успешного субагента (foreground и
+  background) `Worktree::merge_into_base` под общим мьютексом снова
+  проверяет чистоту дерева и `HEAD == base`, затем `git merge --no-edit
+  tking-agent/<id>` в основной папке; при успехе ветка удаляется
+  (`git branch -d`, ошибка удаления дописывается в отчёт), при ошибке
+  выполняется `git merge --abort` (если есть `MERGE_HEAD`), ветка
+  остаётся, в ответе/событии её имя и `git diff --stat`. Фоновый
+  изолированный субагент после успешного merge сбрасывает worktree
+  (`None`) и `keep_branch`, поэтому следующий `task_send` создаёт новый
+  worktree от нового `HEAD`; после неудачного merge ветка
+  переподключается. `WorkerState::set_root` обновляет путь в системном
+  промпте при смене worktree. Тесты: `task_args` merge,
+  `worktree_merge_into_base_merges_and_deletes_branch`,
+  `worktree_merge_refuses_dirty_main_tree_and_keeps_branch`,
+  `worktree_merge_refuses_moved_head_and_keeps_branch`,
+  `worktree_merge_git_failure_keeps_branch_and_leaves_main_clean`,
+  `worktree_create_with_merge_requires_clean_main_tree`,
+  `task_isolate_merge_merges_branch_into_clean_main_tree`,
+  `task_isolate_merge_requires_clean_main_tree`,
+  `task_isolate_merge_failure_keeps_branch_and_reports_stat`,
+  `background_isolated_merge_merges_into_main_tree`,
+  `background_isolated_merge_creates_fresh_worktree_on_follow_up`,
+  `background_isolated_merge_failure_keeps_branch_and_reports_stat`;
+  134 теста, fmt/clippy clean; ревью APPROVE (без блокеров; учтены
+  замечания: мьютекс вокруг check+merge, тесты follow-up после merge и
+  фонового merge-failure, удаление мёртвого `create_in`, обновление
+  системного промпта, README).
 - **Память/скиллы**: субагент получает проектные инструкции и `memory`
   tool (read-only чтение), как основной агент.
 
