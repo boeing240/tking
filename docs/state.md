@@ -6,14 +6,16 @@
 
 ## Goal
 
-Agent 0.5.0 shipped (`v0.5.0`, `da1a8c5`, catalog 0.5.0); next P2-11
-`webfetch` (0.6.0), then 0.7.0, Accessibility. tking 0.12.0 (`v0.12.0`).
+Agent 0.6.0 in progress: P2-11 `webfetch` done (`tking-agent a9b0348`);
+next P2-12a MCP resources/reconnect, P2-12b LSP, REL-0.6.0, 0.7.0,
+Accessibility. tking 0.12.0 (`v0.12.0`).
 
 ## Now
 
 - Plan `agent-next.md`: 0.4.0 shipped (`v0.4.0`, `18fe7d9`); 0.5.0
-  P1-8a–8d done (`3e9e9ae`…`412a677`) and REL-0.5.0 shipped (`da1a8c5`,
-  tag `v0.5.0`, release, catalog 0.5.0); next P2-11 `webfetch` (0.6.0).
+  P1-8a–8d done and REL-0.5.0 shipped (`da1a8c5`, tag `v0.5.0`, catalog
+  0.5.0); 0.6.0 P2-11 `webfetch` done (`a9b0348`); next P2-12a MCP
+  resources + reconnect.
 - Live pitfalls: libghostty-vt GB9; no flag emoji glyph; ConPTY drops kitty
   APC/DCS pre-24H2 and owns the screen buffer; PowerShell omits `133;A`.
 
@@ -172,6 +174,9 @@ Table: `docs/ROADMAP.md`; ADRs 0004–0026; evidence: `docs/history.md`.
   Cancel/Esc keeps plan mode. Resume: exact id loads directly
   (`Session::exists`); query searches normalized text/id; highlights are char
   ranges; `/fork` copies messages to a new id (`valid_id` guards open).
+- `webfetch`: WinHTTP redirects off, manual 5-hop loop re-checks each URL
+  (DNS resolved, local/private IPs refused unless `allow_local`); permission
+  `web`; HTML→markdown-lite in `src/web.rs`.
 
 ### Process and verification
 

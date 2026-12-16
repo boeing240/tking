@@ -1879,3 +1879,50 @@ and `SHA256SUMS`; downloaded zip sha256
 `SHA256SUMS`, extracted `agent.exe --version` prints `agent 0.5.0` and
 `manifest.json` has version 0.5.0; `extensions/index.json` in tking points at
 0.5.0 (`min_tking` 0.11.0, same sha256). Next: P2-11 `webfetch` (0.6.0).
+
+Agent 0.6.0 — P2-11 webfetch (2026-12-16, tking-agent `a9b0348`, no log yet:
+0.6.0 is released at REL-0.6.0): new `src/web.rs` — `parse_url` (http/https
+only, case-insensitive scheme, credentials/fragments rejected, bracketed IPv6
+with optional port, `%`/whitespace/control rejected), `check_url`/
+`validate_host` (local/private IPv4 incl. 100.64/10 and >=224, IPv6 loopback/
+ULA/link-local/mapped/compatible, `.local`/`.internal`/`localhost`,
+non-canonical numeric literals refused, hostnames resolved via
+`ToSocketAddrs` and refused if any address is local; `allow_local: true`
+bypasses), `resolve_redirect` (absolute, `//`, `/`, `?`, `#`, relative) and a
+manual redirect loop (`fetch` -> `fetch_with`, max 5 hops, every hop
+re-checked; WinHTTP `WINHTTP_OPTION_REDIRECT_POLICY_NEVER` set and errors
+propagated), 10 s connect/20 s receive timeouts, 30 s overall deadline and
+cancel callback checked between reads, 1 MB response cap (`truncated` flag),
+16 000-char output cap including the `… (truncated)` marker. HTML converter
+(`html_to_markdown`/`html_to_text`): script/style/noscript/svg/template
+skipped, comments handled before the tag scan, bare `<` kept as text,
+quote-aware tag end and attribute scanner, headings/lists/links/images/
+emphasis/code/pre/table cells, entities (incl. `colon` and other
+punctuation), unsafe href schemes rejected, markdown destinations
+percent-encoded, inline markers disabled inside `<pre>`. Config:
+`allow_local` (default false) and `Config::policy` maps `webfetch` to the
+`web` permission key (default `ask`; exact `"webfetch"` overrides). Tool:
+`webfetch { url, format? }` (`markdown` default | `text`) in `tools.rs`
+specs/dispatch, `render.rs` label, `is_read_only` for plan mode; HTTP >= 400
+returns `HTTP <status>: <body snippet>`. README updated. Tests:
+`parse_url_accepts_http_https_and_rejects_other_schemes`,
+`local_hosts_are_detected`, `check_url_refuses_non_canonical_numeric_hosts`,
+`redirects_are_resolved_and_rechecked_for_local_targets`,
+`fetch_follows_redirects_and_reads_headers`, `fetch_caps_redirect_hops`,
+`fetch_stops_at_the_size_limit`,
+`fetch_refuses_local_addresses_without_allow_local`,
+`fetch_rechecks_every_redirect_hop`, `fetch_honours_cancel`,
+`html_to_markdown_converts_structure_and_drops_scripts`,
+`html_parser_keeps_bare_less_than_and_quoted_gt`,
+`html_comments_with_quotes_do_not_break_conversion`,
+`html_to_markdown_drops_unsafe_links_and_escapes_destinations`,
+`html_to_text_strips_tags_and_keeps_blocks`,
+`truncate_output_keeps_the_limit_and_marks_cut_text`,
+`webfetch_converts_html_and_guards_local_urls_and_errors`,
+`allow_local_is_opt_in_and_round_trips`; 152 tests pass, fmt/clippy clean;
+live HTTPS check (`example.com`, GitHub release redirect) passed. Reviewer:
+first BLOCK (redirect SSRF, DNS/numeric host bypass, bracketed IPv6, HTML
+parser bare `<`/quoted `>`, `&colon;` href bypass), second BLOCK (apostrophe
+in `<!-- ... -->` comment aborted conversion), third APPROVE/CLEAR.
+Evidence: `.omo/evidence/p2-11-code-review.md`. Next: P2-12a MCP resources +
+reconnect.

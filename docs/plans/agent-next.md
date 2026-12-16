@@ -6,8 +6,9 @@ shipped (`v0.3.1`–`v0.3.3`), P1-6a done (`tking-agent 5258168`), P1-6b done
 (`e365965`), `REL-0.4.0` shipped (`18fe7d9`, tag `v0.4.0`), `P1-8a` done
 (`3e9e9ae`), `P1-8b` done (`tking-agent 3ea85ca`), `P1-8c` done
 (`tking-agent f35d40c`), `P1-8d` done (`tking-agent 412a677`), `REL-0.5.0`
-shipped (`tking-agent da1a8c5`, tag `v0.5.0`, catalog 0.5.0); next `P2-11`
-`webfetch` (0.6.0).
+shipped (`tking-agent da1a8c5`, tag `v0.5.0`, catalog 0.5.0); `P2-11`
+`webfetch` done (`tking-agent a9b0348`); next `P2-12a` MCP resources +
+reconnect.
 Repos: `boeing240/tking-agent` (основной), `boeing240/tking` (интеграция и
 каталог). Источник пунктов: `docs/plans/agent-capabilities.md` (P1 №6–10,
 P2 №11–15) и незакрытый раздел Verification из `docs/plans/agent-0.2.md`.
@@ -59,8 +60,9 @@ Atomic items:
   `tking-agent f35d40c`); `P1-8d` opt-in auto-merge (`merge`, done
   2026-12-16, `tking-agent 412a677`); `REL-0.5.0` shipped (`tking-agent
   da1a8c5`, tag `v0.5.0`).
-- 0.6.0: `P2-11` `webfetch`; `P2-12a` MCP resources + reconnect;
-  `P2-12b` LSP `definition`/`references`/`hover`.
+- 0.6.0: `P2-11` `webfetch` (done 2026-12-16, `tking-agent a9b0348`);
+  `P2-12a` MCP resources + reconnect; `P2-12b` LSP
+  `definition`/`references`/`hover`.
 - 0.7.0: `P2-13` model profiles; `P2-14a` hooks; `P2-14b` custom
   commands; `P2-15a` code highlighting; `P2-15b` diff blocks; `P2-15c`
   long-output collapsing.
@@ -81,6 +83,8 @@ Atomic items:
   (`provider`/`max_steps`), P1-8b background subagents +
   `task_output`/`task_send`/`task_cancel`, P1-8c git worktree isolation,
   P1-8d opt-in auto-merge (134 tests).
+- `tking-agent 0.6.0` (in progress): P2-11 `webfetch` done (`a9b0348`,
+  152 tests); version still 0.5.0 until REL-0.6.0.
 - `tking 0.12.0` (`v0.12.0`): мост `dialog.choose` (ADR 0026), каталог
   указывает на агента 0.5.0.
 - Сделано 2026-12-16: реальное оконное QA 0.2/0.3 — все строки Phase 0
@@ -88,7 +92,7 @@ Atomic items:
   проверен запуском без моста; тост не снят), evidence в `docs/history.md`;
   найдены дефекты A-QA1–A-QA3 (каждый — отдельный patch-релиз). A-QA1
   исправлен в 0.3.1, A-QA2 — в 0.3.2, A-QA3 — в 0.3.3 (78 unit-тестов).
-- Не сделано: P2 из `agent-capabilities.md` (0.6.0–0.7.0).
+- Не сделано: P2-12a/b (0.6.0) и 0.7.0.
 
 ## Decisions
 
@@ -351,13 +355,28 @@ TUI дополняет id сессий и для `/fork`. Тесты: копия
 
 ### Phase 2 — 0.6.0: web и глубже MCP/LSP
 
-**P2-11. `webfetch`** — `src/tools.rs`, `src/config.rs`,
-`src/provider.rs` (или новый `src/http.rs`).
-`webfetch { url, format? }`: только `http`/`https`, WinHTTP с
-`WINHTTP_OPTION_REDIRECT_POLICY_ALWAYS`, таймаут, лимит размера (1 МБ),
-HTML → текст/markdown-lite, обрезка вывода; permission `web` (по
-умолчанию `ask`). `web_search` не входит (см. Decisions 7). Тесты:
-парсинг HTML, отказ не-http схем, лимит размера.
+**P2-11. `webfetch`** — `src/web.rs` (новый), `src/tools.rs`,
+`src/config.rs`, `src/render.rs`, `src/lib.rs`, README. **Сделано
+2026-12-16** (`tking-agent a9b0348`): `webfetch { url, format? }` — только
+`http`/`https`; WinHTTP с `WINHTTP_OPTION_REDIRECT_POLICY_NEVER` и ручным
+циклом редиректов (до 5, каждый хоп заново проверяется `check_url`:
+локальные/приватные IPv4/IPv6, `.local`/`.internal`, неканонические
+числовые хосты и DNS-резолв в локальный адрес отклоняются, `allow_local:
+true` в конфиге снимает запрет); таймауты 10/20 с, общий дедлайн 30 с и
+отмена; лимит ответа 1 МБ; HTML → markdown-lite (`format: "markdown"`,
+по умолчанию) или текст (`"text"`); вывод до 16 000 символов с маркером
+`… (truncated)`; permission `web` (по умолчанию `ask`, точный ключ
+`"webfetch"` переопределяет); `webfetch` в `is_read_only` (plan mode).
+`web_search` не входит (см. Decisions 7). Тесты: `parse_url_*`,
+`local_hosts_are_detected`, `check_url_refuses_non_canonical_numeric_hosts`,
+`redirects_are_resolved_and_rechecked_for_local_targets`,
+`fetch_follows_redirects_and_reads_headers`, `fetch_caps_redirect_hops`,
+`fetch_stops_at_the_size_limit`, `fetch_rechecks_every_redirect_hop`,
+`fetch_honours_cancel`, `html_*`, `truncate_output_*`,
+`webfetch_converts_html_and_guards_local_urls_and_errors`,
+`allow_local_is_opt_in_and_round_trips`; 152 теста, fmt/clippy clean;
+живой HTTPS-запрос и редирект проверены; ревью BLOCK → BLOCK →
+APPROVE/CLEAR (evidence `.omo/evidence/p2-11-code-review.md`).
 
 **P2-12a. MCP resources и переподключение** — `src/mcp.rs`,
 `src/tools.rs`.
