@@ -1356,3 +1356,14 @@ pane=PaneId(3) surface=Some(false)` (pane stayed). fmt, clippy for
 `tking-app`, `cargo test --workspace` green (the local run needs
 `TKING_SHELL_INTEGRATION` unset because this agent's own shell runs inside
 tking).
+
+Release 0.11.5 (2026-12-16): CI `49784753069` on `75ee3a3` green; tag
+`v0.11.5` pushed; release run `49784760923` success; `releases/latest`
+points at `v0.11.5`. Assets: `tking-0.11.5-x86_64-pc-windows-gnu.zip`
+(2918159 bytes, sha256
+`15488b26e0771466f1c2933f61855cac3bdc38cadf3a35ac40f5431c2e705a92`),
+`tking-setup-0.11.5.exe` (7307264 bytes, sha256
+`a5515c0d9274e6bb6a4ee04e72955586fbe529e5e9728e1401dd95ea06b5fc2c`),
+`SHA256SUMS` (both OK); the zip holds `ghostty-vt.dll`,
+`LICENSE-libghostty-vt.txt`, `README.md`, `tking.exe` (subsystem 3, prints
+`tking 0.11.5`) and `tking-gui.exe` (subsystem 2).
