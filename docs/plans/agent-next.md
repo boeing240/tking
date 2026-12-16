@@ -39,7 +39,7 @@ Atomic items:
   search; `P1-10b` `/fork`; `P1-9` tking integration.
 - 0.5.0: `P1-8a` task params (`provider`/`max_steps`); `P1-8b` background
   subagents + `task_output`/`task_send`/`task_cancel`; `P1-8c` git
-  worktree isolation (`isolate`).
+  worktree isolation (`isolate`); `P1-8d` opt-in auto-merge (`merge`).
 - 0.6.0: `P2-11` `webfetch`; `P2-12a` MCP resources + reconnect;
   `P2-12b` LSP `definition`/`references`/`hover`.
 - 0.7.0: `P2-13` model profiles; `P2-14a` hooks; `P2-14b` custom
@@ -81,8 +81,12 @@ Atomic items:
    `provider.rs`, мост и MCP/LSP — свои реализации. Markdown/подсветка —
    в `render.rs`, без внешних парсеров.
 6. **Worktree нужен:** в 0.5.0 `task isolate: true` создаёт git worktree;
-   по умолчанию субагент работает в общей папке проекта, авто-merge нет —
-   ветка остаётся для ручного merge после отчёта.
+   по умолчанию субагент работает в общей папке проекта. Авто-merge
+   выключен по умолчанию (`merge: false`): субагент может принести
+   непроверенные правки, конфликт или задеть незакоммиченное в основной
+   папке. Явный `merge: true` (P1-8d) мержит ветку только после успешного
+   завершения и при чистом неизменившемся дереве; при конфликте — abort
+   и ветка остаётся.
 7. **`web_search` не делаем:** в 0.6.0 только `webfetch`; поиск —
    отдельным решением после выбора провайдера и ключа.
 8. **Хуки только `pre_tool`/`post_tool`:** хуков на ход
@@ -172,12 +176,21 @@ patch-релиз агента, либо строка в Phase 1/2 с причи�
   `tking-agent/<id>`; субагент работает там. По завершении печатается
   `git diff --stat` и имя ветки, worktree удаляется, ветка остаётся для
   ручного merge; при отмене/ошибке удаляются и worktree, и ветка.
+- **Opt-in auto-merge (`P1-8d`)**: `task isolate: true, merge: true` —
+  перед стартом проверить, что рабочее дерево основной папки чистое, и
+  запомнить `HEAD`; после успешного субагента — `git merge --no-edit
+  tking-agent/<id>` в основной папке, если дерево всё ещё чистое и `HEAD`
+  не сдвинулся. При конфликте/ошибке — `git merge --abort`, ветка
+  остаётся, в ответе её имя и `git diff --stat`; по умолчанию
+  `merge: false` — только ветка и отчёт.
 - **Память/скиллы**: субагент получает проектные инструкции и `memory`
   tool (read-only чтение), как основной агент.
 
 Тесты: параметры `task` (модель/шаги/фон), событие завершения фонового
 субагента, `task_send`/`task_cancel` на scripted-провайдере, отказ
-`isolate` вне git-репозитория, жизненный цикл worktree/ветки.
+`isolate` вне git-репозитория, жизненный цикл worktree/ветки, успешный
+`merge: true` в temp-репозитории, грязное дерево/конфликт → abort и
+ветка сохранена.
 
 ### Phase 2 — 0.6.0: web и глубже MCP/LSP
 
@@ -267,7 +280,12 @@ HTML → текст/markdown-lite, обрезка вывода; permission `web`
   пишут в сессию после отмены.
 - **Git worktree** — требует git и чистого дерева; при ошибке
   `isolate: true` возвращается ошибка инструмента, а не тихий откат.
-  Ветка остаётся после отчёта, авто-merge не выполняется.
+  Ветка остаётся после отчёта, авто-merge выполняется только по явному
+  `merge: true`.
+- **Авто-merge** — опасен при грязном дереве, сдвинувшемся `HEAD` или
+  конфликте; поэтому только opt-in, с проверками до старта и после
+  завершения, `git merge --abort` при конфликте и сохранением ветки для
+  ручного разбора.
 - **Web** — риск SSRF/огромных ответов: только http/https, таймаут,
   лимит размера, обрезка; локальные адреса по умолчанию запрещены
   (кроме явного `allow_local: true` в конфиге).
@@ -298,8 +316,8 @@ HTML → текст/markdown-lite, обрезка вывода; permission `web`
 - PTY через мост tking и `terminal.pty` (решено в agent-0.2: persistent
   `cmd.exe` + `visible` для интерактива).
 - Alternate screen и полноэкранный TUI.
-- Автоматический merge worktree субагентов (ветка остаётся для ручного
-  merge).
+- Автоматический merge worktree субагентов без явного `merge: true`
+  (по умолчанию ветка остаётся для ручного merge).
 - `web_search` (провайдер и ключ не выбраны; в 0.6.0 только `webfetch`).
 - Хуки на ход `turn_start`/`turn_end` (в 0.7.0 только `pre_tool`/`post_tool`).
 - macOS/Linux/Accessibility — это работа tking, не агента.
