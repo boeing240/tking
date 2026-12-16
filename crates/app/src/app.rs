@@ -3772,14 +3772,27 @@ fn theme_value(theme: &tking_core::Theme) -> Value {
 }
 
 /// The parent environment plus `extra`, replacing keys case-insensitively.
+///
+/// Windows keeps hidden per-drive working directory entries such as `=C:`
+/// and `=ExitCode` in its environment block; their names contain `=`, which
+/// a child environment block rejects, so they are left out.
 fn merged_env(extra: Vec<(String, String)>) -> Vec<(String, String)> {
-    let mut env: Vec<(String, String)> = std::env::vars_os()
-        .map(|(key, value)| {
-            (
-                key.to_string_lossy().into_owned(),
-                value.to_string_lossy().into_owned(),
-            )
-        })
+    let parent = std::env::vars_os().map(|(key, value)| {
+        (
+            key.to_string_lossy().into_owned(),
+            value.to_string_lossy().into_owned(),
+        )
+    });
+    merge_env(parent, extra)
+}
+
+fn merge_env(
+    parent: impl IntoIterator<Item = (String, String)>,
+    extra: Vec<(String, String)>,
+) -> Vec<(String, String)> {
+    let mut env: Vec<(String, String)> = parent
+        .into_iter()
+        .filter(|(key, _)| !key.is_empty() && !key.contains('='))
         .collect();
     for (key, value) in extra {
         env.retain(|(existing, _)| !existing.eq_ignore_ascii_case(&key));
@@ -4267,5 +4280,28 @@ mod tests {
             PhysicalPosition::new(400.0, 18.0)
         ));
         assert!(!is_double_click(None, now, at));
+    }
+
+    #[test]
+    fn windows_pseudo_variables_are_dropped_from_the_extension_env() {
+        let env = merge_env(
+            [
+                ("=C:".to_owned(), "C:\\work".to_owned()),
+                ("=::".to_owned(), "=::\\".to_owned()),
+                ("=ExitCode".to_owned(), "00000000".to_owned()),
+                ("PATH".to_owned(), "C:\\bin".to_owned()),
+            ],
+            vec![
+                ("PATH".to_owned(), "C:\\ext".to_owned()),
+                ("TKING_PANE".to_owned(), "2".to_owned()),
+            ],
+        );
+        assert_eq!(
+            env,
+            vec![
+                ("PATH".to_owned(), "C:\\ext".to_owned()),
+                ("TKING_PANE".to_owned(), "2".to_owned()),
+            ]
+        );
     }
 }

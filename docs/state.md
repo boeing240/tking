@@ -2,21 +2,21 @@
 
 > Current position; the only file read at session start. Evidence lives in
 > `docs/history.md`, read by offset. Keep this under 10 KB. Last updated:
-> 2026-12-15
+> 2026-12-16
 
 ## Goal
 
-Next milestone from the ROADMAP backlog after `0.11.4`.
+Next milestone from the ROADMAP backlog after `0.11.5`.
 
 ## Now
 
-- `0.11.4` (tag `v0.11.4`) adds terminal command suggestions: popup while
-  typing, history + built-ins, frequency ordering, context store
-  (`%APPDATA%\tking\suggestions`, ADR 0025). Fixed the PowerShell blank
-  row from `133;A` (`tking.ps1` omits it; prompt row/col captured on draw).
-- `0.11.3` (tag `v0.11.3`) fixed the extension-close hang (`CancelIoEx`
-  on the bridge pipe); agent 0.1.5 (tag `v0.1.5`, catalog updated) fixes
-  status strip, SSE UTF-8, `cmd` CP866 output and Esc cancel (tree-kill).
+- `0.11.5` (tag `v0.11.5`) fixes the agent hotkey failing silently when
+  `tking-gui` inherits cmd's hidden environment entries (`=C:`, `=::`,
+  `=ExitCode`): extension spawn env drops keys containing `=`.
+- `0.11.4` (tag `v0.11.4`) adds command suggestions (ADR 0025); fixed the
+  PowerShell blank row from `133;A`.
+- `0.11.3` fixed the extension-close hang (`CancelIoEx`); agent 0.1.5
+  fixes status strip, SSE UTF-8, `cmd` CP866 output, Esc cancel.
 - Next: pick the next milestone from the backlog; on Windows that is
   Accessibility (UI Automation); macOS/Linux need another host.
 - Live pitfalls: libghostty-vt GB9 only; Segoe UI Emoji has no flag
@@ -27,7 +27,7 @@ Next milestone from the ROADMAP backlog after `0.11.4`.
 ## Milestones
 
 M0–M15 through `0.11.0`; `0.11.2` overlay panes (ADR 0024);
-`0.11.3` extension-close hang; `0.11.4` command suggestions (ADR 0025).
+`0.11.4` command suggestions (ADR 0025); `0.11.5` extension env fix.
 Table: `docs/ROADMAP.md`; decisions: ADR 0004–0025; evidence:
 `docs/history.md`.
 
@@ -169,6 +169,10 @@ Table: `docs/ROADMAP.md`; decisions: ADR 0004–0025; evidence:
   ends: 4096 buffered a 3.6 s stream; 512 gives ~0.3 s batches. Decode
   UTF-8 per full SSE line (`SseBuffer`); shell output whole (UTF-8, else
   system OEM code page — `cmd` prints CP866).
+- Extension env: `std::env::vars_os()` on Windows can yield hidden
+  per-drive entries (`=C:`, `=::`, `=ExitCode`); `environment_block`
+  rejects keys with `=`, so `merge_env` drops them (shells inherit env;
+  extension spawn failed silently).
 - Esc/Ctrl+C latch in `cancel`; shell kills use `taskkill /F /T` or
   grandchildren hold pipes and reader joins hang. crossterm on Windows
   sends Press+Release; ignore `KeyEventKind::Release`. Agent permission is

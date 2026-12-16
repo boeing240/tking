@@ -1336,3 +1336,23 @@ points at `v0.11.4`. Assets: `tking-0.11.4-x86_64-pc-windows-gnu.zip`
 `SHA256SUMS` (both OK); the zip holds `ghostty-vt.dll`,
 `LICENSE-libghostty-vt.txt`, `README.md`, `tking.exe` (prints
 `tking 0.11.4`) and `tking-gui.exe`.
+
+Extension hotkey dead in a tking-gui launched from cmd (2026-12-16):
+Ctrl+Shift+A stopped opening the agent pane in the running 0.11.4 window.
+Repro: a debug window launched from cmd with `TKING_TRACE_EXT=1` logged
+`toggle_extension(agent.agent)` then `spawn failed ... cwd=Some("C:\\Users\\nuvez"): invalid environment entry` naming `=C:`, and closed the pane
+(`surface=None`); the same debug window from bash (no pseudo entries)
+kept the pane. Cause: `merged_env` copied `std::env::vars_os()`, which on
+Windows can include hidden per-drive variables (`=C:`, `=::`, `=ExitCode`),
+into the extension's `CommandSpec`; `crates/pty/src/win.rs::environment_block`
+rejects keys containing `=` (Windows forbids them), so extension spawn
+failed, and `apply_layout` only logs the error with no stderr in the GUI.
+Shells were unaffected because they inherit the parent env. Fix in
+`crates/app/src/app.rs`: `merge_env(parent, extra)` drops empty and
+`=`-containing parent keys before applying `extra`; test
+`windows_pseudo_variables_are_dropped_from_the_extension_env`. Verified
+with the same cmd-launched debug window: `toggle_extension created
+pane=PaneId(3) surface=Some(false)` (pane stayed). fmt, clippy for
+`tking-app`, `cargo test --workspace` green (the local run needs
+`TKING_SHELL_INTEGRATION` unset because this agent's own shell runs inside
+tking).
