@@ -37,7 +37,8 @@ the repository are the source of truth.
   on changes beyond a trivial fix. Do not do broad searches, multi-file
   reviews or independent experiments in the main context when a subagent
   can return the summary. One atomic item still owns the session; subagents
-  are its workers, not extra items.
+  are its workers, not extra items. If an item truly needed no subagent,
+  say so in the final report with the reason.
 - **One atomic item per session, then handoff.** Pick exactly one
   independent item from the plan, implement and verify it, update
   `docs/state.md` and `docs/history.md`, and commit/push. The next item
