@@ -6,10 +6,14 @@
 
 ## Goal
 
-Next milestone from the ROADMAP backlog after `0.11.6`.
+Next milestone: pick agent features to implement in tking-agent.
 
 ## Now
 
+- Compared tking-agent 0.1.5 with senpi/omo; gaps and phased proposal
+  in `docs/plans/agent-capabilities.md` (P0: AGENTS.md, project memory,
+  LLM compaction, persistent shell + background wake, config hot reload).
+  Waiting for approval of scope.
 - `0.11.6` (tag `v0.11.6`) fixes plain ↑/↓ with the suggestion popup open:
   arrows browse shell history, Ctrl+↑/↓ move the popup selection, Tab
   accepts, Esc dismisses (ADR 0025 amended).
