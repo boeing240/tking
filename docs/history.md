@@ -1380,3 +1380,14 @@ Esc dismisses; Ctrl+Shift+arrows and Ctrl+Tab still fall through to window
 bindings. Test `plain_arrows_browse_history_while_the_popup_is_open`. fmt,
 clippy for `tking-app`, `cargo test --workspace` green (with
 `TKING_SHELL_INTEGRATION` unset as before).
+
+Release 0.11.6 (2026-12-16): CI `49793817469` on `12f8f06` green; tag
+`v0.11.6` pushed; release run `49793829150` success; `releases/latest`
+points at `v0.11.6`. Assets: `tking-0.11.6-x86_64-pc-windows-gnu.zip`
+(2918063 bytes, sha256
+`af0df66376f6884e98be38b0438ece8c1b4d7b0e42c017fb18ea9f1ae14c5648`),
+`tking-setup-0.11.6.exe` (7307264 bytes, sha256
+`65f500f092b006ed191eb7577a51a39d5d126f2d4707b0a93a1e726f1289cfb5`),
+`SHA256SUMS` (both OK); the zip holds `ghostty-vt.dll`,
+`LICENSE-libghostty-vt.txt`, `README.md`, `tking.exe` (prints
+`tking 0.11.6`) and `tking-gui.exe`.
