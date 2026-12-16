@@ -4,7 +4,8 @@ Date: 2026-12-16. Status: approved; Phase 0 QA done 2026-12-16, A-QA1–A-QA3
 shipped (`v0.3.1`–`v0.3.3`), P1-6a done (`tking-agent 5258168`), P1-6b done
 (`30422e5`), P1-10a done (`d0d5bd5`), P1-10b done (`3c0a649`), P1-9 done
 (`e365965`), `REL-0.4.0` shipped (`18fe7d9`, tag `v0.4.0`), `P1-8a` done
-(`3e9e9ae`), next `P1-8b` background subagents.
+(`3e9e9ae`), `P1-8b` done (`tking-agent 3ea85ca`), next `P1-8c` worktree
+isolation.
 Repos: `boeing240/tking-agent` (основной), `boeing240/tking` (интеграция и
 каталог). Источник пунктов: `docs/plans/agent-capabilities.md` (P1 №6–10,
 P2 №11–15) и незакрытый раздел Verification из `docs/plans/agent-0.2.md`.
@@ -51,8 +52,9 @@ Atomic items:
   shipped (`18fe7d9`, tag `v0.4.0`).
 - 0.5.0: `P1-8a` task params (`provider`/`max_steps`, done 2026-12-16,
   `tking-agent 3e9e9ae`); `P1-8b` background subagents +
-  `task_output`/`task_send`/`task_cancel`; `P1-8c` git worktree isolation
-  (`isolate`); `P1-8d` opt-in auto-merge (`merge`).
+  `task_output`/`task_send`/`task_cancel` (done 2026-12-16, `tking-agent
+  3ea85ca`); `P1-8c` git worktree isolation (`isolate`); `P1-8d` opt-in
+  auto-merge (`merge`).
 - 0.6.0: `P2-11` `webfetch`; `P2-12a` MCP resources + reconnect;
   `P2-12b` LSP `definition`/`references`/`hover`.
 - 0.7.0: `P2-13` model profiles; `P2-14a` hooks; `P2-14b` custom
@@ -72,7 +74,8 @@ Atomic items:
 - `tking-agent 0.4.0` (`v0.4.0`, `18fe7d9`): P1-6a/b, P1-10a/b, P1-9
   (98 tests); catalog points at 0.4.0.
 - `tking-agent` после 0.4.0: `P1-8a` task params (`provider`/`max_steps`)
-  done (`3e9e9ae`, 103 tests).
+  done (`3e9e9ae`, 103 tests); `P1-8b` background subagents +
+  `task_output`/`task_send`/`task_cancel` done (`3ea85ca`, 111 tests).
 - `tking 0.12.0` (`v0.12.0`): мост `dialog.choose` (ADR 0026), каталог
   указывает на агента 0.4.0.
 - Сделано 2026-12-16: реальное оконное QA 0.2/0.3 — все строки Phase 0
@@ -250,11 +253,28 @@ TUI дополняет id сессий и для `/fork`. Тесты: копия
   `task_call_uses_requested_provider_and_reports_bad_args`,
   `subagent_stops_after_max_steps`, `subagent_caps_max_steps_at_32`;
   103 теста, fmt/clippy clean, ревью CLEAR.
-- **Фон (`P1-8b`)**: фоновый субагент получает id и регистрируется в
-  `BackgroundTasks` (как `shell background`), его завершение приходит
-  событием в `run_turn`; новые инструменты `task_output` (хвост/статус),
-  `task_send` (сообщение в продолжаемый субагент), `task_cancel`
-  (отмена). Статус показывает `agents N`.
+- **Фон (`P1-8b`, сделано 2026-12-16, `tking-agent 3ea85ca`):** `task
+  background: true` создаёт id в общем счётчике `BackgroundTasks`,
+  регистрирует `BackgroundAgent` (поток с состоянием `AgentStatus`:
+  `running`/`done`/`cancelled`/`failed: …` и каналом сообщений) и сразу
+  возвращает `started background subagent N`; завершение приходит
+  событием `[background subagent N finished: done|failed: …]` в
+  `run_turn` (дренаж также в idle-цикле main), статус показывает
+  `agents N` перед длинным статусом. `task_output` отдаёт `status: …` +
+  хвост 16k (без двойной обрезки), `task_send` продолжает готовый/упавший/
+  занятый субагент (история и todo/shell сохраняются), `task_cancel`
+  останавливает (отмена прерывает и shell внутри субагента; pending-событие
+  завершённого агента сохраняется). Permissions: `task_output` — allow,
+  `task_send`/`task_cancel` — ask. Тесты: `task_args` background,
+  `background_subagent_reports_output_and_finished_event`,
+  `background_subagent_accepts_follow_up_message`,
+  `background_subagent_can_be_cancelled`,
+  `background_subagent_output_keeps_status_with_long_output`,
+  `cancelling_a_done_agent_keeps_its_pending_event`,
+  `task_tools_report_missing_subagents_and_empty_messages`,
+  `shell_honours_the_context_cancel_callback`,
+  `background_task_spawns_agent_badge_and_drains_events`; 111 тестов,
+  fmt/clippy clean, ревью APPROVE/CLEAR после исправления трёх блокеров.
 - **Изоляция (`P1-8c`, опционально)**: при `isolate: true` и git-корне —
   временный worktree `%LOCALAPPDATA%\tking-agent\worktrees\<id>` на ветке
   `tking-agent/<id>`; субагент работает там. По завершении печатается

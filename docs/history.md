@@ -1750,3 +1750,33 @@ README document both parameters. Tests:
 `subagent_caps_max_steps_at_32`; `cargo test` 103 passed, fmt/clippy clean;
 reviewer APPROVE (WATCH: non-string provider error, literal 8/32 test pins
 and `max_steps: 0` rejection applied). Next: P1-8b background subagents.
+
+Agent 0.5.0 — P1-8b background subagents (2026-12-16, tking-agent `3ea85ca`, no
+tag yet: 0.5.0 is released at REL-0.5.0): `task background: true` spawns a
+`BackgroundAgent` thread, registers it in `BackgroundTasks` (shared id counter
+with shell tasks) and returns `started background subagent N`; its completion
+arrives as `[background subagent N finished: done|failed: …]` in `run_turn`
+(and the idle main loop now drains background events and refreshes the badge).
+Status shows `agents N` next to `bg N`, both hoisted before the long status
+during a phase. New tools `task_output { task_id }` (`status: …` + 16k tail,
+truncated once so the status line survives long output), `task_send { task_id,
+message }` (continues a done/failed/running subagent with its messages, todos
+and shell preserved) and `task_cancel { task_id }` (cancels, including a shell
+running inside the subagent via the new `ToolContext.cancel` callback; a
+pending completion event of a finished agent is preserved). Agent state is an
+`AgentStatus` enum (running/done/cancelled/failed) guarded by the shared
+mutex; the worker only exits on cancel/channel close and parks after an error
+so queued `task_send` messages retry instead of being dropped. Permissions:
+`task_output` allow, `task_send`/`task_cancel` ask; `task_output` is read-only
+for plan mode; subagents do not receive `task*` tools. README updated. Tests:
+`background_subagent_reports_output_and_finished_event`,
+`background_subagent_accepts_follow_up_message`,
+`background_subagent_can_be_cancelled`,
+`background_subagent_output_keeps_status_with_long_output`,
+`cancelling_a_done_agent_keeps_its_pending_event`,
+`task_tools_report_missing_subagents_and_empty_messages`,
+`shell_honours_the_context_cancel_callback`,
+`background_task_spawns_agent_badge_and_drains_events`; `cargo test` 111
+passed, fmt/clippy clean; reviewer first BLOCK (double truncation, cancel
+dropping pending events, send/cancel races), all fixed and re-review
+APPROVE/CLEAR. Next: P1-8c git worktree isolation.
