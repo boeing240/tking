@@ -1637,3 +1637,18 @@ updated. Tests: `todo_phases_group_and_updates_patch_statuses`,
 approved (MEDIUM: removed undocumented status aliases and `done` from
 `updates`; LOW: tightened failed-update assertion). Next: P1-6b plan
 chooser.
+
+Agent 0.4.0 — P1-6b plan chooser (2026-12-16, tking-agent `30422e5`, no tag
+yet: release bookkeeping REL-0.4.0 comes after P1-9): plan mode after a
+response now offers `Accept plan` / `Edit plan` / `Cancel` (`PLAN_OPTIONS`,
+`PlanChoice`, `apply_plan_choice` in `src/lib.rs`): Accept clears
+`plan_mode` and continues with "Proceed with the plan."; Edit keeps plan
+mode, sets `Tui::input_hint` (shown instead of the placeholder while the
+input is empty, cleared on submit) and prints a hint to describe what to
+add or change; Cancel (and Esc/`None` from the chooser) keeps plan mode.
+Works through `Agent::choose` (`dialog.choose` with inline fallback).
+README updated. Tests: `plan_choice_accepts_edits_and_cancels` (three
+outcomes, None, labels) and `input_hint_replaces_the_placeholder_until_submit`;
+`cargo test --workspace` 83 passed, `cargo fmt --all --check`, `cargo
+clippy --workspace --all-targets -- -D warnings` clean; reviewer approved
+(LOW-only: added `PLAN_OPTIONS` assertion). Next: P1-10a session search.

@@ -1,8 +1,8 @@
 # Agent — QA 0.2/0.3 и оставшийся бэклог (P1–P2)
 
 Date: 2026-12-16. Status: approved; Phase 0 QA done 2026-12-16, A-QA1–A-QA3
-shipped (`v0.3.1`–`v0.3.3`), P1-6a done (`tking-agent 5258168`), next
-`0.4.0` (`P1-6b` plan chooser).
+shipped (`v0.3.1`–`v0.3.3`), P1-6a done (`tking-agent 5258168`), P1-6b done
+(`30422e5`), next `0.4.0` (`P1-10a` session search).
 Repos: `boeing240/tking-agent` (основной), `boeing240/tking` (интеграция и
 каталог). Источник пунктов: `docs/plans/agent-capabilities.md` (P1 №6–10,
 P2 №11–15) и незакрытый раздел Verification из `docs/plans/agent-0.2.md`.
@@ -42,7 +42,8 @@ Atomic items:
   (`v0.3.2`, done 2026-12-16), `A-QA3` timed-out shell shown as `✓ exit -1`
   (`v0.3.3`, done 2026-12-16).
 - 0.4.0: `P1-6a` todo phases (done 2026-12-16, `tking-agent 5258168`);
-  `P1-6b` plan chooser; `P1-10a` session
+  `P1-6b` plan chooser (done 2026-12-16, `tking-agent 30422e5`);
+  `P1-10a` session
   search; `P1-10b` `/fork`; `P1-9` tking integration.
 - 0.5.0: `P1-8a` task params (`provider`/`max_steps`); `P1-8b` background
   subagents + `task_output`/`task_send`/`task_cancel`; `P1-8c` git
@@ -178,11 +179,14 @@ evidence в `docs/history.md` (раздел «Agent 0.2/0.3 real-window QA»).
 список (если передан `phases` — заменяет целиком, как раньше).
 Тесты: чтение старого формата, группировка, текущий пункт в статусе.
 
-**P1-6b. Plan-выбор** — `src/lib.rs`, `src/tui.rs`.
-После ответа в plan mode вместо двух вариантов — `Accept plan`,
-`Edit plan`, `Cancel`: `Edit plan` возвращает ввод с подсказкой, что
-дописать; `Cancel` остаётся в plan mode. Работает через `dialog.choose`
-и inline chooser. Тест: три исхода.
+**P1-6b. Plan-выбор** — `src/lib.rs`, `src/tui.rs`. **Сделано 2026-12-16**
+(`tking-agent 30422e5`): после ответа в plan mode три варианта — `Accept
+plan`, `Edit plan`, `Cancel` (`PLAN_OPTIONS`, `PlanChoice`,
+`apply_plan_choice`); Accept выключает plan mode и продолжает, Edit ставит
+`Tui::input_hint` (placeholder до отправки) и печатает подсказку, Cancel/Esc
+остаются в plan mode. Работает через `dialog.choose` и inline chooser;
+тесты `plan_choice_accepts_edits_and_cancels`,
+`input_hint_replaces_the_placeholder_until_submit`; evidence `docs/history.md`.
 
 **P1-10a. Поиск сессий** — `src/session.rs`, `src/slash.rs`, `src/lib.rs`,
 `src/tui.rs`.
