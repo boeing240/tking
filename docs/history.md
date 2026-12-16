@@ -1543,3 +1543,24 @@ changed in this QA session):
 - Minor UX note: with the completion popup open, Enter accepts the
   completion instead of sending, so a bare `/model` needs Esc then Enter
   (typing `/model` Enter yields `/model `, Enter again `/model fixture`).
+
+Agent 0.3.1 — A-QA1 fix (2026-12-16, tking-agent `237f371`, tag `v0.3.1`):
+`Tui` now stores the `LiveLayout` of the frame actually drawn
+(`drawn_layout: Option<LiveLayout>`) and `clear_live` erases by that stored
+layout instead of recomputing `overlay_rows`/`cursor_row` from the current
+completion state, so a list that shrank or closed no longer leaves ghost
+rows or erases conversation output; Enter always submits and Tab is the
+completion accept key (`completion_changes_input` removed, README key table
+updated). New tests `clear_erases_the_overlay_rows_that_were_actually_drawn`
+and `enter_sends_while_the_completion_list_is_open`; `cargo test
+--workspace` 76 passed, `cargo fmt --all --check`, `cargo clippy
+--workspace --all-targets -- -D warnings` clean; reviewer approved. Real
+window (QA copy of `tking-gui 0.12.0`, temp profile, fixture on 8767, agent
+0.3.1): `/` showed the 6-row list, `/mo` narrowed it to 1 row with the
+other 5 erased (`shots/84..85`), Esc closed it with no ghosts (`86`), Enter
+on `/mo` with the popup open submitted `unknown command /mo` instead of
+accepting `/model ` (`88`), `hello` rendered cleanly after (`87`). CI run
+`49853218326` success, release run `49853224826` success:
+`agent-0.3.1.zip` sha256
+`5314951195e5d3988422f7ded484117a41a26b4ee5c176e9fa20063429b57126`,
+`extensions/index.json` updated to 0.3.1. Next QA fix: A-QA2 (`v0.3.2`).

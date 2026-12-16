@@ -37,8 +37,8 @@ Atomic items:
 - Phase 0: each QA checklist line is checked and recorded (one QA session
   or split per line); every defect becomes its own atomic fix item.
   Done 2026-12-16; fix items: `A-QA1` completion overlay ghost rows
-  (`v0.3.1`), `A-QA2` `bg N` hidden by the phase footer (`v0.3.2`),
-  `A-QA3` timed-out shell shown as `✓ exit -1` (`v0.3.3`).
+  (`v0.3.1`, done 2026-12-16), `A-QA2` `bg N` hidden by the phase footer
+  (`v0.3.2`), `A-QA3` timed-out shell shown as `✓ exit -1` (`v0.3.3`).
 - 0.4.0: `P1-6a` todo phases; `P1-6b` plan chooser; `P1-10a` session
   search; `P1-10b` `/fork`; `P1-9` tking integration.
 - 0.5.0: `P1-8a` task params (`provider`/`max_steps`); `P1-8b` background
@@ -132,13 +132,11 @@ patch-релиз агента, либо строка в Phase 1/2 с причи�
 evidence в `docs/history.md` (раздел «Agent 0.2/0.3 real-window QA»).
 Найдены три дефекта агента, каждый — отдельный атомарный patch-релиз:
 
-- **A-QA1 (0.3.1).** Completion overlay оставляет «призрачные» строки и
-  затирает вывод. `Tui::live_clear_sequence` двигает курсор на
-  `1 + overlay_rows + cursor_row`, где `overlay_rows()` считается по
-  ТЕКУЩЕМУ состоянию completion; когда список уменьшился или закрылся,
-  ранее нарисованные строки не стираются. `src/tui.rs`: `clear_live`,
-  `live_clear_sequence`, `overlay_rows`, `draw_live`; тест
-  `overlay_rows_extend_the_live_region_above_the_status`.
+- **A-QA1 (0.3.1, done 2026-12-16).** Completion overlay оставлял
+  «призрачные» строки; Enter при открытом completion принимал дополнение.
+  `drawn_layout` хранит раскладку нарисованного кадра, `clear_live`
+  стирает по ней; Enter отправляет, Tab принимает. Релиз `v0.3.1`,
+  evidence в `docs/history.md` tking.
 - **A-QA2 (0.3.2).** `bg N` не виден, пока идёт фоновая задача: во время
   хода `footer_line` печатает фазу и усекает правый статус по остатку
   ширины (`thinking… 2.8s · agent 0.3.0 · fixture2/fixture-model-2 · exec`),
