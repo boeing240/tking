@@ -4,15 +4,15 @@
     {
       "id": "agent",
       "name": "AI Agent",
-      "version": "0.2.0",
+      "version": "0.3.0",
       "api": 1,
       "min_tking": "0.11.0",
       "summary": "AI agent in the terminal with project instructions, memory, persistent shell and interactive TUI",
       "author": "boeing240",
       "homepage": "https://github.com/boeing240/tking-agent",
       "permissions": ["terminal.read", "terminal.input", "workspace", "dialogs", "notify"],
-      "url": "https://github.com/boeing240/tking-agent/releases/download/v0.2.0/agent-0.2.0.zip",
-      "sha256": "35b86262bc77dc069bd91406bea64df02b9e802a80a2e83fa7c9face03f4d750"
+      "url": "https://github.com/boeing240/tking-agent/releases/download/v0.3.0/agent-0.3.0.zip",
+      "sha256": "ecc2a04d73ec4c101cf41e7d111d56291ef03dccf360606db843490aba6dec60"
     }
   ]
 }

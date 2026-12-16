@@ -1391,3 +1391,42 @@ points at `v0.11.6`. Assets: `tking-0.11.6-x86_64-pc-windows-gnu.zip`
 `SHA256SUMS` (both OK); the zip holds `ghostty-vt.dll`,
 `LICENSE-libghostty-vt.txt`, `README.md`, `tking.exe` (prints
 `tking 0.11.6`) and `tking-gui.exe`.
+
+Agent 0.2.0 and tking 0.12.0 (2026-12-16): plan `docs/plans/agent-0.2.md`.
+tking-agent 0.2.0 (A1–A5, B1–B6): project instructions (`AGENTS.md`/`CLAUDE.md`
+from root up to home, 16 KB per file, 32 KB total), project/global memory
+(`memory/projects/<hash>`, `memory` tool `scope`, `/remember` → project notes),
+model compaction (`context_window`, `compact_at`, system summary entry, local
+fallback), persistent `cmd` shell (`chcp 866`, CP866 command input, marker with
+exit code, timeout/cancel resets), background task events inside the turn,
+config hot reload (`load_stamped`, `reload_if_changed`), `render.rs`
+markdown-lite and tool lines, two-sided status with phase/footer, history file
++ editing shortcuts + completion, inline `choose` (Allow once / Allow for
+session / Deny, plan accept, `/model`, `/resume`), `ask_user`, `/todos`, and a
+15 s turn notification when the bridge grants `notify`. fmt, clippy, 73 tests
+green; CI `49804782788` on `ee2c9ed` green; tag `v0.2.0`; release run
+`49805330454` success; `agent-0.2.0.zip` (568151 bytes, sha256
+`35b86262bc77dc069bd91406bea64df02b9e802a80a2e83fa7c9face03f4d750`) matches
+`SHA256SUMS`; catalog moved to 0.2.0.
+
+tking 0.12.0: `dialog.choose` (`{title, message, options}` → `{"index":
+N|null}`, permission `dialogs`, `known_method`), `ListDialog` with
+Cancel/Choose so Enter and Esc differ, `bridge::choose_params` validation +
+test, ADR 0026. tking-agent 0.3.0: `Bridge::dialog_choose` → `choose_index`,
+`Agent::choose` uses the bridge when it answers and falls back to inline
+`tui.choose` on any error (an old bridge answers `unknown method`), test
+`choose_index_reads_the_reply_and_treats_null_as_cancel`; fmt, clippy, 74
+tests green; CI `49807269214` on `9d99eb7` green; tag `v0.3.0`; release run
+`49808332927` success; `agent-0.3.0.zip` (568910 bytes, sha256
+`ecc2a04d73ec4c101cf41e7d111d56291ef03dccf360606db843490aba6dec60`) matches;
+catalog moved to 0.3.0.
+
+tking 0.12.0 release: CI `49806442976` on `04982bd` green; tag `v0.12.0`;
+release run `49807239804` success; `tking-0.12.0-x86_64-pc-windows-gnu.zip`
+(2919828 bytes, sha256
+`f73afa05f6d3c11e88a136b1653a3c0203df0d2a53c87b1988cc909261434fb3`) and
+`tking-setup-0.12.0.exe` (7311872 bytes, sha256
+`0a53859bc09a85ed68e5c7b3461bcde78480dc616776ded9c24f54e7431f2240`), both match
+`SHA256SUMS`. Local `cargo test -p tking-app` needs `TKING_SHELL_INTEGRATION`
+unset (the PowerShell integration test fails without it). Real-window QA of
+agent 0.2/0.3 (phases, markdown, chooser through `dialog.choose`) was not run.
