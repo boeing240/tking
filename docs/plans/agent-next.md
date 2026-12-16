@@ -33,11 +33,10 @@ MCP/LSP глубже, профили моделей, хуки/команды, ma
 2. **Порядок P1:** 0.4.0 — todo с фазами, plan-выбор `Accept / Edit /
    Cancel`, поиск и `/fork` сессий, интеграция с tking (`workspace.*`,
    `pane.type`); 0.5.0 — субагенты v2 (модель/шаги, фон,
-   `task_output`/`task_send`/`task_cancel`, опциональный git worktree).
-3. **Порядок P2:** 0.6.0 — `webfetch` и опциональный `web_search`, MCP
-   resources/переподключение, LSP `definition`/`references`/`hover`;
-   0.7.0 — профили моделей, хуки, пользовательские команды, подсветка
-   кода и diff-блоки в TUI.
+   `task_output`/`task_send`/`task_cancel`).
+3. **Порядок P2:** 0.6.0 — `webfetch`, MCP resources/переподключение,
+   LSP `definition`/`references`/`hover`; 0.7.0 — профили моделей,
+   хуки, пользовательские команды, подсветка кода и diff-блоки в TUI.
 4. **Всё аддитивно.** Старые `config.json`, сессии JSONL, схемы
    инструментов и мост tking продолжают работать; новые поля и
    инструменты опциональны. `min_tking` агента остаётся `0.11.0`, пока
@@ -46,6 +45,13 @@ MCP/LSP глубже, профили моделей, хуки/команды, ma
 5. **Без новых crate-зависимостей**, где это возможно: WinHTTP уже есть в
    `provider.rs`, мост и MCP/LSP — свои реализации. Markdown/подсветка —
    в `render.rs`, без внешних парсеров.
+6. **Worktree откладываем:** в 0.5.0 субагенты фоновые и работают в
+   общей папке проекта; изоляция git worktree и авто-merge не входят —
+   вернуться к ним только при реальной потребности в параллельных правках.
+7. **`web_search` не делаем:** в 0.6.0 только `webfetch`; поиск —
+   отдельным решением после выбора провайдера и ключа.
+8. **Хуки только `pre_tool`/`post_tool`:** хуков на ход
+   (`turn_start`/`turn_end`) в 0.7.0 нет.
 
 ## Changes
 
@@ -116,34 +122,29 @@ patch-релиз агента, либо строка в Phase 1/2 с причи�
 
 - **Параметры `task`**: `prompt` (как сейчас), опциональные `provider`
   (имя из конфига), `max_steps` (по умолчанию 8, максимум 32),
-  `background: bool`, `isolate: bool`.
+  `background: bool`.
 - **Фон**: фоновый субагент получает id и регистрируется в
   `BackgroundTasks` (как `shell background`), его завершение приходит
   событием в `run_turn`; новые инструменты `task_output` (хвост/статус),
   `task_send` (сообщение в продолжаемый субагент), `task_cancel`
   (отмена). Статус показывает `agents N`.
-- **Изоляция (опционально)**: при `isolate: true` и git-корне — временный
-  worktree `%LOCALAPPDATA%\tking-agent\worktrees\<id>`; субагент работает
-  там, по завершении печатается `git diff --stat` и путь ветки; merge не
-  автоматический, worktree удаляется при отмене/успехе после отчёта.
+- **Общая папка**: субагент работает в `root` проекта, без git worktree
+  и без авто-merge (см. Decisions 6).
 - **Память/скиллы**: субагент получает проектные инструкции и `memory`
   tool (read-only чтение), как основной агент.
 
 Тесты: параметры `task` (модель/шаги/фон), событие завершения фонового
-субагента, `task_send`/`task_cancel` на scripted-провайдере, отказ
-`isolate` вне git-репозитория.
+субагента, `task_send`/`task_cancel` на scripted-провайдере.
 
 ### Phase 2 — 0.6.0: web и глубже MCP/LSP
 
-**P2-11. `webfetch` и `web_search`** — `src/tools.rs`, `src/config.rs`,
+**P2-11. `webfetch`** — `src/tools.rs`, `src/config.rs`,
 `src/provider.rs` (или новый `src/http.rs`).
 `webfetch { url, format? }`: только `http`/`https`, WinHTTP с
 `WINHTTP_OPTION_REDIRECT_POLICY_ALWAYS`, таймаут, лимит размера (1 МБ),
 HTML → текст/markdown-lite, обрезка вывода; permission `web` (по
-умолчанию `ask`). `web_search { query }` — опционально, если в конфиге
-задан провайдер (`search: { provider, endpoint }`) и ключ в Credential
-Manager; без ключа tool не регистрируется. Тесты: парсинг HTML,
-отказ не-http схем, лимит размера, отсутствие ключа.
+умолчанию `ask`). `web_search` не входит (см. Decisions 7). Тесты:
+парсинг HTML, отказ не-http схем, лимит размера.
 
 **P2-12. MCP resources и переподключение** — `src/mcp.rs`,
 `src/tools.rs`.
@@ -196,11 +197,11 @@ Manager; без ключа tool не регистрируется. Тесты: �
 
 ## Contracts
 
-- `config.json`: аддитивные `profiles`, `hooks`, `search`,
-  `subagent`-лимиты; старые конфиги валидны.
+- `config.json`: аддитивные `profiles`, `hooks`, `subagent`-лимиты;
+  старые конфиги валидны.
 - Инструменты: `todo` принимает старый и новый формат; `task` получает
   опциональные поля; новые инструменты аддитивны (`webfetch`,
-  `web_search`, `task_output/send/cancel`, `mcp_list_resources`,
+  `task_output/send/cancel`, `mcp_list_resources`,
   `mcp_read_resource`, `lsp_definition/references/hover`).
 - Сессии JSONL: старые читаются; todo-статусы и fork-сессии —
   совместимый формат.
@@ -215,8 +216,9 @@ Manager; без ключа tool не регистрируется. Тесты: �
 - **Фоновые субагенты и отмена** — общий latch `cancel` плюс флаг
   задачи; `task_cancel` убивает дерево shell; осиротевшие потоки не
   пишут в сессию после отмены.
-- **Git worktree** — требует git и чистого дерева; при ошибке
-  `isolate: true` возвращается ошибка инструмента, а не тихий откат.
+- **Общая папка субагентов** — параллельные правки могут конфликтовать;
+  поэтому фоновые субагенты не должны править файлы без явного указания,
+  а worktree отложен до реальной потребности.
 - **Web** — риск SSRF/огромных ответов: только http/https, таймаут,
   лимит размера, обрезка; локальные адреса по умолчанию запрещены
   (кроме явного `allow_local: true` в конфиге).
@@ -245,14 +247,16 @@ Manager; без ключа tool не регистрируется. Тесты: �
 - PTY через мост tking и `terminal.pty` (решено в agent-0.2: persistent
   `cmd.exe` + `visible` для интерактива).
 - Alternate screen и полноэкранный TUI.
-- Автоматический merge worktree субагентов.
+- Изоляция субагентов в git worktree и авто-merge (отложены, см.
+  Decisions 6).
+- `web_search` (провайдер и ключ не выбраны; в 0.6.0 только `webfetch`).
+- Хуки на ход `turn_start`/`turn_end` (в 0.7.0 только `pre_tool`/`post_tool`).
 - macOS/Linux/Accessibility — это работа tking, не агента.
 
-## Open questions
+## Resolved questions (2026-12-16)
 
-- Нужна ли изоляция субагентов в git worktree в 0.5.0 или достаточно
-  фоновых субагентов с общей папкой (worktree можно отложить)?
-- `web_search`: какой провайдер/endpoint считать основным (или оставить
-  только `webfetch` и добавить поиск позже)?
-- Хуки: достаточно `pre_tool`/`post_tool` или нужны также хуки на ход
-  (`turn_start`/`turn_end`)?
+- **Worktree в 0.5.0?** Нет: фоновые субагенты в общей папке проекта;
+  worktree и авто-merge отложены до реальной потребности.
+- **`web_search`?** Не сейчас: в 0.6.0 только `webfetch`; поиск —
+  отдельным решением после выбора провайдера и ключа.
+- **Хуки хода?** Нет: в 0.7.0 только `pre_tool`/`post_tool`.
