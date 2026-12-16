@@ -1652,3 +1652,23 @@ outcomes, None, labels) and `input_hint_replaces_the_placeholder_until_submit`;
 `cargo test --workspace` 83 passed, `cargo fmt --all --check`, `cargo
 clippy --workspace --all-targets -- -D warnings` clean; reviewer approved
 (LOW-only: added `PLAN_OPTIONS` assertion). Next: P1-10a session search.
+
+Agent 0.4.0 — P1-10a session search (2026-12-16, tking-agent `d0d5bd5`, no
+tag yet: release bookkeeping REL-0.4.0 comes after P1-9): `Session::search`
+(`src/session.rs`) scans session JSONL messages (normalized whitespace,
+case-insensitive) and ids, returning `SessionMatch { info, snippet }` with
+a snippet around the match; `Session::exists` checks an exact id without
+parsing every session; `read_sessions` shares the scan between `list` and
+`search`. `find_ci_matches` (`src/lib.rs`) maps lowercased chars back to
+original char indices (Unicode-safe, e.g. `İ`), used by search and inline
+chooser highlighting. `/resume <id>` keeps direct load; `/resume <query>`
+shows up to 20 matches (`id · time · N messages · snippet`), highlights
+only matched id/snippet ranges via `Tui::choose_highlighted`, and reports
+`no sessions match` when empty. Bridge `dialog.choose` receives plain
+options. README/slash help updated. Tests:
+`search_finds_sessions_by_text_and_id_without_touching_them`,
+`search_handles_unicode_folding_and_whitespace`,
+`resume_exact_id_loads_and_missing_query_leaves_the_session`,
+`chooser_highlights_search_matches`; `cargo test --workspace` 87 passed,
+fmt/clippy clean; reviewer initially blocked on a Unicode panic and other
+findings, all fixed and re-review approved (CLEAR). Next: P1-10b `/fork`.

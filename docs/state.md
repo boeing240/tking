@@ -7,22 +7,20 @@
 ## Goal
 
 QA 0.2/0.3 verified; A-QA1–A-QA3 shipped (`v0.3.1`–`v0.3.3`); P1-6a/b
-done (`tking-agent 30422e5`); next P1-10a session search (`0.4.0`), then
-P1–P2 and Accessibility.
+and P1-10a done (`tking-agent d0d5bd5`); next P1-10b `/fork` (`0.4.0`),
+then P1–P2 and Accessibility.
 
 ## Now
 
 - `0.12.0` (tag `v0.12.0`): bridge `dialog.choose` (`{title, message,
   options}` → `{"index": N|null}`, permission `dialogs`, `ListDialog`
   Cancel/Choose); catalog at agent `0.3.3`.
-  Plan `agent-next.md`: Phase 0 done; P1-6a (`5258168`) and P1-6b
-  (`30422e5`) done; evidence `docs/history.md`.
-- Next: P1-10a session search (`0.4.0`), then P1–P2, Accessibility (UI
+  Plan `agent-next.md`: Phase 0 done; P1-6a (`5258168`), P1-6b
+  (`30422e5`), P1-10a (`d0d5bd5`) done; evidence `docs/history.md`.
+- Next: P1-10b `/fork` (`0.4.0`), then P1–P2, Accessibility (UI
   Automation).
-- Live pitfalls: libghostty-vt GB9 only; Segoe UI Emoji has no flag
-  glyph; ConPTY drops kitty APC/DCS before Win11 24H2 and keeps its own
-  screen buffer (`ResizePullScrollback` false); PowerShell omits `133;A`
-  and captures the prompt row on draw.
+- Live pitfalls: libghostty-vt GB9; no flag emoji glyph; ConPTY drops kitty
+  APC/DCS pre-24H2 and owns the screen buffer; PowerShell omits `133;A`.
 
 ## Milestones
 
@@ -62,10 +60,9 @@ Table: `docs/ROADMAP.md`; ADRs 0004–0026; evidence: `docs/history.md`.
 - ConPTY keeps its own screen buffer: `spawn_surface` sets
   `Session::set_resize_pull_scrollback(false)` so growing appends blank rows.
 - `HashMap<PaneId, Surface>`: build frames from `iter_mut()` filtered by
-  visible rects. Keys, wheel and selection go to the focused pane; a press
-  focuses the pane under the pointer first. `close_surface` closes pane, tab,
-  window; a live child asks via the close dialog, an exited one keeps its
-  pane `(exited)`.
+  visible rects. Keys/wheel/selection go to the focused pane; press focuses it
+  first. `close_surface` closes pane, tab, window; a live child asks via the
+  close dialog, an exited one keeps its pane `(exited)`.
 - Glyph atlas is shared by panes and header: overflow clears and rebuilds
   the frame or UVs go stale; coordinates hold per generation.
 - Scenes paint base solids, base glyphs, then overlays (`begin_overlay` for
@@ -79,8 +76,8 @@ Table: `docs/ROADMAP.md`; ADRs 0004–0026; evidence: `docs/history.md`.
   bracketed paste; PSReadLine 2.0.0 has none, so trailing whitespace is
   trimmed and the rest asks `dialog::confirm_paste`. No stderr: failures go
   to dialogs.
-- `Ui::find_bar_layout` is the geometry source and `FindBarLayout::hit` the
-  hit-test; the bar is an overlay and never resizes the grid.
+- `Ui::find_bar_layout` is geometry and `FindBarLayout::hit` hit-test; the
+  bar is an overlay and never resizes the grid.
 - Suggestions: counts/recent per context (`%APPDATA%\tking\suggestions`);
   popup up to 8, Ctrl+↑/↓ wrap, Tab replaces input, Esc dismisses per
   pane/query, Enter and plain ↑/↓ pass to the shell. `input_text` reads from
@@ -177,8 +174,10 @@ Table: `docs/ROADMAP.md`; ADRs 0004–0026; evidence: `docs/history.md`.
   with sleeps (or short `.\a.exe`), Enter separately.
 - Todo: legacy `done: true` → `Done`; `phases`/`items` replace, `updates`
   patches by text; badge `todo done/total: phase · current`; not persisted.
-- Plan chooser: `Accept plan`/`Edit plan`/`Cancel`; Edit sets
-  `Tui::input_hint` (placeholder until submit); Cancel/Esc keeps plan mode.
+- Plan chooser: `Accept plan`/`Edit plan`/`Cancel`; Edit sets `Tui::input_hint`;
+  Cancel/Esc keeps plan mode. Resume: exact id loads directly
+  (`Session::exists`); query searches normalized text/id; highlights are char
+  ranges.
 
 ### Process and verification
 

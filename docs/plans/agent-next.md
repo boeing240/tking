@@ -2,7 +2,7 @@
 
 Date: 2026-12-16. Status: approved; Phase 0 QA done 2026-12-16, A-QA1–A-QA3
 shipped (`v0.3.1`–`v0.3.3`), P1-6a done (`tking-agent 5258168`), P1-6b done
-(`30422e5`), next `0.4.0` (`P1-10a` session search).
+(`30422e5`), P1-10a done (`d0d5bd5`), next `0.4.0` (`P1-10b` `/fork`).
 Repos: `boeing240/tking-agent` (основной), `boeing240/tking` (интеграция и
 каталог). Источник пунктов: `docs/plans/agent-capabilities.md` (P1 №6–10,
 P2 №11–15) и незакрытый раздел Verification из `docs/plans/agent-0.2.md`.
@@ -43,7 +43,7 @@ Atomic items:
   (`v0.3.3`, done 2026-12-16).
 - 0.4.0: `P1-6a` todo phases (done 2026-12-16, `tking-agent 5258168`);
   `P1-6b` plan chooser (done 2026-12-16, `tking-agent 30422e5`);
-  `P1-10a` session
+  `P1-10a` session search (done 2026-12-16, `tking-agent d0d5bd5`);
   search; `P1-10b` `/fork`; `P1-9` tking integration.
 - 0.5.0: `P1-8a` task params (`provider`/`max_steps`); `P1-8b` background
   subagents + `task_output`/`task_send`/`task_cancel`; `P1-8c` git
@@ -189,10 +189,13 @@ plan`, `Edit plan`, `Cancel` (`PLAN_OPTIONS`, `PlanChoice`,
 `input_hint_replaces_the_placeholder_until_submit`; evidence `docs/history.md`.
 
 **P1-10a. Поиск сессий** — `src/session.rs`, `src/slash.rs`, `src/lib.rs`,
-`src/tui.rs`.
-`/resume <query>` ищет по тексту сообщений и id (совпадение подсвечено в
-списке выбора). Тесты: поиск находит по тексту, старые сессии не
-меняются.
+`src/tui.rs`. **Сделано 2026-12-16** (`tking-agent d0d5bd5`): `/resume
+<query>` ищет по тексту сообщений и id (`Session::search`, нормализация
+пробелов, Unicode-safe `find_ci_matches`), показывает до 20 совпадений с
+id и сниппетом и подсвечивает совпавшие диапазоны в inline chooser; точный
+id грузится сразу (`Session::exists`). Тесты: поиск по тексту, Unicode и
+пробелы, точный id/нет совпадений, подсветка; старые сессии не меняются;
+evidence `docs/history.md`.
 
 **P1-10b. `/fork` сессий** — `src/session.rs`, `src/slash.rs`,
 `src/lib.rs`, `src/tui.rs`.
