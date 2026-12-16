@@ -6,25 +6,26 @@
 
 ## Goal
 
-QA 0.2/0.3 verified; A-QA1–A-QA3 shipped (`v0.3.1`–`v0.3.3`); 0.4.0
-items done (P1-6a/b, P1-10a/b, P1-9); next REL-0.4.0, then 0.5.0 (P1-8),
-P2, Accessibility.
+QA 0.2/0.3 verified; A-QA1–A-QA3 shipped (`v0.3.1`–`v0.3.3`); agent 0.4.0
+shipped (`v0.4.0`, `18fe7d9`); next 0.5.0 `P1-8a` task params, then P2,
+Accessibility.
 
 ## Now
 
 - `0.12.0` (tag `v0.12.0`): bridge `dialog.choose` (`{title, message,
   options}` → `{"index": N|null}`, permission `dialogs`, `ListDialog`
-  Cancel/Choose); catalog at agent `0.3.3`.
+  Cancel/Choose); catalog at agent `0.4.0`.
   Plan `agent-next.md`: Phase 0 + 0.4.0 items done; P1-6a `5258168`,
-  P1-6b `30422e5`, P1-10a `d0d5bd5`, P1-10b `3c0a649`, P1-9 `e365965`.
-- Next: REL-0.4.0 (bump, tag, release, catalog); then 0.5.0 (P1-8), P2,
+  P1-6b `30422e5`, P1-10a `d0d5bd5`, P1-10b `3c0a649`, P1-9 `e365965`;
+  REL-0.4.0 shipped (`v0.4.0`, `18fe7d9`).
+- Next: 0.5.0 `P1-8a` task params (`provider`/`max_steps`), then P2,
   Accessibility.
 - Live pitfalls: libghostty-vt GB9; no flag emoji glyph; ConPTY drops kitty
   APC/DCS pre-24H2 and owns the screen buffer; PowerShell omits `133;A`.
 
 ## Milestones
 
-Through `0.12.0` (ADR 0026); QA A-QA1–A-QA3 shipped in `0.3.1`–`0.3.3`.
+Through `0.12.0` (ADR 0026); agent `0.4.0` shipped (`v0.3.1`–`v0.4.0`).
 Table: `docs/ROADMAP.md`; ADRs 0004–0026; evidence: `docs/history.md`.
 
 ## Pitfalls

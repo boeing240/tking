@@ -1721,3 +1721,13 @@ millisecond (flake seen by the reviewer), and session tests clean
 `tking_commands_report_a_missing_bridge`; `cargo test --workspace` 98
 passed (3 consecutive runs), fmt/clippy clean; reviewer approved (APPROVE,
 CLEAR after applying non-blocking fixes). Next: REL-0.4.0.
+
+REL-0.4.0 (2026-12-16): tking-agent `18fe7d9` (`chore: release 0.4.0`,
+tag `v0.4.0`) ships P1-6a todo phases, P1-6b plan chooser, P1-10a session
+search, P1-10b `/fork`, P1-9 tking workspace commands (`/open`, `/panes`,
+`/focus`, `/type`) — 98 unit tests, fmt/clippy clean. CI run `49883174177`
+success, release run `49883173183` success; `agent-0.4.0.zip` (591889 bytes)
+sha256 `869937de0e58814209efa06eb082f25419e2b32d41f6d3890efe87290d364f33`
+(matches `SHA256SUMS`; manifest 0.4.0, `agent.exe --version` prints
+`agent 0.4.0`); `extensions/index.json` updated to 0.4.0. Next: 0.5.0
+P1-8a task params.
