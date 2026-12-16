@@ -10,16 +10,14 @@ Next milestone: pick agent features to implement in tking-agent.
 
 ## Now
 
-- Plan for tking-agent 0.2 (P0 context/shell + interactive TUI) and
-  Phase 2 (tking bridge `dialog.choose`) in `docs/plans/agent-0.2.md`;
-  awaiting approval. Research: `docs/plans/agent-capabilities.md`.
+- Plan: `docs/plans/agent-0.2.md` (agent 0.2 context/shell/TUI,
+  tking 0.12 bridge `dialog.choose`), awaiting approval.
 - `0.11.6` (tag `v0.11.6`): plain ↑/↓ browse history with the suggestion
   popup open; Ctrl+↑/↓ select, Tab accepts, Esc dismisses (ADR 0025).
 - `0.11.5` (tag `v0.11.5`): extension spawn env drops Windows hidden keys
   (`=C:`, `=::`, `=ExitCode`) that broke the agent hotkey.
 - `0.11.4` (tag `v0.11.4`) adds command suggestions (ADR 0025).
-- Next: pick the next milestone from the backlog; on Windows that is
-  Accessibility (UI Automation); macOS/Linux need another host.
+- Backlog after 0.11.6: Accessibility (UI Automation) on Windows.
 - Live pitfalls: libghostty-vt GB9 only; Segoe UI Emoji has no flag
   glyph; ConPTY drops kitty APC/DCS before Win11 24H2 and keeps its own
   screen buffer (`ResizePullScrollback` false); PowerShell omits `133;A`
