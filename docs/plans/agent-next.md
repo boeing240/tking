@@ -1,7 +1,7 @@
 # Agent — QA 0.2/0.3 и оставшийся бэклог (P1–P2)
 
-Date: 2026-12-16. Status: approved; Phase 0 QA done 2026-12-16, A-QA1
-and A-QA2 shipped (`v0.3.1`, `v0.3.2`), next A-QA3 (`v0.3.3`).
+Date: 2026-12-16. Status: approved; Phase 0 QA done 2026-12-16, A-QA1–A-QA3
+shipped (`v0.3.1`–`v0.3.3`), next `0.4.0` (`P1-6a` todo phases).
 Repos: `boeing240/tking-agent` (основной), `boeing240/tking` (интеграция и
 каталог). Источник пунктов: `docs/plans/agent-capabilities.md` (P1 №6–10,
 P2 №11–15) и незакрытый раздел Verification из `docs/plans/agent-0.2.md`.
@@ -39,7 +39,7 @@ Atomic items:
   Done 2026-12-16; fix items: `A-QA1` completion overlay ghost rows
   (`v0.3.1`, done 2026-12-16), `A-QA2` `bg N` hidden by the phase footer
   (`v0.3.2`, done 2026-12-16), `A-QA3` timed-out shell shown as `✓ exit -1`
-  (`v0.3.3`).
+  (`v0.3.3`, done 2026-12-16).
 - 0.4.0: `P1-6a` todo phases; `P1-6b` plan chooser; `P1-10a` session
   search; `P1-10b` `/fork`; `P1-9` tking integration.
 - 0.5.0: `P1-8a` task params (`provider`/`max_steps`); `P1-8b` background
@@ -61,13 +61,13 @@ Atomic items:
   chooser/`ask_user`, сессии/todo/notify), C2 (`dialog.choose` клиент с
   inline fallback). 75 unit-тестов.
 - `tking 0.12.0` (`v0.12.0`): мост `dialog.choose` (ADR 0026), каталог
-  указывает на агента 0.3.2 (QA-фиксы A-QA1, A-QA2).
+  указывает на агента 0.3.3 (QA-фиксы A-QA1–A-QA3).
 - Сделано 2026-12-16: реальное оконное QA 0.2/0.3 — все строки Phase 0
   проверены (две оговорки: `unknown method` не воспроизведён — fallback
   проверен запуском без моста; тост не снят), evidence в `docs/history.md`;
   найдены дефекты A-QA1–A-QA3 (каждый — отдельный patch-релиз). A-QA1
-  исправлен в 0.3.1, A-QA2 — в 0.3.2 (78 unit-тестов).
-- Не сделано: фикс A-QA3; пункты P1 и P2 из `agent-capabilities.md`.
+  исправлен в 0.3.1, A-QA2 — в 0.3.2, A-QA3 — в 0.3.3 (78 unit-тестов).
+- Не сделано: пункты P1 и P2 из `agent-capabilities.md`.
 
 ## Decisions
 
@@ -147,10 +147,14 @@ evidence в `docs/history.md` (раздел «Agent 0.2/0.3 real-window QA»).
   длинным статусом (`src/tui.rs` `footer_line`/`status_line_with_right`,
   `src/lib.rs` `run_calls`/`drain_background_events`). Релиз `v0.3.2`,
   evidence в `docs/history.md` tking.
-- **A-QA3 (0.3.3).** Таймаут shell (`exit: -1`, `ToolOutcome::ok`) рисуется
-  как `✓ exit -1 · 4.1s` вместо ошибки. `src/render.rs`
-  `tool_result_lines`, ветка `name == "shell"`; тест
-  `tool_result_lines_show_icon_time_diff_and_preview_limit`.
+- **A-QA3 (0.3.3, done 2026-12-16).** Таймаут shell (`exit: -1`,
+  `ToolOutcome::ok`) рисовался как `✓ exit -1 · 4.1s` вместо ошибки. Теперь
+  `PersistentShell::run` на таймауте возвращает `Err` с тем же текстом
+  (`timed out after N ms` / `exit: -1` / вывод), а `src/render.rs`
+  `tool_result_lines` рисует `✗ timed out after N ms · <time>` и убирает
+  служебные строки из превью; тесты `persistent_shell_timeout_recreates_the_shell`
+  и `tool_result_lines_show_icon_time_diff_and_preview_limit`. Релиз `v0.3.3`,
+  evidence в `docs/history.md` tking.
 - Мелочь (можно вместе с A-QA1): Enter при открытом completion принимает
   дополнение, а не отправляет (`/model` → `/model ` → `/model fixture`);
   голый `/model` требует Esc перед Enter.

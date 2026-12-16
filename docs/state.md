@@ -6,21 +6,21 @@
 
 ## Goal
 
-QA 0.2/0.3 verified; A-QA1/A-QA2 shipped (`v0.3.1`/`v0.3.2`); next A-QA3,
-then P1–P2 and Accessibility.
+QA 0.2/0.3 verified; A-QA1–A-QA3 shipped (`v0.3.1`–`v0.3.3`); next
+P1-6a todo phases (`0.4.0`), then P1–P2 and Accessibility.
 
 ## Now
 
 - `0.12.0` (tag `v0.12.0`): bridge `dialog.choose` (`{title, message,
   options}` → `{"index": N|null}`, permission `dialogs`, `ListDialog`
-  Cancel/Choose); catalog at agent `0.3.2` (`v0.3.2`, A-QA2 fix).
+  Cancel/Choose); catalog at agent `0.3.3` (`v0.3.3`, A-QA3 fix).
   Plan `agent-next.md`: Phase 0 done (`docs/history.md`).
 - QA 0.2/0.3 (2026-12-16): Phase 0 lines checked (caveats: `unknown
-  method` not reproduced; toast not captured); A-QA1 fixed in 0.3.1
-  (`drawn_layout`, Enter sends); A-QA2 fixed in 0.3.2 (`bg N` before the
-  phase status, refreshed on start/finish); open A-QA3: timed-out shell
-  shows `✓ exit -1` (`render.rs` `tool_result_lines`).
-- Next: A-QA3 (`v0.3.3`), then P1–P2, Accessibility (UI Automation).
+  method` not reproduced; toast not captured); A-QA1–A-QA3 fixed in
+  0.3.1–0.3.3 (`drawn_layout` + Enter sends; `bg N` before the phase
+  status; shell timeout is `Err`, `✗ timed out after N ms · time`).
+- Next: P1-6a todo phases (`0.4.0`), then P1–P2, Accessibility (UI
+  Automation).
 - Live pitfalls: libghostty-vt GB9 only; Segoe UI Emoji has no flag
   glyph; ConPTY drops kitty APC/DCS before Win11 24H2 and keeps its own
   screen buffer (`ResizePullScrollback` false); PowerShell omits `133;A`
@@ -28,10 +28,8 @@ then P1–P2 and Accessibility.
 
 ## Milestones
 
-M0–M15 through `0.11.0`; `0.11.2` overlays (0024); `0.11.4`
-suggestions (0025); `0.11.5` ext env; `0.11.6` arrows; `0.12.0`
-`dialog.choose` (0026); QA 0.2/0.3 real window (A-QA1–3). Table:
-`docs/ROADMAP.md`; ADRs 0004–0026; evidence: `docs/history.md`.
+Through `0.12.0` (ADR 0026); QA A-QA1–A-QA3 shipped in `0.3.1`–`0.3.3`.
+Table: `docs/ROADMAP.md`; ADRs 0004–0026; evidence: `docs/history.md`.
 
 ## Pitfalls
 
@@ -173,10 +171,10 @@ suggestions (0025); `0.11.5` ext env; `0.11.6` arrows; `0.12.0`
   Enter with the completion popup open accepts the completion, not sends; Esc
   closes the popup first. A 15 s notify showed only as the extra `tking` tray
   icon.
-- Open: A-QA3 timed-out shell shown as `✓ exit -1`. `clear_live` clears
-  by `drawn_layout` (never recompute from current state); Enter sends, Tab
-  accepts completion; phase footer keeps `bg N` before the status
-  (`is_bg_badge`).
+- `clear_live` clears by `drawn_layout` (never recompute from current
+  state); Enter sends, Tab accepts completion; phase footer keeps `bg N`
+  before the status (`is_bg_badge`); a shell timeout is `Err` content
+  `timed out after N ms` / `exit: -1`, drawn `✗ timed out after … · time`.
 - `post.ps1 -Text` (15 ms/char) drops pane chars: type char-by-char
   with sleeps (or short `.\a.exe`), Enter separately.
 

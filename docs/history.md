@@ -1588,3 +1588,27 @@ and the footer dropped `bg 1` (`106`), final answer and idle status clean
 `agent-0.3.2.zip` sha256
 `74fb60c4dd40f7a27a90f7033b96ab449a590144b62df9d1e68f9712a0f701d6`,
 `extensions/index.json` updated to 0.3.2. Next QA fix: A-QA3 (`v0.3.3`).
+
+Agent 0.3.3 — A-QA3 fix (2026-12-16, tking-agent `77324e8`, tag `v0.3.3`):
+a timed-out shell rendered as a success (`✓ exit -1 · 4.1s`).
+`PersistentShell::run` (`src/tools.rs`) now returns `Err` with the same
+content (`timed out after N ms` / `exit: -1` / output), so the model-facing
+text is unchanged; `src/render.rs` `tool_result_lines` renders a shell
+timeout error as `✗ timed out after N ms · <time>` and drops the injected
+`timed out after` / `exit:` lines from the preview. Tests
+`persistent_shell_timeout_recreates_the_shell` (expects `Err` with
+`exit: -1`) and `tool_result_lines_show_icon_time_diff_and_preview_limit`
+(timeout header/preview); `cargo test --workspace` 78 passed, `cargo fmt
+--all --check`, `cargo clippy --workspace --all-targets -- -D warnings`
+clean; reviewer approved (LOW-only findings). Real window (QA copy of
+`tking-gui 0.12.0`, temp profile, fixture on 8767, agent 0.3.3, standalone
+pane): `shell-timeout` (`ping -n 30` with `shell_timeout_ms: 4000`) showed
+`⠇ running shell… 3.3s · agent 0.3.3 · fixture/fixture-model-reloaded · exec`
+while running (`shots/113`), then `✗ timed out after 4000 ms · 4.1s` with
+the ping output preview and `… 1 more lines`; the model still received
+`RESULT: timed out after 4000 ms` / `exit: -1` (`shots/114`). CI run
+`49861250453` success, release run `49861257951` success:
+`agent-0.3.3.zip` sha256
+`d4b3edf3e4c3896e14a268d30be58b77356d5e74a65bae11837b84d828114a6d`,
+`extensions/index.json` updated to 0.3.3. Next: `0.4.0` `P1-6a` todo
+phases.
