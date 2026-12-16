@@ -31,6 +31,12 @@ the repository are the source of truth.
 
 - Research first (`research`, `codebase-research`, `compare-options`), then
   plan (`plan`), wait for approval, then execute (`execute`).
+- **One atomic item per session, then handoff.** Pick exactly one
+  independent item from the plan, implement and verify it, update
+  `docs/state.md` and `docs/history.md`, and commit/push. The next item
+  starts in a fresh session from `docs/state.md`; do not batch several
+  items into one session or carry context across items. A release bump,
+  tag and catalog update is its own atomic step at the end of a release.
 - Verify with `test` and check with `review` before `commit`/`pr`.
 
 ## Rules

@@ -13,6 +13,35 @@ P2 №11–15) и незакрытый раздел Verification из `docs/plan
 MCP/LSP глубже, профили моделей, хуки/команды, markdown/диффы в TUI).
 Каждый релиз — отдельный minor по правилу тегов; фиксы — patch.
 
+## Workflow — atomic items and handoff
+
+Each atomic item below is independent and is done in its own session:
+start from `docs/state.md`, read only the section for that item, implement,
+run unit tests and (where applicable) the real-window check, then update
+`docs/state.md` + `docs/history.md` and commit/push. The next item starts in
+a fresh session; no context carries over except the repository docs.
+Release bookkeeping (version bump, tag, release, `extensions/index.json`)
+is a separate atomic step after the last item of a release. If an item
+turns out to depend on another, record the dependency here instead of
+carrying state between sessions.
+
+Atomic items:
+
+- Phase 0: each QA checklist line is checked and recorded (one QA session
+  or split per line); every defect becomes its own atomic fix item.
+- 0.4.0: `P1-6a` todo phases; `P1-6b` plan chooser; `P1-10a` session
+  search; `P1-10b` `/fork`; `P1-9` tking integration.
+- 0.5.0: `P1-8a` task params (`provider`/`max_steps`); `P1-8b` background
+  subagents + `task_output`/`task_send`/`task_cancel`; `P1-8c` git
+  worktree isolation (`isolate`).
+- 0.6.0: `P2-11` `webfetch`; `P2-12a` MCP resources + reconnect;
+  `P2-12b` LSP `definition`/`references`/`hover`.
+- 0.7.0: `P2-13` model profiles; `P2-14a` hooks; `P2-14b` custom
+  commands; `P2-15a` code highlighting; `P2-15b` diff blocks; `P2-15c`
+  long-output collapsing.
+- Releases: `REL-0.4.0`, `REL-0.5.0`, `REL-0.6.0`, `REL-0.7.0` (bump,
+  tag, release, catalog) after the last item of each release.
+
 ## Current state (2026-12-16)
 
 - `tking-agent 0.3.0` (`v0.3.0`): план `agent-0.2.md` закрыт кодом —
@@ -81,7 +110,7 @@ patch-релиз агента, либо строка в Phase 1/2 с причи�
 
 ### Phase 1 — 0.4.0: план, сессии, интеграция с tking
 
-**P1-6. Todo с фазами и статусами** — `src/tools.rs`, `src/tui.rs`,
+**P1-6a. Todo с фазами и статусами** — `src/tools.rs`, `src/tui.rs`,
 `src/lib.rs`, `src/slash.rs`.
 `TodoItem` расширяется до `{ text, status: Pending|InProgress|Done }` с
 обратной совместимостью (`done: true` из старого JSONL читается как
@@ -92,19 +121,23 @@ patch-релиз агента, либо строка в Phase 1/2 с причи�
 список (если передан `phases` — заменяет целиком, как раньше).
 Тесты: чтение старого формата, группировка, текущий пункт в статусе.
 
-**P1-6. Plan-выбор** — `src/lib.rs`, `src/tui.rs`.
+**P1-6b. Plan-выбор** — `src/lib.rs`, `src/tui.rs`.
 После ответа в plan mode вместо двух вариантов — `Accept plan`,
 `Edit plan`, `Cancel`: `Edit plan` возвращает ввод с подсказкой, что
 дописать; `Cancel` остаётся в plan mode. Работает через `dialog.choose`
 и inline chooser. Тест: три исхода.
 
-**P1-10. Поиск и `/fork` сессий** — `src/session.rs`, `src/slash.rs`,
-`src/lib.rs`, `src/tui.rs`.
+**P1-10a. Поиск сессий** — `src/session.rs`, `src/slash.rs`, `src/lib.rs`,
+`src/tui.rs`.
 `/resume <query>` ищет по тексту сообщений и id (совпадение подсвечено в
-списке выбора); `/fork [id]` создаёт новую сессию с копией сообщений
-(текущей или указанной) и печатает новый id; текущая сессия остаётся
-нетронутой. Тесты: поиск находит по тексту, fork копирует префикс,
-старые сессии не меняются.
+списке выбора). Тесты: поиск находит по тексту, старые сессии не
+меняются.
+
+**P1-10b. `/fork` сессий** — `src/session.rs`, `src/slash.rs`,
+`src/lib.rs`, `src/tui.rs`.
+`/fork [id]` создаёт новую сессию с копией сообщений (текущей или
+указанной) и печатает новый id; текущая сессия остаётся нетронутой.
+Тесты: fork копирует префикс, старая сессия не меняется.
 
 **P1-9. Интеграция с tking** — `src/bridge.rs`, `src/slash.rs`,
 `src/lib.rs`.
@@ -120,16 +153,16 @@ patch-релиз агента, либо строка в Phase 1/2 с причи�
 `src/subagent.rs`, `src/tools.rs`, `src/lib.rs`, `src/config.rs`,
 `src/tui.rs`.
 
-- **Параметры `task`**: `prompt` (как сейчас), опциональные `provider`
-  (имя из конфига), `max_steps` (по умолчанию 8, максимум 32),
+- **Параметры `task` (`P1-8a`)**: `prompt` (как сейчас), опциональные
+  `provider` (имя из конфига), `max_steps` (по умолчанию 8, максимум 32),
   `background: bool`, `isolate: bool`.
-- **Фон**: фоновый субагент получает id и регистрируется в
+- **Фон (`P1-8b`)**: фоновый субагент получает id и регистрируется в
   `BackgroundTasks` (как `shell background`), его завершение приходит
   событием в `run_turn`; новые инструменты `task_output` (хвост/статус),
   `task_send` (сообщение в продолжаемый субагент), `task_cancel`
   (отмена). Статус показывает `agents N`.
-- **Изоляция (опционально)**: при `isolate: true` и git-корне — временный
-  worktree `%LOCALAPPDATA%\tking-agent\worktrees\<id>` на ветке
+- **Изоляция (`P1-8c`, опционально)**: при `isolate: true` и git-корне —
+  временный worktree `%LOCALAPPDATA%\tking-agent\worktrees\<id>` на ветке
   `tking-agent/<id>`; субагент работает там. По завершении печатается
   `git diff --stat` и имя ветки, worktree удаляется, ветка остаётся для
   ручного merge; при отмене/ошибке удаляются и worktree, и ветка.
@@ -150,7 +183,7 @@ HTML → текст/markdown-lite, обрезка вывода; permission `web`
 умолчанию `ask`). `web_search` не входит (см. Decisions 7). Тесты:
 парсинг HTML, отказ не-http схем, лимит размера.
 
-**P2-12. MCP resources и переподключение** — `src/mcp.rs`,
+**P2-12a. MCP resources и переподключение** — `src/mcp.rs`,
 `src/tools.rs`.
 Новые инструменты `mcp_list_resources { server }` и
 `mcp_read_resource { server, uri }` поверх JSON-RPC `resources/list` /
@@ -159,7 +192,7 @@ HTML → текст/markdown-lite, обрезка вывода; permission `web`
 Тесты: фейковый MCP-сервер (как в текущих тестах), повтор после
 обрыва.
 
-**P2-12. LSP глубже** — `src/lsp.rs`, `src/tools.rs`.
+**P2-12b. LSP глубже** — `src/lsp.rs`, `src/tools.rs`.
 `lsp_definition`, `lsp_references`, `lsp_hover` с параметрами
 `{ path, line, character }`, переиспользуют запуск сервера и
 `textDocument/...`; результат форматируется `path:line:col` + фрагмент.
@@ -174,23 +207,29 @@ HTML → текст/markdown-lite, обрезка вывода; permission `web`
 показывает профили; выбор провайдера по умолчанию сохраняется.
 Аддитивно: старые `providers` работают без `profiles`.
 
-**P2-14. Хуки и пользовательские команды** — `src/config.rs`,
-`src/lib.rs`, `src/slash.rs`, `src/tui.rs`.
+**P2-14a. Хуки** — `src/config.rs`, `src/lib.rs`.
 `hooks`: `pre_tool`/`post_tool` — shell-команда с `matcher` (имя
 инструмента), получает JSON входа в stdin/переменные, таймаут, ненулевой
-код `pre_tool` блокирует вызов с выводом как причиной. Пользовательские
-команды: `%APPDATA%\tking-agent\commands\<name>.md` с `$ARGUMENTS`,
-доступны как `/name ...`, участвуют в completion и `/help`.
-Тесты: pre-hook блокирует, post-hook получает результат, команда
-подставляет аргументы.
+код `pre_tool` блокирует вызов с выводом как причиной. Тесты: pre-hook
+блокирует, post-hook получает результат.
 
-**P2-15. Markdown, диффы, длинный вывод** — `src/render.rs`,
-`src/tui.rs`.
+**P2-14b. Пользовательские команды** — `src/slash.rs`, `src/tui.rs`.
+`%APPDATA%\tking-agent\commands\<name>.md` с `$ARGUMENTS`, доступны как
+`/name ...`, участвуют в completion и `/help`. Тест: команда подставляет
+аргументы.
+
+**P2-15a. Подсветка кода** — `src/render.rs`, `src/tui.rs`.
 Подсветка fenced-блоков (ключевые слова/строки/комментарии для
-распространённых языков, ANSI-цвета темы); для `edit`/`write` — diff-блок
-`+N -M` с зелёными/красными строками; длинный вывод инструмента
-сворачивается до N строк с `… N more lines (see tool output)`.
-Тесты: чистые функции на фиксированных входах, ширина с ANSI.
+распространённых языков, ANSI-цвета темы). Тесты: чистые функции на
+фиксированных входах, ширина с ANSI.
+
+**P2-15b. Diff-блоки** — `src/render.rs`, `src/tui.rs`.
+Для `edit`/`write` — diff-блок `+N -M` с зелёными/красными строками.
+Тесты: чистые функции на фиксированных входах.
+
+**P2-15c. Длинный вывод** — `src/render.rs`, `src/tui.rs`.
+Длинный вывод инструмента сворачивается до N строк с
+`… N more lines (see tool output)`. Тест: порог и счётчик строк.
 
 ### Релизы и документация
 
