@@ -2,8 +2,8 @@
 
 Date: 2026-12-16. Status: approved; Phase 0 QA done 2026-12-16, A-QA1–A-QA3
 shipped (`v0.3.1`–`v0.3.3`), P1-6a done (`tking-agent 5258168`), P1-6b done
-(`30422e5`), P1-10a done (`d0d5bd5`), P1-10b done (`3c0a649`), next `0.4.0`
-(`P1-9` tking integration).
+(`30422e5`), P1-10a done (`d0d5bd5`), P1-10b done (`3c0a649`), P1-9 done
+(`e365965`), next `REL-0.4.0` (bump, tag, release, catalog).
 Repos: `boeing240/tking-agent` (основной), `boeing240/tking` (интеграция и
 каталог). Источник пунктов: `docs/plans/agent-capabilities.md` (P1 №6–10,
 P2 №11–15) и незакрытый раздел Verification из `docs/plans/agent-0.2.md`.
@@ -46,7 +46,8 @@ Atomic items:
   `P1-6b` plan chooser (done 2026-12-16, `tking-agent 30422e5`);
   `P1-10a` session search (done 2026-12-16, `tking-agent d0d5bd5`);
   `P1-10b` `/fork` (done 2026-12-16, `tking-agent 3c0a649`); `P1-9`
-  tking integration.
+  tking integration (done 2026-12-16, `tking-agent e365965`); next
+  `REL-0.4.0`.
 - 0.5.0: `P1-8a` task params (`provider`/`max_steps`); `P1-8b` background
   subagents + `task_output`/`task_send`/`task_cancel`; `P1-8c` git
   worktree isolation (`isolate`); `P1-8d` opt-in auto-merge (`merge`).
@@ -211,13 +212,18 @@ TUI дополняет id сессий и для `/fork`. Тесты: копия
 пустой сессии; ревью CLEAR; evidence `docs/history.md`.
 
 **P1-9. Интеграция с tking** — `src/bridge.rs`, `src/slash.rs`,
-`src/lib.rs`.
-Обёртки моста `workspace_list/open/focus` и `pane_type` (permission
-`workspace` / `terminal.input`, уже в манифесте). Слэш-команды:
-`/open <path>` открывает файл/папку в tking через `workspace.open`
-(относительно `root`), `/panes` печатает `workspace.list`, `/focus <id>`
-переключает панель. Ошибки/нет моста — понятное сообщение в ленте.
-Тесты: разбор команд, вызовы моста на фейковом bridge.
+`src/lib.rs`. **Сделано 2026-12-16** (`tking-agent e365965`):
+`Bridge::workspace_list/open/focus` и `pane_type` проверяют permission
+(`workspace` / `terminal.input`) и требуют числовой `pane` в ответе;
+`Bridge::fake` — фейковый мост для тестов. `/open <path>` открывает
+папку или папку файла (кавычки снимаются, путь относительно `root`),
+`/panes` печатает `workspace.list` (`* id tab N title cwd`), `/focus <id>`
+переключает панель, `/type <text>` печатает в связанную панель без Enter;
+нет моста/ошибки — понятное сообщение. `Session::create` избегает id
+источника при форке пустой сессии (фикс флейка), тесты сессий чистят
+`sessions_dir`. Тесты: разбор команд, вызовы моста на фейковом bridge,
+форматирование `/panes`, ошибки без моста; ревью CLEAR; evidence
+`docs/history.md`.
 
 ### Phase 1 — 0.5.0: субагенты v2 (P1-8)
 

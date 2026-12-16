@@ -1694,3 +1694,30 @@ README and `/help` updated. Tests:
 blocked on path traversal in `Session::open` and `/fork` failing on an
 empty current session, both fixed and re-review CLEAR. Next: P1-9 tking
 integration.
+
+Agent 0.4.0 — P1-9 tking integration (2026-12-16, tking-agent `e365965`, no
+tag yet: next is REL-0.4.0): bridge wrappers `workspace_list`,
+`workspace_open(cwd)` -> pane, `workspace_focus(pane)` -> pane, and
+`pane_type(text)` -> pane in `src/bridge.rs`, each checking its permission
+(`workspace` / `terminal.input`) and requiring a numeric `pane` in the reply;
+`Bridge::fake` (cfg(test)) drives them from a channel loop. Slash commands
+`/open <path>` (resolves relative to `root`, trims surrounding quotes, opens a
+folder or a file's folder via `workspace.open`, prints
+`opened pane N at <dir>` / `... for <file>`), `/panes` (`format_panes` prints
+`* id  tab N  title  cwd` lines), `/focus <id>`, and `/type <text>` (types
+into the linked pane without Enter, giving the required `pane_type` wrapper a
+caller); missing bridge, bad path, bad pane id and usage errors print a clear
+`error:` line. `Session::create` now takes an avoided id so `/fork` of an
+empty current session after `/clear` always gets a new id in the same
+millisecond (flake seen by the reviewer), and session tests clean
+`sessions_dir`. README/help updated. Tests: parse cases,
+`workspace_and_pane_wrappers_call_the_bridge_methods`,
+`workspace_wrappers_reject_replies_without_a_pane`,
+`workspace_and_pane_wrappers_check_permissions`,
+`format_panes_lists_focused_and_other_panes`,
+`open_command_resolves_paths_relative_to_root`,
+`panes_and_focus_commands_call_the_bridge`,
+`type_command_types_into_the_linked_pane`,
+`tking_commands_report_a_missing_bridge`; `cargo test --workspace` 98
+passed (3 consecutive runs), fmt/clippy clean; reviewer approved (APPROVE,
+CLEAR after applying non-blocking fixes). Next: REL-0.4.0.
