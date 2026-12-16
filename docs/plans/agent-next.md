@@ -1,7 +1,8 @@
 # Agent — QA 0.2/0.3 и оставшийся бэклог (P1–P2)
 
 Date: 2026-12-16. Status: approved; Phase 0 QA done 2026-12-16, A-QA1–A-QA3
-shipped (`v0.3.1`–`v0.3.3`), next `0.4.0` (`P1-6a` todo phases).
+shipped (`v0.3.1`–`v0.3.3`), P1-6a done (`tking-agent 5258168`), next
+`0.4.0` (`P1-6b` plan chooser).
 Repos: `boeing240/tking-agent` (основной), `boeing240/tking` (интеграция и
 каталог). Источник пунктов: `docs/plans/agent-capabilities.md` (P1 №6–10,
 P2 №11–15) и незакрытый раздел Verification из `docs/plans/agent-0.2.md`.
@@ -40,7 +41,8 @@ Atomic items:
   (`v0.3.1`, done 2026-12-16), `A-QA2` `bg N` hidden by the phase footer
   (`v0.3.2`, done 2026-12-16), `A-QA3` timed-out shell shown as `✓ exit -1`
   (`v0.3.3`, done 2026-12-16).
-- 0.4.0: `P1-6a` todo phases; `P1-6b` plan chooser; `P1-10a` session
+- 0.4.0: `P1-6a` todo phases (done 2026-12-16, `tking-agent 5258168`);
+  `P1-6b` plan chooser; `P1-10a` session
   search; `P1-10b` `/fork`; `P1-9` tking integration.
 - 0.5.0: `P1-8a` task params (`provider`/`max_steps`); `P1-8b` background
   subagents + `task_output`/`task_send`/`task_cancel`; `P1-8c` git
@@ -162,7 +164,11 @@ evidence в `docs/history.md` (раздел «Agent 0.2/0.3 real-window QA»).
 ### Phase 1 — 0.4.0: план, сессии, интеграция с tking
 
 **P1-6a. Todo с фазами и статусами** — `src/tools.rs`, `src/tui.rs`,
-`src/lib.rs`, `src/slash.rs`.
+`src/lib.rs`, `src/slash.rs`. **Сделано 2026-12-16** (`tking-agent
+5258168`): `TodoStatus`/`TodoItem.phase`, legacy `done: true` → `Done`,
+`phases`/`items` заменяют список, `updates` патчит статусы по тексту,
+`render_todos`/`/todos` группируют по фазам, `todo_badge` в статусе
+(`todo 1/3: Plan · design`); evidence `docs/history.md`; 81 тест.
 `TodoItem` расширяется до `{ text, status: Pending|InProgress|Done }` с
 обратной совместимостью (`done: true` из старого JSONL читается как
 `Done`); `todo` принимает либо прежний `items`, либо

@@ -1612,3 +1612,28 @@ the ping output preview and `… 1 more lines`; the model still received
 `d4b3edf3e4c3896e14a268d30be58b77356d5e74a65bae11837b84d828114a6d`,
 `extensions/index.json` updated to 0.3.3. Next: `0.4.0` `P1-6a` todo
 phases.
+
+Agent 0.4.0 — P1-6a todo phases (2026-12-16, tking-agent `5258168`, no tag
+yet: release bookkeeping REL-0.4.0 comes after P1-9): `TodoItem` is now
+`{ text, status: TodoStatus, phase: Option<String> }` with `TodoStatus`
+`pending`/`in_progress`/`done` (snake_case); a private `TodoItemRaw` with
+`#[serde(from)]` reads legacy `done: true` as `Done` and `done: false` as
+`Pending`, and serializes only `status`/`phase`. `todo` tool
+(`src/tools.rs`): `phases: [{ name, items }]` or legacy `items` replace the
+whole list, `updates: [{ text, status }]` patches matching items in place
+(all-or-nothing: unknown text returns `unknown todo item: ...`, no
+mutation); items accept strings or `{ text, status?, done?, phase? }`.
+`render_todos` groups phased items under `## <phase>` with `  [ ]` /
+`  [~]` / `  [x]` lines and keeps unphased items flat; `/todos` prints it.
+`lib.rs` `todo_badge` builds `todo done/total: phase · current` (prefers
+`InProgress`, else first unfinished; phase 16 chars, item 24 chars) and
+`build_status_right` uses it; `system_prompt` documents the tool;
+`render.rs` call line shows `N phases · M items` / `update N`. README
+updated. Tests: `todo_phases_group_and_updates_patch_statuses`,
+`todo_items_read_the_legacy_done_format`,
+`todo_badge_shows_current_phase_and_unfinished_item`, plus a render case;
+`cargo test --workspace` 81 passed, `cargo fmt --all --check`,
+`cargo clippy --workspace --all-targets -- -D warnings` clean; reviewer
+approved (MEDIUM: removed undocumented status aliases and `done` from
+`updates`; LOW: tightened failed-update assertion). Next: P1-6b plan
+chooser.

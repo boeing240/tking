@@ -6,20 +6,18 @@
 
 ## Goal
 
-QA 0.2/0.3 verified; A-QA1–A-QA3 shipped (`v0.3.1`–`v0.3.3`); next
-P1-6a todo phases (`0.4.0`), then P1–P2 and Accessibility.
+QA 0.2/0.3 verified; A-QA1–A-QA3 shipped (`v0.3.1`–`v0.3.3`); P1-6a
+(`tking-agent 5258168`) done; next P1-6b plan chooser (`0.4.0`), then
+P1–P2 and Accessibility.
 
 ## Now
 
 - `0.12.0` (tag `v0.12.0`): bridge `dialog.choose` (`{title, message,
   options}` → `{"index": N|null}`, permission `dialogs`, `ListDialog`
-  Cancel/Choose); catalog at agent `0.3.3` (`v0.3.3`, A-QA3 fix).
-  Plan `agent-next.md`: Phase 0 done (`docs/history.md`).
-- QA 0.2/0.3 (2026-12-16): Phase 0 lines checked (caveats: `unknown
-  method` not reproduced; toast not captured); A-QA1–A-QA3 fixed in
-  0.3.1–0.3.3 (`drawn_layout` + Enter sends; `bg N` before the phase
-  status; shell timeout is `Err`, `✗ timed out after N ms · time`).
-- Next: P1-6a todo phases (`0.4.0`), then P1–P2, Accessibility (UI
+  Cancel/Choose); catalog at agent `0.3.3`.
+  Plan `agent-next.md`: Phase 0 done; P1-6a done (`tking-agent 5258168`,
+  evidence `docs/history.md`).
+- Next: P1-6b plan chooser (`0.4.0`), then P1–P2, Accessibility (UI
   Automation).
 - Live pitfalls: libghostty-vt GB9 only; Segoe UI Emoji has no flag
   glyph; ConPTY drops kitty APC/DCS before Win11 24H2 and keeps its own
@@ -177,6 +175,8 @@ Table: `docs/ROADMAP.md`; ADRs 0004–0026; evidence: `docs/history.md`.
   `timed out after N ms` / `exit: -1`, drawn `✗ timed out after … · time`.
 - `post.ps1 -Text` (15 ms/char) drops pane chars: type char-by-char
   with sleeps (or short `.\a.exe`), Enter separately.
+- Todo: legacy `done: true` → `Done`; `phases`/`items` replace, `updates`
+  patches by text; badge `todo done/total: phase · current`; not persisted.
 
 ### Process and verification
 
@@ -186,6 +186,6 @@ Table: `docs/ROADMAP.md`; ADRs 0004–0026; evidence: `docs/history.md`.
 - No foreground window here (`SendInput` fails with error 5): post `WM_*`
   messages; capture with `PrintWindow(hwnd, hdc, 2)`.
 - CI (GNU host + MinGW) cannot run locally: first run is a push. Assets are
-  immutable per tag: a changed build needs a new version and tag; check the
-  run before tagging. The repo is public: `releases/latest` and assets
-  download anonymously; 404 means no release.
+  immutable per tag: a changed build needs a new version and tag. Repo is
+  public: `releases/latest` and assets download anonymously; 404 means no
+  release.
