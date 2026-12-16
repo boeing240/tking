@@ -31,6 +31,13 @@ the repository are the source of truth.
 
 - Research first (`research`, `codebase-research`, `compare-options`), then
   plan (`plan`), wait for approval, then execute (`execute`).
+- **Subagents are part of the cycle, not optional.** Use `explore` to map
+  files and call sites before editing an unfamiliar area, a `general`/category
+  subagent for parallel or independent checks, and a reviewer before commit
+  on changes beyond a trivial fix. Do not do broad searches, multi-file
+  reviews or independent experiments in the main context when a subagent
+  can return the summary. One atomic item still owns the session; subagents
+  are its workers, not extra items.
 - **One atomic item per session, then handoff.** Pick exactly one
   independent item from the plan, implement and verify it, update
   `docs/state.md` and `docs/history.md`, and commit/push. The next item

@@ -25,6 +25,12 @@ is a separate atomic step after the last item of a release. If an item
 turns out to depend on another, record the dependency here instead of
 carrying state between sessions.
 
+Subagents are the workers inside one atomic session: `explore` maps the
+files before an edit, `general`/category subagents run independent checks,
+and a reviewer checks the diff before commit. They do not replace the
+one-item-per-session rule and never carry context between sessions.
+Each subagent result is folded into that item's evidence.
+
 Atomic items:
 
 - Phase 0: each QA checklist line is checked and recorded (one QA session
@@ -280,6 +286,8 @@ HTML → текст/markdown-lite, обрезка вывода; permission `web`
 - Реальное окно tking: Phase 0 целиком; после каждого релиза — ручной
   прогон новых сценариев (todo-фазы, `/open`, фоновый субагент,
   `webfetch`, LSP-переход, хук, diff-блок) с записью в `docs/history.md`.
+- Субагент `task` проверяется реальным вызовом в сессии (не только
+  unit-тестами): ответ субагента, отмена и событие завершения в ленте.
 - Релизы: CI success, тег, release, `SHA256SUMS`, `agent.exe --version`,
   `extensions/index.json` указывает на новый ассет.
 
