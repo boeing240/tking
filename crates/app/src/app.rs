@@ -1236,36 +1236,22 @@ impl State {
         };
         let pane = popup.pane;
         let query = popup.query.clone();
-        let mods = input::modifiers(self.mods);
-        if mods
-            & (tking_vt_sys::GHOSTTY_MODS_CTRL
-                | tking_vt_sys::GHOSTTY_MODS_ALT
-                | tking_vt_sys::GHOSTTY_MODS_SUPER)
-            != 0
-        {
-            return false;
-        }
-        let shift = mods & tking_vt_sys::GHOSTTY_MODS_SHIFT != 0;
         let key = input::pressed_code(event).map(input::ghostty_key);
-        match key {
-            Some(tking_core::GhosttyKey::Tab) if !shift => {
+        match suggest_action(input::modifiers(self.mods), key) {
+            Some(SuggestAction::Accept) => {
                 self.accept_suggestion();
                 true
             }
-            Some(tking_core::GhosttyKey::ArrowUp) => {
-                self.move_suggestion(-1);
+            Some(SuggestAction::Move(delta)) => {
+                self.move_suggestion(delta);
                 true
             }
-            Some(tking_core::GhosttyKey::ArrowDown) => {
-                self.move_suggestion(1);
-                true
-            }
-            Some(tking_core::GhosttyKey::Escape) => {
+            Some(SuggestAction::Dismiss) => {
                 self.suggest_dismissed = Some((pane, query));
                 self.clear_suggestions();
                 true
             }
-            _ => false,
+            None => false,
         }
     }
 
@@ -3837,6 +3823,34 @@ struct FindView {
     running: bool,
 }
 
+/// What a key press does to the open suggestion popup.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SuggestAction {
+    Accept,
+    Move(isize),
+    Dismiss,
+}
+
+/// Map a key press to a suggestion-popup action. Plain arrows are left to the
+/// shell so they keep browsing command history; Ctrl+arrows move the selection.
+fn suggest_action(
+    mods: tking_core::GhosttyMods,
+    key: Option<tking_core::GhosttyKey>,
+) -> Option<SuggestAction> {
+    if mods & (tking_vt_sys::GHOSTTY_MODS_ALT | tking_vt_sys::GHOSTTY_MODS_SUPER) != 0 {
+        return None;
+    }
+    let ctrl = mods & tking_vt_sys::GHOSTTY_MODS_CTRL != 0;
+    let shift = mods & tking_vt_sys::GHOSTTY_MODS_SHIFT != 0;
+    match key? {
+        tking_core::GhosttyKey::Tab if !ctrl && !shift => Some(SuggestAction::Accept),
+        tking_core::GhosttyKey::ArrowUp if ctrl && !shift => Some(SuggestAction::Move(-1)),
+        tking_core::GhosttyKey::ArrowDown if ctrl && !shift => Some(SuggestAction::Move(1)),
+        tking_core::GhosttyKey::Escape if !ctrl => Some(SuggestAction::Dismiss),
+        _ => None,
+    }
+}
+
 /// The suggestion popup's data for one frame, owned so the frame can borrow it.
 struct SuggestView {
     items: Vec<tking_core::Suggestion>,
@@ -4196,6 +4210,43 @@ mod tests {
         let spec = shell_command(&config);
         assert_eq!(spec.program, "pwsh");
         assert_eq!(spec.args, ["-NoLogo"]);
+    }
+
+    #[test]
+    fn plain_arrows_browse_history_while_the_popup_is_open() {
+        use tking_core::GhosttyKey;
+        use tking_vt_sys::{GHOSTTY_MODS_CTRL, GHOSTTY_MODS_SHIFT};
+
+        assert_eq!(suggest_action(0, Some(GhosttyKey::ArrowUp)), None);
+        assert_eq!(suggest_action(0, Some(GhosttyKey::ArrowDown)), None);
+        assert_eq!(
+            suggest_action(GHOSTTY_MODS_CTRL, Some(GhosttyKey::ArrowUp)),
+            Some(SuggestAction::Move(-1))
+        );
+        assert_eq!(
+            suggest_action(GHOSTTY_MODS_CTRL, Some(GhosttyKey::ArrowDown)),
+            Some(SuggestAction::Move(1))
+        );
+        // Ctrl+Shift+Arrow stays a window binding (jump to prompt).
+        assert_eq!(
+            suggest_action(
+                GHOSTTY_MODS_CTRL | GHOSTTY_MODS_SHIFT,
+                Some(GhosttyKey::ArrowUp)
+            ),
+            None
+        );
+        assert_eq!(
+            suggest_action(0, Some(GhosttyKey::Tab)),
+            Some(SuggestAction::Accept)
+        );
+        assert_eq!(
+            suggest_action(GHOSTTY_MODS_CTRL, Some(GhosttyKey::Tab)),
+            None
+        );
+        assert_eq!(
+            suggest_action(0, Some(GhosttyKey::Escape)),
+            Some(SuggestAction::Dismiss)
+        );
     }
 
     #[test]

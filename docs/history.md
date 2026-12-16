@@ -1367,3 +1367,16 @@ points at `v0.11.5`. Assets: `tking-0.11.5-x86_64-pc-windows-gnu.zip`
 `SHA256SUMS` (both OK); the zip holds `ghostty-vt.dll`,
 `LICENSE-libghostty-vt.txt`, `README.md`, `tking.exe` (subsystem 3, prints
 `tking 0.11.5`) and `tking-gui.exe` (subsystem 2).
+
+Suggestion popup swallowed history arrows (2026-12-16): with the popup
+open, ↑/↓ moved the suggestion selection and never reached PSReadLine, so
+command history could not be browsed while typing. Cause:
+`App::suggestion_key` in `crates/app/src/app.rs` captured bare ArrowUp and
+ArrowDown whenever `self.suggest` was open (which is any non-empty query
+with matches). Fix: the decision moved into the pure
+`suggest_action(mods, key)`; plain arrows return `None` and pass through to
+`session.key` (shell history), Ctrl+↑/↓ move the selection, Tab accepts,
+Esc dismisses; Ctrl+Shift+arrows and Ctrl+Tab still fall through to window
+bindings. Test `plain_arrows_browse_history_while_the_popup_is_open`. fmt,
+clippy for `tking-app`, `cargo test --workspace` green (with
+`TKING_SHELL_INTEGRATION` unset as before).

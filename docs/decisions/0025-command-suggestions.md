@@ -1,7 +1,7 @@
 # 0025 — Command suggestions at the terminal prompt
 
 Date: 2026-12-15
-Status: accepted (implemented in 0.11.4)
+Status: accepted (implemented in 0.11.4; key handling amended in 0.11.6)
 
 ## Context
 
@@ -38,8 +38,11 @@ characters and pastes the accepted text (bracketed paste when available).
 with pane, query, anchor and selected index). `refresh_suggestions()` runs
 at the start of `redraw()`, asks `input_text()`, takes up to 8 suggestions
 and preserves the selection for the same pane/query. With a popup open,
-↑/↓ move (wrapping), Tab accepts (replaces the line), Esc dismisses it for
-that pane/query, and Enter and other keys pass through to the shell.
+Ctrl+↑/↓ move (wrapping), Tab accepts (replaces the line), Esc dismisses it
+for that pane/query, and Enter, plain ↑/↓ and other keys pass through to the
+shell. Plain arrows stay with the shell so they keep browsing command
+history while the popup is visible (0.11.6; before that they moved the
+popup selection and history was unreachable until Esc).
 `CommandFinished` records the executed command in the terminal context and
 saves the store.
 

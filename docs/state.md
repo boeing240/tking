@@ -6,17 +6,17 @@
 
 ## Goal
 
-Next milestone from the ROADMAP backlog after `0.11.5`.
+Next milestone from the ROADMAP backlog after `0.11.6`.
 
 ## Now
 
+- `0.11.6` (tag `v0.11.6`) fixes plain ↑/↓ with the suggestion popup open:
+  arrows browse shell history, Ctrl+↑/↓ move the popup selection, Tab
+  accepts, Esc dismisses (ADR 0025 amended).
 - `0.11.5` (tag `v0.11.5`) fixes the agent hotkey failing silently when
   `tking-gui` inherits cmd's hidden environment entries (`=C:`, `=::`,
   `=ExitCode`): extension spawn env drops keys containing `=`.
-- `0.11.4` (tag `v0.11.4`) adds command suggestions (ADR 0025); fixed the
-  PowerShell blank row from `133;A`.
-- `0.11.3` fixed the extension-close hang (`CancelIoEx`); agent 0.1.5
-  fixes status strip, SSE UTF-8, `cmd` CP866 output, Esc cancel.
+- `0.11.4` (tag `v0.11.4`) adds command suggestions (ADR 0025).
 - Next: pick the next milestone from the backlog; on Windows that is
   Accessibility (UI Automation); macOS/Linux need another host.
 - Live pitfalls: libghostty-vt GB9 only; Segoe UI Emoji has no flag
@@ -26,10 +26,9 @@ Next milestone from the ROADMAP backlog after `0.11.5`.
 
 ## Milestones
 
-M0–M15 through `0.11.0`; `0.11.2` overlay panes (ADR 0024);
-`0.11.4` command suggestions (ADR 0025); `0.11.5` extension env fix.
-Table: `docs/ROADMAP.md`; decisions: ADR 0004–0025; evidence:
-`docs/history.md`.
+M0–M15 through `0.11.0`; `0.11.2` overlay panes (ADR 0024); `0.11.4`
+suggestions (ADR 0025); `0.11.5` ext env; `0.11.6` arrows. Table:
+`docs/ROADMAP.md`; ADRs 0004–0025; evidence: `docs/history.md`.
 
 ## Pitfalls
 
@@ -92,8 +91,9 @@ Table: `docs/ROADMAP.md`; decisions: ADR 0004–0025; evidence:
   hit-test; the bar is an overlay and never resizes the grid.
 - Suggestions: `Suggestions` stores counts/recent per context
   (`%APPDATA%\tking\suggestions`, atomic save); popup shows up to 8,
-  ↑/↓ wrap, Tab replaces input, Esc dismisses per pane/query, Enter passes
-  to shell. `input_text` reads from captured prompt start on prompt draw.
+  Ctrl+↑/↓ wrap, Tab replaces input, Esc dismisses per pane/query, Enter
+  and plain ↑/↓ pass to shell (history). `input_text` reads from captured
+  prompt start on prompt draw.
 
 ### Input and vt
 
