@@ -1672,3 +1672,25 @@ options. README/slash help updated. Tests:
 `chooser_highlights_search_matches`; `cargo test --workspace` 87 passed,
 fmt/clippy clean; reviewer initially blocked on a Unicode panic and other
 findings, all fixed and re-review approved (CLEAR). Next: P1-10b `/fork`.
+
+Agent 0.4.0 — P1-10b `/fork` (2026-12-16, tking-agent `3c0a649`, no tag yet:
+release bookkeeping REL-0.4.0 comes after P1-9): `/fork [id]` branches the
+current (no id) or named session into a new JSONL file with the same
+messages and switches to it; the source file is untouched. `Session::fork`
++ `Session::from_messages` (`src/session.rs`) copy via `rewrite`;
+`Session::new` uses `next_free_id` so a same-millisecond fork cannot collide
+with the source; `Session::open`/`exists` share `valid_id` (rejects empty,
+`/`, `\`, `:`, `..`) so `/fork ../outside` cannot escape the sessions dir.
+`/fork` on a fresh/empty current session creates an empty fork; explicit
+missing ids error. `SlashCommand::Fork` + `COMMANDS` entry + parse tests
+(`src/slash.rs`); `Agent::fork_session` returns the source id and
+`handle_slash` prints `forked <source> -> <new> (N messages)`; TUI
+completion lists session ids for `fork` like `resume` (`src/tui.rs`);
+README and `/help` updated. Tests:
+`fork_copies_messages_and_leaves_the_source_untouched`,
+`session_ids_skip_existing_files`,
+`fork_command_branches_current_or_named_session`, completion case;
+`cargo test --workspace` 90 passed, fmt/clippy clean; reviewer initially
+blocked on path traversal in `Session::open` and `/fork` failing on an
+empty current session, both fixed and re-review CLEAR. Next: P1-9 tking
+integration.

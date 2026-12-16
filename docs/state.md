@@ -7,8 +7,8 @@
 ## Goal
 
 QA 0.2/0.3 verified; A-QA1–A-QA3 shipped (`v0.3.1`–`v0.3.3`); P1-6a/b
-and P1-10a done (`tking-agent d0d5bd5`); next P1-10b `/fork` (`0.4.0`),
-then P1–P2 and Accessibility.
+and P1-10a/b done; next P1-9 tking integration (`0.4.0`), then P1–P2 and
+Accessibility.
 
 ## Now
 
@@ -16,8 +16,9 @@ then P1–P2 and Accessibility.
   options}` → `{"index": N|null}`, permission `dialogs`, `ListDialog`
   Cancel/Choose); catalog at agent `0.3.3`.
   Plan `agent-next.md`: Phase 0 done; P1-6a (`5258168`), P1-6b
-  (`30422e5`), P1-10a (`d0d5bd5`) done; evidence `docs/history.md`.
-- Next: P1-10b `/fork` (`0.4.0`), then P1–P2, Accessibility (UI
+  (`30422e5`), P1-10a (`d0d5bd5`), P1-10b (`3c0a649`) done; evidence
+  `docs/history.md`.
+- Next: P1-9 tking integration (`0.4.0`), then P1–P2, Accessibility (UI
   Automation).
 - Live pitfalls: libghostty-vt GB9; no flag emoji glyph; ConPTY drops kitty
   APC/DCS pre-24H2 and owns the screen buffer; PowerShell omits `133;A`.
@@ -177,7 +178,7 @@ Table: `docs/ROADMAP.md`; ADRs 0004–0026; evidence: `docs/history.md`.
 - Plan chooser: `Accept plan`/`Edit plan`/`Cancel`; Edit sets `Tui::input_hint`;
   Cancel/Esc keeps plan mode. Resume: exact id loads directly
   (`Session::exists`); query searches normalized text/id; highlights are char
-  ranges.
+  ranges; `/fork` copies messages to a new id (`valid_id` guards open).
 
 ### Process and verification
 

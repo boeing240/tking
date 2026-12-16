@@ -2,7 +2,8 @@
 
 Date: 2026-12-16. Status: approved; Phase 0 QA done 2026-12-16, A-QA1–A-QA3
 shipped (`v0.3.1`–`v0.3.3`), P1-6a done (`tking-agent 5258168`), P1-6b done
-(`30422e5`), P1-10a done (`d0d5bd5`), next `0.4.0` (`P1-10b` `/fork`).
+(`30422e5`), P1-10a done (`d0d5bd5`), P1-10b done (`3c0a649`), next `0.4.0`
+(`P1-9` tking integration).
 Repos: `boeing240/tking-agent` (основной), `boeing240/tking` (интеграция и
 каталог). Источник пунктов: `docs/plans/agent-capabilities.md` (P1 №6–10,
 P2 №11–15) и незакрытый раздел Verification из `docs/plans/agent-0.2.md`.
@@ -44,7 +45,8 @@ Atomic items:
 - 0.4.0: `P1-6a` todo phases (done 2026-12-16, `tking-agent 5258168`);
   `P1-6b` plan chooser (done 2026-12-16, `tking-agent 30422e5`);
   `P1-10a` session search (done 2026-12-16, `tking-agent d0d5bd5`);
-  search; `P1-10b` `/fork`; `P1-9` tking integration.
+  `P1-10b` `/fork` (done 2026-12-16, `tking-agent 3c0a649`); `P1-9`
+  tking integration.
 - 0.5.0: `P1-8a` task params (`provider`/`max_steps`); `P1-8b` background
   subagents + `task_output`/`task_send`/`task_cancel`; `P1-8c` git
   worktree isolation (`isolate`); `P1-8d` opt-in auto-merge (`merge`).
@@ -198,10 +200,15 @@ id грузится сразу (`Session::exists`). Тесты: поиск по 
 evidence `docs/history.md`.
 
 **P1-10b. `/fork` сессий** — `src/session.rs`, `src/slash.rs`,
-`src/lib.rs`, `src/tui.rs`.
-`/fork [id]` создаёт новую сессию с копией сообщений (текущей или
-указанной) и печатает новый id; текущая сессия остаётся нетронутой.
-Тесты: fork копирует префикс, старая сессия не меняется.
+`src/lib.rs`, `src/tui.rs`. **Сделано 2026-12-16** (`tking-agent 3c0a649`):
+`Session::fork`/`from_messages` копируют сообщения текущей или указанной
+сессии в новую и переключают на неё; исходный файл не меняется.
+`Session::new` берёт первый свободный id (`next_free_id`), `Session::open`
+валидирует id (`valid_id`, без обхода пути). Пустая текущая сессия даёт
+пустой форк; `/fork` без id и `/fork <id>` печатают `forked <src> -> <new>`;
+TUI дополняет id сессий и для `/fork`. Тесты: копия/неизменность
+источника, пропуск занятых id, отказ `../outside`, форк текущей/именованной/
+пустой сессии; ревью CLEAR; evidence `docs/history.md`.
 
 **P1-9. Интеграция с tking** — `src/bridge.rs`, `src/slash.rs`,
 `src/lib.rs`.
