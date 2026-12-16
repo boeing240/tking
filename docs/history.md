@@ -1780,3 +1780,48 @@ for plan mode; subagents do not receive `task*` tools. README updated. Tests:
 passed, fmt/clippy clean; reviewer first BLOCK (double truncation, cancel
 dropping pending events, send/cancel races), all fixed and re-review
 APPROVE/CLEAR. Next: P1-8c git worktree isolation.
+
+Agent 0.5.0 — P1-8c git worktree isolation (2026-12-16, tking-agent `f35d40c`, no
+tag yet: 0.5.0 is released at REL-0.5.0): `task isolate: true` resolves the git
+repository root (`git rev-parse --show-toplevel`; outside a repository the tool
+returns `isolate requires a git repository`), creates a temporary worktree
+`%LOCALAPPDATA%\tking-agent\worktrees\<id>` (fallback temp dir) on branch
+`tking-agent/<id>` at `HEAD`, and runs the subagent there. New `src/worktree.rs`
+(`Worktree::create/create_in/commit/detach/reattach`): `commit` stages all
+changes (`git add -A`), commits when dirty as `tking-agent`, and returns
+`git diff --stat <base>..HEAD`; `detach(keep_branch)` removes the worktree
+(`git worktree remove --force`, fallback `remove_dir_all` + `prune`) and
+optionally deletes the branch. Foreground `task`: on success the answer is
+followed by `branch tking-agent/<id> (merge with ...)` and the diff stat, the
+worktree is removed and the branch is kept for a manual `git merge`; on error
+or cancel the worktree and branch are removed. A failed commit keeps the
+worktree on disk and reports its path. Background `task`: `spawn_background`
+now takes `Option<Worktree>`; after each done turn it commits, appends the
+report to the subagent output (visible in the finished event and
+`task_output`), resets the subagent shell / kills its background shells and
+detaches keeping the branch; `task_send` re-attaches the same branch
+(`git worktree add <path> <branch>`); cancel/exit removes the worktree and
+keeps the branch if a turn already succeeded, otherwise deletes the branch;
+after an error with no successful turn the next follow-up creates a fresh
+worktree. `PersistentShell::set_root` and `Drop for BackgroundTasks` (kills
+leftover shell children) added. README updated. Tests:
+`create_fails_outside_a_git_repository`,
+`worktree_lifecycle_commits_branch_and_removes_directory`,
+`worktree_detach_without_keep_deletes_branch`,
+`worktree_reattach_restores_committed_files`,
+`worktree_commit_failure_keeps_worktree_attached`,
+`task_isolate_requires_a_git_repository`,
+`task_isolate_runs_in_worktree_and_keeps_branch` (subagent reads the committed
+file, not the dirty main tree; main tree untouched; branch kept; worktree
+list back to one), `task_isolate_error_removes_worktree_and_branch`,
+`background_isolated_task_reports_branch_and_keeps_main_tree`,
+`background_isolated_subagent_uses_worktree_and_reopens_branch_on_follow_up`,
+`cancelling_an_isolated_subagent_removes_worktree_and_branch`,
+`background_isolated_commit_failure_fails_turn_and_keeps_worktree`; `cargo test` 123
+passed, fmt/clippy clean; reviewer first BLOCK (background commit failure
+swallowed, commit before shell reset, detach leaked the worktree on a Windows
+lock, 400-char event tail truncated the branch name, foreground cancel race),
+all fixed (fail_worker keeps the worktree on commit failure, shell/background
+killed before commit, detach keeps `attached` on failure, branch line last,
+per-batch `abandoned` flag, tests for commit failure/foreground error/lib
+background+isolate) and re-review APPROVE/CLEAR. Next: P1-8d opt-in auto-merge.

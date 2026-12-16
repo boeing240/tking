@@ -4,8 +4,8 @@ Date: 2026-12-16. Status: approved; Phase 0 QA done 2026-12-16, A-QA1–A-QA3
 shipped (`v0.3.1`–`v0.3.3`), P1-6a done (`tking-agent 5258168`), P1-6b done
 (`30422e5`), P1-10a done (`d0d5bd5`), P1-10b done (`3c0a649`), P1-9 done
 (`e365965`), `REL-0.4.0` shipped (`18fe7d9`, tag `v0.4.0`), `P1-8a` done
-(`3e9e9ae`), `P1-8b` done (`tking-agent 3ea85ca`), next `P1-8c` worktree
-isolation.
+(`3e9e9ae`), `P1-8b` done (`tking-agent 3ea85ca`), `P1-8c` done
+(`tking-agent f35d40c`), next `P1-8d` opt-in auto-merge.
 Repos: `boeing240/tking-agent` (основной), `boeing240/tking` (интеграция и
 каталог). Источник пунктов: `docs/plans/agent-capabilities.md` (P1 №6–10,
 P2 №11–15) и незакрытый раздел Verification из `docs/plans/agent-0.2.md`.
@@ -53,7 +53,8 @@ Atomic items:
 - 0.5.0: `P1-8a` task params (`provider`/`max_steps`, done 2026-12-16,
   `tking-agent 3e9e9ae`); `P1-8b` background subagents +
   `task_output`/`task_send`/`task_cancel` (done 2026-12-16, `tking-agent
-  3ea85ca`); `P1-8c` git worktree isolation (`isolate`); `P1-8d` opt-in
+  3ea85ca`); `P1-8c` git worktree isolation (`isolate`, done 2026-12-16,
+  `tking-agent f35d40c`); `P1-8d` opt-in
   auto-merge (`merge`).
 - 0.6.0: `P2-11` `webfetch`; `P2-12a` MCP resources + reconnect;
   `P2-12b` LSP `definition`/`references`/`hover`.
@@ -75,7 +76,8 @@ Atomic items:
   (98 tests); catalog points at 0.4.0.
 - `tking-agent` после 0.4.0: `P1-8a` task params (`provider`/`max_steps`)
   done (`3e9e9ae`, 103 tests); `P1-8b` background subagents +
-  `task_output`/`task_send`/`task_cancel` done (`3ea85ca`, 111 tests).
+  `task_output`/`task_send`/`task_cancel` done (`3ea85ca`, 111 tests);
+  `P1-8c` git worktree isolation done (`f35d40c`, 123 tests).
 - `tking 0.12.0` (`v0.12.0`): мост `dialog.choose` (ADR 0026), каталог
   указывает на агента 0.4.0.
 - Сделано 2026-12-16: реальное оконное QA 0.2/0.3 — все строки Phase 0
@@ -275,11 +277,35 @@ TUI дополняет id сессий и для `/fork`. Тесты: копия
   `shell_honours_the_context_cancel_callback`,
   `background_task_spawns_agent_badge_and_drains_events`; 111 тестов,
   fmt/clippy clean, ревью APPROVE/CLEAR после исправления трёх блокеров.
-- **Изоляция (`P1-8c`, опционально)**: при `isolate: true` и git-корне —
-  временный worktree `%LOCALAPPDATA%\tking-agent\worktrees\<id>` на ветке
-  `tking-agent/<id>`; субагент работает там. По завершении печатается
-  `git diff --stat` и имя ветки, worktree удаляется, ветка остаётся для
-  ручного merge; при отмене/ошибке удаляются и worktree, и ветка.
+- **Изоляция (`P1-8c`, сделано 2026-12-16, `tking-agent f35d40c`):**
+  `task isolate: true` требует git-репозиторий (иначе ошибка
+  `isolate requires a git repository`) и создаёт worktree
+  `%LOCALAPPDATA%\tking-agent\worktrees\<id>` на ветке
+  `tking-agent/<id>` от `HEAD`; субагент работает там. После успешного
+  хода изменения коммитятся в ветку (`git add -A` + commit от
+  `tking-agent`), печатаются `git diff --stat` и имя ветки, worktree
+  удаляется, ветка остаётся для ручного `git merge`; при ошибке/отмене
+  удаляются и worktree, и ветка (ветка сохраняется, если ранее в этом же
+  фоновом субагенте уже был успешный ход). Фоновый изолированный
+  субагент коммитит и отцепляет worktree после каждого `done` (отчёт
+  дописывается в вывод и виден в событии/`task_output`), `task_send`
+  переподключает ту же ветку; после ошибки без успешного хода следующий
+  `task_send` создаёт новый worktree. `src/worktree.rs` (`Worktree::create`,
+  `commit`, `detach`, `reattach`), `PendingTask` в `lib.rs`,
+  `spawn_background(..., Option<Worktree>)` в `subagent.rs`,
+  `PersistentShell::set_root` и `Drop for BackgroundTasks` (гасит
+  оставшиеся shell-задачи) в `tools.rs`. Тесты: `create_fails_outside_a_git_repository`,
+  `worktree_lifecycle_commits_branch_and_removes_directory`,
+  `worktree_detach_without_keep_deletes_branch`,
+  `worktree_reattach_restores_committed_files`,
+  `task_isolate_requires_a_git_repository`,
+  `task_isolate_runs_in_worktree_and_keeps_branch`,
+  `background_isolated_subagent_uses_worktree_and_reopens_branch_on_follow_up`,
+  `cancelling_an_isolated_subagent_removes_worktree_and_branch`; 123 теста,
+  fmt/clippy clean; ревью first BLOCK (проглоченная ошибка commit в фоне,
+  commit до остановки shell, detach терял worktree при ошибке удаления,
+  хвост события обрезал ветку, гонка отмены в foreground), всё исправлено,
+  re-review APPROVE/CLEAR.
 - **Opt-in auto-merge (`P1-8d`)**: `task isolate: true, merge: true` —
   перед стартом проверить, что рабочее дерево основной папки чистое, и
   запомнить `HEAD`; после успешного субагента — `git merge --no-edit

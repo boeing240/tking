@@ -6,18 +6,17 @@
 
 ## Goal
 
-QA 0.2/0.3 verified; A-QA1–A-QA3 shipped (`v0.3.1`–`v0.3.3`); agent 0.4.0
-shipped (`v0.4.0`, `18fe7d9`); 0.5.0 P1-8a/8b done (`3e9e9ae`, `3ea85ca`);
-next P1-8c, then P2, Accessibility.
+Agent 0.5.0 in progress (P1-8a/8b/8c done); next P1-8d, then P2,
+Accessibility. tking 0.12.0 (`v0.12.0`), catalog agent 0.4.0.
 
 ## Now
 
 - `0.12.0` (tag `v0.12.0`): bridge `dialog.choose` (`{title, message,
   options}` → `{"index": N|null}`, permission `dialogs`, `ListDialog`
-  Cancel/Choose); catalog at agent `0.4.0`.
-  Plan `agent-next.md`: 0.4.0 shipped (`v0.4.0`, `18fe7d9`); 0.5.0 P1-8a
-  task params (`3e9e9ae`) and P1-8b background subagents (`3ea85ca`) done.
-- Next: 0.5.0 P1-8c git worktree isolation, then P1-8d, P2, Accessibility.
+  Cancel/Choose).
+- Plan `agent-next.md`: 0.4.0 shipped (`v0.4.0`, `18fe7d9`); 0.5.0 P1-8a
+  task params (`3e9e9ae`), P1-8b background subagents (`3ea85ca`), P1-8c
+  git worktree isolation (`f35d40c`) done; next P1-8d opt-in auto-merge.
 - Live pitfalls: libghostty-vt GB9; no flag emoji glyph; ConPTY drops kitty
   APC/DCS pre-24H2 and owns the screen buffer; PowerShell omits `133;A`.
 
