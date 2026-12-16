@@ -6,18 +6,16 @@
 
 ## Goal
 
-Next milestone: pick agent features to implement in tking-agent.
+Agent 0.2 shipped; next: real-window QA of the agent, then Accessibility.
 
 ## Now
 
-- Plan: `docs/plans/agent-0.2.md` (agent 0.2 context/shell/TUI,
-  tking 0.12 bridge `dialog.choose`), awaiting approval.
-- `0.11.6` (tag `v0.11.6`): plain ↑/↓ browse history with the suggestion
-  popup open; Ctrl+↑/↓ select, Tab accepts, Esc dismisses (ADR 0025).
-- `0.11.5` (tag `v0.11.5`): extension spawn env drops Windows hidden keys
-  (`=C:`, `=::`, `=ExitCode`) that broke the agent hotkey.
-- `0.11.4` (tag `v0.11.4`) adds command suggestions (ADR 0025).
-- Backlog after 0.11.6: Accessibility (UI Automation) on Windows.
+- `0.12.0`: bridge `dialog.choose` (`{title, message, options}` →
+  `{"index": N|null}`, permission `dialogs`, `ListDialog` Cancel/Choose);
+  catalog at agent `0.2.0` (tag `v0.2.0`). Plan: `docs/plans/agent-0.2.md`.
+- `0.11.6`: history arrows with suggestions (ADR 0025).
+- Next: visual QA of agent 0.2/0.3 in a real window; Accessibility (UI
+  Automation) on Windows.
 - Live pitfalls: libghostty-vt GB9 only; Segoe UI Emoji has no flag
   glyph; ConPTY drops kitty APC/DCS before Win11 24H2 and keeps its own
   screen buffer (`ResizePullScrollback` false); PowerShell omits `133;A`
@@ -25,9 +23,10 @@ Next milestone: pick agent features to implement in tking-agent.
 
 ## Milestones
 
-M0–M15 through `0.11.0`; `0.11.2` overlay panes (ADR 0024); `0.11.4`
-suggestions (ADR 0025); `0.11.5` ext env; `0.11.6` arrows. Table:
-`docs/ROADMAP.md`; ADRs 0004–0025; evidence: `docs/history.md`.
+M0–M15 through `0.11.0`; `0.11.2` overlays (0024); `0.11.4`
+suggestions (0025); `0.11.5` ext env; `0.11.6` arrows; `0.12.0`
+`dialog.choose` (0026). Table: `docs/ROADMAP.md`; ADRs 0004–0026;
+evidence: `docs/history.md`.
 
 ## Pitfalls
 
@@ -47,12 +46,14 @@ suggestions (ADR 0025); `0.11.5` ext env; `0.11.6` arrows. Table:
   `WINHTTP_OPTION_REDIRECT_POLICY_ALWAYS` for GitHub asset redirects;
   session/connect handles must outlive the request. `cargo build --release`
   builds libraries only; the window is `-p tking-app`.
-
 ### Dialogs
 
 - `crates/dialog` paints frameless GDI windows in the palette with a modal
   loop; `WS_EX_DLGMODALFRAME` adds a 3 px white border — keep it plain;
   state in `GWLP_USERDATA`, choice via `Rc<Cell<Option<usize>>>`.
+  `ListDialog` always has a button row (empty buttons become `Close`); Enter
+  returns the default button plus the selected row, Esc the cancel button —
+  `dialog.choose` uses `Cancel`/`Choose` so Enter and Esc differ.
 
 ### Panes, rendering, search
 
@@ -64,21 +65,18 @@ suggestions (ADR 0025); `0.11.5` ext env; `0.11.6` arrows. Table:
   `pane_at`/`scrollbar_hit` iterate in reverse; restore derives floating
   from the kind.
 - ConPTY keeps its own screen buffer: `spawn_surface` sets
-  `Session::set_resize_pull_scrollback(false)`, so growing the pane appends
-  blank rows instead of pulling scrollback rows ConPTY overwrites.
+  `Session::set_resize_pull_scrollback(false)` so growing appends blank rows.
 - `HashMap<PaneId, Surface>`: build frames from `iter_mut()` filtered by
   visible rects. Keys, wheel and a new selection go to the focused pane; a
   press focuses the pane under the pointer first. `close_surface` closes
   pane, then tab, then window; a live child asks via the close dialog, an
   exited one keeps its pane `(exited)`.
 - Glyph atlas is shared by panes and header: overflow clears and rebuilds
-  the frame or UVs go stale. Shelf heights round to 4 px, spaces are
-  zero-size; coordinates hold per generation.
+  the frame or UVs go stale; coordinates hold per generation.
 - Scenes paint base solids, base glyphs, then overlays (`begin_overlay` for
-  find bar/scrollbar).
-- `Search` lives on the UI thread; convert a `GhosttySelection` from
-  `SELECTED_MATCH`/`VIEWPORT_MATCHES` to viewport coordinates immediately.
-  `search_set` must not run under a render borrow.
+  find bar/scrollbar). `Search` lives on the UI thread; convert a
+  `GhosttySelection` from `SELECTED_MATCH`/`VIEWPORT_MATCHES` to viewport
+  coordinates immediately; `search_set` must not run under a render borrow.
 - Clipboard callbacks run inside `vt_write`: reply once, never call back
   into the terminal; `OpenClipboard` busy maps to `BUSY`. OSC 8 and URLs are
   untrusted: cap length, check `http`/`https`/`mailto`.
@@ -105,17 +103,16 @@ suggestions (ADR 0025); `0.11.5` ext env; `0.11.6` arrows. Table:
   style runs break there. A selection highlight must swap **resolved**
   colors; swapping `StyleColor` values does nothing when both are `None`.
 - `ghostty_tracked_grid_ref_snapshot(ref, out)` takes no terminal; a drag
-  anchor must be tracked (plain refs die on mutation).
-- IME is wired (`set_ime_allowed`, `Ime::Commit`) but no real CJK IME was
-  tested.
+  anchor must be tracked (plain refs die on mutation). IME is wired but no
+  real CJK IME was tested.
 
 ### Config and themes
 
 - Line order matters: `theme = X` replaces the theme at its line; later
-  color lines live in `ThemeOverrides` so a light/dark pair re-resolves.
-  `build.rs` generates the catalog from `crates/core/themes/*.conf`; user
-  themes in `%APPDATA%\tking\themes` win. The stat poll sits at the top of
-  `about_to_wait`; every branch must schedule `config_check_at`; the stamp
+  color lines live in `ThemeOverrides`. `build.rs` generates the catalog
+  from `crates/core/themes/*.conf`; user themes in
+  `%APPDATA%\tking\themes` win. The stat poll sits at the top of
+  `about_to_wait`; every branch schedules `config_check_at`; the stamp
   updates before a reload. A `global:` keybind may only name
   `toggle_quick_terminal`.
 
@@ -123,20 +120,19 @@ suggestions (ADR 0025); `0.11.5` ext env; `0.11.6` arrows. Table:
 
 - **`windows` stays 0.58**, `windows-sys` 0.60.x: 0.61+ needs
   `windows-link`/`dlltool` (missing here); wgpu is out (no D3D11 backend,
-  DX12 needs 0.62). See ADR 0008. `Session` is `!Send`: UI thread only; a
-  PTY reader thread forwards bytes via `EventLoopProxy`. Release builds
-  need `ghostty-vt.dll` next to `tking.exe` (`vt-sys` copies it);
-  `tking.exe` is console-subsystem CLI, `tking-gui.exe` window-subsystem.
+  DX12 needs 0.62, ADR 0008). `Session` is `!Send`: UI thread only; a PTY
+  reader thread forwards bytes via `EventLoopProxy`. Release builds need
+  `ghostty-vt.dll` next to `tking.exe` (`vt-sys` copies it); `tking.exe` is
+  console-subsystem CLI, `tking-gui.exe` window-subsystem.
 
 ### Shell integration
 
 - PowerShell 5.1 clears the screen (`ESC[2J`) on the first prompt after its
   marks and libghostty-vt drops that row; prompt rows live in
-  `Session::prompt_rows`.
-- Do not send `133;A`: libghostty-vt starts a fresh line on it, and
-  PowerShell prompt marks can arrive before PSReadLine's newline, adding a
-  blank row. `tking.ps1` sends `9;9`, `133;B`, `133;C`, `133;D`; the
-  prompt row is updated when the prompt is drawn.
+  `Session::prompt_rows`. Do not send `133;A`: libghostty-vt starts a fresh
+  line on it and prompt marks can arrive before PSReadLine's newline.
+  `tking.ps1` sends `9;9`, `133;B`, `133;C`, `133;D`; the prompt row is
+  updated when the prompt is drawn.
 - `Restricted` refuses `.ps1` in `%APPDATA%` (`-EncodedCommand` is base64
   UTF-16LE). PowerShell/cmd title the window with their exe path at
   startup; `tab_title` ignores that. A prompt row whose first cell is blank
@@ -151,37 +147,41 @@ suggestions (ADR 0025); `0.11.5` ext env; `0.11.6` arrows. Table:
   `TKING_BRIDGE` + `TKING_BRIDGE_TOKEN`; first request `hello {token, api}`;
   other methods check `known_method` + `allows`. `workspace.close` only
   closes panes opened via `workspace.open`; restored panes have
-  `linked: None`.
-- Fixture `examples/extensions/echo`: `TKING_ECHO_SCRIPT` (script mode),
-  `TKING_ECHO_LOG`; otherwise the `echo>` loop. PS 5.1
-  `Set-Content -Encoding UTF8` writes a BOM; `manifest.json` and
-  `index.json` must have none; `Config::parse` strips a BOM, JSON does not.
+  `linked: None`. `dialog.choose` is additive api 1 under `dialogs`.
+- Fixture `examples/extensions/echo`: `TKING_ECHO_SCRIPT`,
+  `TKING_ECHO_LOG`; PS 5.1 `Set-Content -Encoding UTF8` writes a BOM;
+  `manifest.json`/`index.json` must have none (`Config::parse` strips a
+  BOM, JSON does not).
 - Windows named pipes serialize I/O per file object: read and write on one
   thread or deadlock (the agent does). Closing a bridge pipe from the UI
   thread hung the window (`CloseHandle` waits on the reader's `ReadFile`):
   `Pipe::close` sets the flag and calls `CancelIoEx`; the handle closes in
   `Pipe::drop` (test `dropping_a_bridge_with_a_silent_client_does_not_block`).
-- Agent live region: `clear_live` moves up `1 + cursor_row` from
-  `live_layout`; during a turn `begin_turn`/`end_turn` pin the status row as
-  a footer below streamed text (`stream_col` + `footer_below`).
 - WinHTTP `WinHttpReadData` blocks until its buffer fills or the response
   ends: 4096 buffered a 3.6 s stream; 512 gives ~0.3 s batches. Decode
-  UTF-8 per full SSE line (`SseBuffer`); shell output whole (UTF-8, else
-  system OEM code page — `cmd` prints CP866).
+  UTF-8 per SSE line; shell output whole (UTF-8, else OEM CP — `cmd`
+  prints CP866).
 - Extension env: `std::env::vars_os()` on Windows can yield hidden
   per-drive entries (`=C:`, `=::`, `=ExitCode`); `environment_block`
   rejects keys with `=`, so `merge_env` drops them (shells inherit env;
   extension spawn failed silently).
+- Agent 0.2 persistent shell: `cmd /Q /D /V:ON /K "chcp 866>nul & prompt
+  __TK_PROMPT__"` with `CREATE_NO_WINDOW`; commands are written in CP866
+  (console CP 65001 pipe input is broken — every byte becomes U+FFFD);
+  wait for the first prompt before writing; output lines decode as UTF-8
+  else CP866. `cargo clippy` in CI (rust 1.100) is newer than local: run
+  the pushed check before tagging.
 - Esc/Ctrl+C latch in `cancel`; shell kills use `taskkill /F /T` or
   grandchildren hold pipes and reader joins hang. crossterm on Windows
   sends Press+Release; ignore `KeyEventKind::Release`. Agent permission is
   a modal `tking` window; keys queue until the turn ends. `ctrl+shift+a`
-  opens the agent; `TKING_AGENT_DEBUG` logs startup. git-bash mangles
-  `taskkill /IM`: use PowerShell `Stop-Process -Name tking -Force`.
+  opens the agent.
 
 ### Process and verification
 
 - `cargo fmt --check && … ; echo DONE` hides failures; run checks separately.
+  Local `cargo test -p tking-app` needs `TKING_SHELL_INTEGRATION=` unset
+  (this agent's shell runs inside tking).
 - No foreground window here (`SendInput` fails with error 5): post `WM_*`
   messages; mouse clicks drive header/dialogs, `WM_KEYDOWN` (VK_PACKET)
   plus `WM_CHAR` types into a pane; capture with `PrintWindow(hwnd, hdc, 2)`.

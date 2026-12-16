@@ -148,6 +148,31 @@ pub fn params_pane(params: &Value) -> Result<Option<PaneId>, String> {
     }
 }
 
+/// Parse `dialog.choose` params: optional title, a message and non-empty options.
+pub fn choose_params(params: &Value) -> Result<(String, String, Vec<String>), String> {
+    let title = params
+        .get("title")
+        .and_then(Value::as_str)
+        .unwrap_or("tking extension")
+        .to_owned();
+    let message = required_string(params, "message")?;
+    let items = params
+        .get("options")
+        .and_then(Value::as_array)
+        .ok_or_else(|| "`options` must be an array".to_owned())?;
+    let mut options = Vec::new();
+    for item in items {
+        let label = item
+            .as_str()
+            .ok_or_else(|| "`options` entries must be strings".to_owned())?;
+        options.push(label.to_owned());
+    }
+    if options.is_empty() {
+        return Err("`options` must not be empty".to_owned());
+    }
+    Ok((title, message, options))
+}
+
 /// The bytes `pane.keys` sends for a chord.
 pub fn key_bytes(chord: &str) -> Result<Vec<u8>, String> {
     let lower = chord.trim().to_ascii_lowercase();
@@ -528,6 +553,49 @@ mod tests {
         assert_eq!(key_bytes("left").unwrap(), b"\x1b[D");
         assert!(key_bytes("ctrl+1").is_err());
         assert!(key_bytes("f13").is_err());
+    }
+
+    #[test]
+    fn choose_params_require_a_message_and_options() {
+        let params = Value::Object(vec![
+            ("message".to_owned(), Value::String("Pick one".to_owned())),
+            (
+                "options".to_owned(),
+                Value::Array(vec![
+                    Value::String("Allow once".to_owned()),
+                    Value::String("Deny".to_owned()),
+                ]),
+            ),
+        ]);
+        let (title, message, options) = choose_params(&params).unwrap();
+        assert_eq!(title, "tking extension");
+        assert_eq!(message, "Pick one");
+        assert_eq!(options, vec!["Allow once".to_owned(), "Deny".to_owned()]);
+
+        let empty = Value::Object(vec![
+            ("message".to_owned(), Value::String("Pick".to_owned())),
+            ("options".to_owned(), Value::Array(Vec::new())),
+        ]);
+        assert_eq!(
+            choose_params(&empty).unwrap_err(),
+            "`options` must not be empty"
+        );
+        let missing = Value::Object(vec![(
+            "options".to_owned(),
+            Value::Array(vec![Value::String("A".to_owned())]),
+        )]);
+        assert_eq!(
+            choose_params(&missing).unwrap_err(),
+            "`message` must be a string"
+        );
+        let bad_item = Value::Object(vec![
+            ("message".to_owned(), Value::String("Pick".to_owned())),
+            ("options".to_owned(), Value::Array(vec![Value::Number(1.0)])),
+        ]);
+        assert_eq!(
+            choose_params(&bad_item).unwrap_err(),
+            "`options` entries must be strings"
+        );
     }
 
     #[test]

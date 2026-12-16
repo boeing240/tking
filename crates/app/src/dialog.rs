@@ -131,6 +131,29 @@ pub fn message(owner: isize, theme: &CoreTheme, title: &str, text: &str) {
         .show();
 }
 
+/// Let the user pick one of `options`; `None` when the dialog is cancelled.
+pub fn choose(
+    owner: isize,
+    theme: &CoreTheme,
+    title: &str,
+    message: &str,
+    options: &[String],
+) -> Option<usize> {
+    let palette = palette(theme);
+    let rows = options
+        .iter()
+        .map(|option| ListRow::new(option.clone(), "", ""))
+        .collect();
+    let result = ListDialog::new(title, message, rows, &palette)
+        .owner(owner)
+        .button("Cancel", Role::Secondary)
+        .button("Choose", Role::Primary)
+        .default_button(1)
+        .cancel_button(0)
+        .show();
+    (result.button == 1).then_some(result.row).flatten()
+}
+
 /// The extension manager list; button 0 Install, 1 Remove, 2 Update, 3 Close.
 pub fn extensions_manager(
     owner: isize,

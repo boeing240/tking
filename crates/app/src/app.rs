@@ -2173,6 +2173,7 @@ impl State {
             "workspace.close" => self.bridge_workspace_close(pane, &request.params),
             "dialog.confirm" => self.bridge_dialog_confirm(&request.params),
             "dialog.message" => self.bridge_dialog_message(&request.params),
+            "dialog.choose" => self.bridge_dialog_choose(&request.params),
             "notify" => self.bridge_notify(&request.params),
             _ => Err(format!("unknown method `{}`", request.method)),
         };
@@ -2548,6 +2549,17 @@ impl State {
         let message = bridge::required_string(params, "message")?;
         dialog::message(self.hwnd, &self.config.theme, title, &message);
         Ok(Value::Object(Vec::new()))
+    }
+
+    fn bridge_dialog_choose(&mut self, params: &Value) -> Result<Value, String> {
+        let (title, message, options) = bridge::choose_params(params)?;
+        let index = dialog::choose(self.hwnd, &self.config.theme, &title, &message, &options);
+        Ok(Value::Object(vec![(
+            "index".to_owned(),
+            index
+                .map(|index| Value::Number(index as f64))
+                .unwrap_or(Value::Null),
+        )]))
     }
 
     fn bridge_notify(&mut self, params: &Value) -> Result<Value, String> {

@@ -370,7 +370,9 @@ pub fn allows(method: &str, permissions: &[Permission]) -> bool {
         "workspace.list" | "workspace.open" | "workspace.focus" | "workspace.close" => {
             permissions.contains(&Permission::Workspace)
         }
-        "dialog.confirm" | "dialog.message" => permissions.contains(&Permission::Dialogs),
+        "dialog.confirm" | "dialog.message" | "dialog.choose" => {
+            permissions.contains(&Permission::Dialogs)
+        }
         "notify" => permissions.contains(&Permission::Notify),
         _ => false,
     }
@@ -392,6 +394,7 @@ pub fn known_method(method: &str) -> bool {
             | "workspace.close"
             | "dialog.confirm"
             | "dialog.message"
+            | "dialog.choose"
             | "notify"
     )
 }
@@ -760,7 +763,7 @@ mod tests {
             assert!(allows(method, &[Permission::Workspace]), "{method}");
             assert!(!allows(method, &[]), "{method}");
         }
-        for method in ["dialog.confirm", "dialog.message"] {
+        for method in ["dialog.confirm", "dialog.message", "dialog.choose"] {
             assert!(allows(method, &[Permission::Dialogs]), "{method}");
             assert!(!allows(method, &[]), "{method}");
         }

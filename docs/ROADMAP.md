@@ -21,6 +21,7 @@ Ordered milestones. Each one must leave the repository in a buildable state.
 | M14 | Desktop extras | done | Opacity/blur/background image, scrollbar, geometry persistence, session restore, quick terminal, auto-update, single instance (ADR 0022) |
 | M15 | Extensions and the agent | done | Native extension manifest/catalog/install/manager, host bridge with permissions, extension panes with keybinds and state restore, `tking extension` CLI; `extensions/index.json` catalog in tking and the `agent` extension in `tking-agent` (ADR 0023) |
 | M16 | Command suggestions | done | Prompt popup while typing with history + built-in commands, frequency ordering, context-aware store, Tab/↑/↓/Esc handling, and PowerShell prompt fixes (ADR 0025) |
+| M17 | Agent 0.2 + dialog.choose | done | tking-agent 0.2.0 (project instructions, project memory, model compaction, persistent shell, interactive TUI) and tking 0.12.0 bridge `dialog.choose` under `dialogs` (ADR 0026); catalog points at agent 0.2.0 |
 
 Milestone closures and their verification evidence are in
 [docs/history.md](history.md); the current position is in
