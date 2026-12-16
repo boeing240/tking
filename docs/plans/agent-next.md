@@ -1,6 +1,7 @@
 # Agent — QA 0.2/0.3 и оставшийся бэклог (P1–P2)
 
-Date: 2026-12-16. Status: proposed, awaiting approval.
+Date: 2026-12-16. Status: approved; Phase 0 QA done 2026-12-16, next
+A-QA1 (`v0.3.1`).
 Repos: `boeing240/tking-agent` (основной), `boeing240/tking` (интеграция и
 каталог). Источник пунктов: `docs/plans/agent-capabilities.md` (P1 №6–10,
 P2 №11–15) и незакрытый раздел Verification из `docs/plans/agent-0.2.md`.
@@ -35,6 +36,9 @@ Atomic items:
 
 - Phase 0: each QA checklist line is checked and recorded (one QA session
   or split per line); every defect becomes its own atomic fix item.
+  Done 2026-12-16; fix items: `A-QA1` completion overlay ghost rows
+  (`v0.3.1`), `A-QA2` `bg N` hidden by the phase footer (`v0.3.2`),
+  `A-QA3` timed-out shell shown as `✓ exit -1` (`v0.3.3`).
 - 0.4.0: `P1-6a` todo phases; `P1-6b` plan chooser; `P1-10a` session
   search; `P1-10b` `/fork`; `P1-9` tking integration.
 - 0.5.0: `P1-8a` task params (`provider`/`max_steps`); `P1-8b` background
@@ -57,7 +61,11 @@ Atomic items:
   inline fallback). 75 unit-тестов.
 - `tking 0.12.0` (`v0.12.0`): мост `dialog.choose` (ADR 0026), каталог
   указывает на агента 0.3.0.
-- Не сделано: реальное оконное QA 0.2/0.3; пункты P1 и P2 из
+- Сделано 2026-12-16: реальное оконное QA 0.2/0.3 — все строки Phase 0
+  проверены (две оговорки: `unknown method` не воспроизведён — fallback
+  проверен запуском без моста; тост не снят), evidence в `docs/history.md`;
+  найдены дефекты A-QA1–A-QA3 (открыты, каждый — отдельный patch-релиз).
+- Не сделано: фиксы A-QA1–A-QA3; пункты P1 и P2 из
   `agent-capabilities.md`.
 
 ## Decisions
@@ -117,6 +125,32 @@ Atomic items:
 
 Выход: evidence в `docs/history.md`; каждый дефект — либо отдельный
 patch-релиз агента, либо строка в Phase 1/2 с причиной.
+
+**Сделано 2026-12-16:** все строки проверены в реальном окне (2 оговорки:
+`unknown method` не воспроизведён, тост не снят)
+`tking-gui 0.12.0` с установленным агентом 0.3.0 и локальной SSE-фикстурой,
+evidence в `docs/history.md` (раздел «Agent 0.2/0.3 real-window QA»).
+Найдены три дефекта агента, каждый — отдельный атомарный patch-релиз:
+
+- **A-QA1 (0.3.1).** Completion overlay оставляет «призрачные» строки и
+  затирает вывод. `Tui::live_clear_sequence` двигает курсор на
+  `1 + overlay_rows + cursor_row`, где `overlay_rows()` считается по
+  ТЕКУЩЕМУ состоянию completion; когда список уменьшился или закрылся,
+  ранее нарисованные строки не стираются. `src/tui.rs`: `clear_live`,
+  `live_clear_sequence`, `overlay_rows`, `draw_live`; тест
+  `overlay_rows_extend_the_live_region_above_the_status`.
+- **A-QA2 (0.3.2).** `bg N` не виден, пока идёт фоновая задача: во время
+  хода `footer_line` печатает фазу и усекает правый статус по остатку
+  ширины (`thinking… 2.8s · agent 0.3.0 · fixture2/fixture-model-2 · exec`),
+  а `update_status` вызывается только после инструмента. `src/tui.rs`
+  `footer_line`, `src/lib.rs` `build_status_right`/`update_status`.
+- **A-QA3 (0.3.3).** Таймаут shell (`exit: -1`, `ToolOutcome::ok`) рисуется
+  как `✓ exit -1 · 4.1s` вместо ошибки. `src/render.rs`
+  `tool_result_lines`, ветка `name == "shell"`; тест
+  `tool_result_lines_show_icon_time_diff_and_preview_limit`.
+- Мелочь (можно вместе с A-QA1): Enter при открытом completion принимает
+  дополнение, а не отправляет (`/model` → `/model ` → `/model fixture`);
+  голый `/model` требует Esc перед Enter.
 
 ### Phase 1 — 0.4.0: план, сессии, интеграция с tking
 

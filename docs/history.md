@@ -1430,3 +1430,116 @@ release run `49807239804` success; `tking-0.12.0-x86_64-pc-windows-gnu.zip`
 `SHA256SUMS`. Local `cargo test -p tking-app` needs `TKING_SHELL_INTEGRATION`
 unset (the PowerShell integration test fails without it). Real-window QA of
 agent 0.2/0.3 (phases, markdown, chooser through `dialog.choose`) was not run.
+
+Agent 0.2/0.3 real-window QA (2026-12-16, plan `docs/plans/agent-next.md`
+Phase 0; artifacts in the temp dir `tking-agent-qa/`: `fixture.mjs`,
+`requests.jsonl`, `shots/01..78-*.png`, `post.ps1`/`shot.ps1`/`click.ps1`): the installed `tking-gui 0.12.0` (copied to `tking-qa.exe` with
+the mutex renamed so the user's window stayed untouched) ran the installed
+`agent 0.3.0` from a temp QA profile (`APPDATA`/`LOCALAPPDATA`/
+`TKING_AGENT_HOME` redirected, `TKING_AGENT_DEBUG` log) against a local
+Node SSE fixture (`/v1/chat/completions` on 127.0.0.1:8767, requests logged,
+per-prompt scripted replies, `qa-control.json` for compaction modes). Input
+was posted as `WM_KEYDOWN(VK_PACKET)`+`WM_CHAR` to the window, dialogs were
+driven by `WM_KEYDOWN` to their own `TkingListDialogWindow`/`TkingDialogWindow`
+handles, captures via `PrintWindow(hwnd, hdc, 2)`.
+
+Verified PASS:
+- `AGENTS.md` + `CLAUDE.md` (project root = pane cwd) both reached the
+  system prompt (markers present in the logged request), root is the pane
+  directory.
+- `/remember QA-NOTE-FRESH-123` wrote `memory/projects/<hash>/notes.md`
+  (`- QA-NOTE-FRESH-123`); `memory write` scope global wrote
+  `memory/qa-note.md`; `memory read` without scope in a project without
+  that note falls back to global; the system prompt carried `# Memory` with
+  `## project notes` and the global note summary.
+- Compaction on `context_window: 120`: after the 2nd/3rd turn the feed
+  printed `[compacted N earlier messages]`, the session JSONL began with a
+  system `Summary of earlier conversation: COMPACT-SUMMARY-OK…` row and kept
+  the recent tail; with `compact: slow` the footer showed
+  `compacting… 2.1s` and Esc printed `[compaction cancelled]` with the
+  turn continuing and no summary row; with `compact: empty` the summary was
+  built locally (`Summary of earlier conversation:\nsystem: … user: …`).
+- Persistent shell: `cd /d C:\Windows && cd` printed `C:\Windows` and the
+  next call's `cd` also printed `C:\Windows`; `set QA_VAR=hello` survived
+  to a later `echo %QA_VAR%` (`hello`); `ping -n 30` with
+  `shell_timeout_ms: 4000` printed `timed out after 4000 ms`, `exit: -1`
+  and the next call found `%QA_VAR%` unset (shell recreated).
+- Background task: `shell background:true` printed `started background task
+  1`, the turn ended, and ~5 s later the feed got
+  `[background task 1 finished: exited 0]` + `BG-DONE` and the turn resumed
+  to its final text.
+- Hot reload: editing `model` in `config.json` mid-session printed
+  `config reloaded` and the next request used the new model; broken JSON
+  printed `config reload failed: … key must be a string at line 1 column 3`
+  and the turn continued on the old model.
+- UI: phases and spinner with elapsed time (`⠧ thinking… 2.8s`,
+  `⠋ compacting… 2.1s`), markdown-lite in an answer (heading, bold, inline
+  code, list, fenced block), `PLAN` in the status after `/plan` (accent,
+  `plan mode on: read-only tools until the plan is accepted`), `write` in
+  plan mode refused with `plan mode is read-only; \`write\` is disabled until
+  the plan is accepted` and no file written; `/` completion list, `/rem`
+  filter, Tab accept.
+- `/model fixture` switched provider; `/model ` (Esc to close the
+  completion popup) opened the real tking `Model` `ListDialog`
+  (`* fixture …`, `fixture2 …`), Down+Enter switched to
+  `fixture2/fixture-model-2`; `/resume ` opened `Resume session` with two
+  sessions (time · messages · preview), Enter loaded
+  `resumed session 1797437576679 (3 messages)`.
+- `ask_user` with options opened the real `Question` dialog (Red/Green/Blue),
+  Down+Enter returned `Green`; `ask_user` without options showed
+  `Type a word:` in the prompt and returned the typed text; `todo` tool
+  rendered the checklist and the status right showed `todo 1/3: second task`;
+  `/todos` printed the list.
+- Permission chooser through `dialog.choose` (`permissions.shell = ask`):
+  real `Agent permission` dialog `Allow \`shell\`?\necho ASK-OK` with
+  `Allow once / Allow for session / Deny`; Enter (Allow once) ran the shell;
+  with `Allow for session` the next `shell` call ran without a dialog;
+  `Deny` on `write` returned `permission denied by user: \`write\`` and
+  wrote no file.
+- Plan chooser: a plan-mode answer without tool calls printed
+  `[plan mode] accept the plan to execute it` and opened the real
+  `Plan ready` dialog (`Execute the plan?`, `Execute plan` / `Keep planning`);
+  Down/Up moved the selection, Enter on `Execute plan` turned plan mode off
+  and sent `Proceed with the plan.` as the next turn.
+- Inline fallback chooser: `agent.exe` started in a plain terminal pane
+  (no `TKING_BRIDGE`, `pane: off (standalone)`) drew the inline chooser
+  (`Question` / `Pick a color` / `1. Red` with ▸, `2. Green`, `3. Blue`),
+  Down+Enter returned `ANSWER: Green`. The `unknown method` path itself was
+  not reproduced (it needs an older bridge); `Agent::choose` falls back to
+  `tui.choose` on any bridge error.
+- Esc cancels a hung turn: a 120 s silent reply showed the spinner, Esc
+  printed `[cancelled]` and returned the prompt.
+- Notification after 15 s: the tray overflow listed two `tking` icons
+  (user's `tking-gui` + `tking-qa`, the agent's `Notifier` adds its icon
+  only on `bridge.notify`) after 18.1 s / 16.5 s turns; the Windows toast
+  itself is not a top-level window here and could not be captured.
+  `should_notify` is pinned by `notify_only_after_a_long_turn_with_permission`.
+
+Defects found (to fix as separate patch items in tking-agent; no code
+changed in this QA session):
+- **A-QA1 completion overlay leaves ghost rows**: `Tui::live_clear_sequence`
+  moves up by `1 + overlay_rows + cursor_row` computed from the CURRENT
+  completion state (`overlay_rows()` = `items.len().min(COMPLETION_VISIBLE)`),
+  so when the list shrinks or closes the previously drawn rows are not
+  erased and later output is overwritten by them (visible after `/` → Tab →
+  Enter, after `/model`/`/resume`, and on every later repaint). Fix idea:
+  remember the number of overlay rows actually drawn and clear by that.
+  `src/tui.rs`: `clear_live`, `live_clear_sequence`, `overlay_rows`,
+  `draw_live`; test `overlay_rows_extend_the_live_region_above_the_status`.
+- **A-QA2 `bg N` never visible while a background task runs**:
+  `Agent::update_status` runs after a model response/tool call and at turn
+  end but never when a background task starts, and while a turn is running
+  `footer_line` prints the phase + `·` + the right status truncated to the
+  remaining width, which pushes `bg N` (and `pane`/`todo`) off the
+  line (`thinking… 2.8s · agent 0.3.0 · fixture2/fixture-model-2 · exec`).
+  Fix idea: refresh the status when a background task starts and keep the
+  `bg N` part before the long status when the phase is active.
+  `src/tui.rs` `footer_line`, `src/lib.rs` `build_status_right`.
+- **A-QA3 shell timeout renders as success**: a timed-out shell returns
+  `ToolOutcome::ok` with `exit: -1`, so `render::tool_result_lines` shows
+  `✓ exit -1 · 4.1s` in dim instead of an error (`✗ error`).
+  `src/render.rs` `tool_result_lines` (`name == "shell"` branch);
+  test `tool_result_lines_show_icon_time_diff_and_preview_limit`.
+- Minor UX note: with the completion popup open, Enter accepts the
+  completion instead of sending, so a bare `/model` needs Esc then Enter
+  (typing `/model` Enter yields `/model `, Enter again `/model fixture`).
