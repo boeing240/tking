@@ -39,3 +39,5 @@ the repository are the source of truth.
 - Do not edit or delete files that look like uncommitted user work without
   investigating first.
 - Platform code lives behind traits; `crates/core` must not import OS APIs.
+- Every fix gets a release tag: a hotfix bumps the patch (`vX.Y.Z+1`), a
+  feature bumps the minor (`vX.Y+1.0`); the tag sits on the release commit.
