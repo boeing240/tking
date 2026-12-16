@@ -10,16 +10,12 @@ Next milestone: pick agent features to implement in tking-agent.
 
 ## Now
 
-- Compared tking-agent 0.1.5 with senpi/omo; gaps and phased proposal
-  in `docs/plans/agent-capabilities.md` (P0: AGENTS.md, project memory,
-  LLM compaction, persistent shell + background wake, config hot reload).
-  Waiting for approval of scope.
-- `0.11.6` (tag `v0.11.6`) fixes plain ↑/↓ with the suggestion popup open:
-  arrows browse shell history, Ctrl+↑/↓ move the popup selection, Tab
-  accepts, Esc dismisses (ADR 0025 amended).
-- `0.11.5` (tag `v0.11.5`) fixes the agent hotkey failing silently when
-  `tking-gui` inherits cmd's hidden environment entries (`=C:`, `=::`,
-  `=ExitCode`): extension spawn env drops keys containing `=`.
+- Compared tking-agent 0.1.5 with senpi/omo; proposal in
+  `docs/plans/agent-capabilities.md`; waiting for scope approval.
+- `0.11.6` (tag `v0.11.6`): plain ↑/↓ browse history with the suggestion
+  popup open; Ctrl+↑/↓ select, Tab accepts, Esc dismisses (ADR 0025).
+- `0.11.5` (tag `v0.11.5`): extension spawn env drops Windows hidden keys
+  (`=C:`, `=::`, `=ExitCode`) that broke the agent hotkey.
 - `0.11.4` (tag `v0.11.4`) adds command suggestions (ADR 0025).
 - Next: pick the next milestone from the backlog; on Windows that is
   Accessibility (UI Automation); macOS/Linux need another host.
