@@ -2114,3 +2114,23 @@ tests pass, fmt/clippy clean; first review CHANGES REQUESTED (Rust
 lifetimes tokenized as strings), fixed; re-review APPROVE/WATCH (evidence
 `.omo/evidence/p2-15a-code-review.md`, checks `p2-15a-checks.log`). Next:
 P2-15b diff blocks.
+
+Agent 0.7.0 — P2-15b diff blocks (2026-12-17, tking-agent `03c2871`):
+`render::line_diff` trims the common leading/trailing lines of the edit's
+`old`/`new`; `render::diff_preview(name, args, theme)` builds ANSI-painted
+`- ` red (`theme.error`) lines for removed text and `+ ` green
+(`theme.string`, accent fallback) lines for added text — edit shows removed
+then added, write shows the written content lines — capped at
+`PREVIEW_LINES` (6) with `… N more lines` and truncated to `PREVIEW_CHARS`
+before painting. `render_outcome` now takes the `ToolCall` and prints the
+diff lines (`print_styled(..., None)`, keeping embedded ANSI) instead of
+the plain preview for non-error `edit`/`write`; the header stays
+`+N -M · time` (the counts still come from the tool outcome and can exceed
+the trimmed preview lines; write overwrites show only green lines).
+README updated. Tests:
+`diff_preview_marks_removed_lines_red_and_added_lines_green`,
+`diff_preview_trims_context_and_caps_the_preview` (context trimming, cap,
+empty old, identical texts, CRLF, invalid JSON, long-line truncation
+before painting); 184 tests pass, fmt/clippy clean; reviewer
+APPROVE/WATCH (evidence `.omo/evidence/p2-15b-code-review.md`, checks
+`p2-15b-checks.log`). Next: P2-15c long-output collapsing.

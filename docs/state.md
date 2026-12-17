@@ -10,8 +10,8 @@ Agent 0.7.0 in progress (`tking-agent`); tking 0.12.0 (`v0.12.0`).
 ## Now
 
 - Plan `agent-next.md`: 0.4.0–0.6.0 shipped (`v0.4.0`, `v0.5.0`, `v0.6.0`);
-  P2-13 `b0f1b25`; P2-14a `9d444a4`; P2-14b `925459f`; P2-15a `ae01799`; next
-  P2-15b diff blocks.
+  P2-13 `b0f1b25`; P2-14a `9d444a4`; P2-14b `925459f`; P2-15a `ae01799`;
+  P2-15b `03c2871`; next P2-15c long output.
 - Live pitfalls: libghostty-vt GB9; no flag emoji glyph; ConPTY drops kitty
   APC/DCS pre-24H2, owns screen buffer; PowerShell omits `133;A`.
 
