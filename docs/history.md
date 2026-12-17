@@ -2384,3 +2384,30 @@ clearing live, multi-step accumulation, distinct compact-model billing,
 switch-model keeps old costs, reload reprice, legacy serde; MEDIUM-2 deferred
 lib.rs split, MEDIUM-3 background notifications as role=user kept as known
 edge; LOW doc wording fixed).
+
+Agent 0.8.0 — T1 `shell_input`/`shell_signal` for the persistent shell
+(2026-12-17, tking-agent `5b2faee`, not yet released): `PersistentShell`
+state is `prompt: String` + `at_prompt: bool` instead of a `busy` flag;
+every command launched from the prompt sets a unique token via
+`prompt __TK_P_<pid>_<seq>__& ...`, `reconcile()` consumes the current token
+before input/signal (returning pending output; `run()` prepends it), and
+`wait_for_prompt()` waits for that token or 250 ms quiet. `shell_input
+{ text?, enter?, wait_ms? }` writes text + CRLF (empty text polls,
+`enter:false` sends a partial line) and returns `status: idle|running|exited
+(N)` + output; `shell_signal { signal }` (required) `interrupt` kills cmd's
+child tree (Toolhelp32; `Win32_System_Diagnostics_ToolHelp`) and keeps
+cwd/env when the prompt returns within 500 ms, else kill-tree; `kill` kills
+the tree; 0x03 is never written (on a pipe cmd drops the next line). `run()`
+re-arms a token when a command changes `prompt`; the reader keeps the tail of
+the last 4 MB (+256 KB slack); `clean_output` strips only
+`__TK_P_<digits>_<digits>__`. Registration: config Ask, system prompt,
+render, README, plan. Tests: 264 lib + 2 bin pass, fmt/clippy clean; new
+tests cover interactive `set /p`, busy guard, poll, `enter:false`,
+`__TK_PROMPT__` literal, exited/restart, interrupt child-kill vs builtin
+fallback, stale command between calls (input, interrupt, `run()` pending
+output), prompt-change recovery, missing signal, token stripping. Reviewer
+round 1: BLOCK (HIGH: stale prompt in buffer broke busy/interrupt with 0x03
+dropping the next cmd line); token rework; round 2: APPROVE (no blockers;
+MEDIUM fixes applied: run() pending output, shell_signal description,
+prompt-change re-arm, chunked reader drain; LOW: empty-token guard, start()
+token helper, render missing signal).

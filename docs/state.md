@@ -9,8 +9,8 @@ Agent 0.7.2 released; tking 0.12.0 released.
 
 ## Now
 
-- Plan `agent-0.8.md`: R1–S3, U1–U3 done (0.8.0 unreleased). Next: T1
-  `shell_input`/`shell_signal`.
+- Plan `agent-0.8.md`: R1–S3, U1–U3, T1 done (0.8.0 unreleased). Next: T2
+  `task {category}`.
 - Live pitfalls: libghostty-vt GB9; no flag emoji glyph.
 
 ## Milestones
@@ -42,8 +42,8 @@ ADRs 0004–0026, `ROADMAP.md`, `history.md`.
 
 ### Panes, rendering, search
 
-- A floating pane (ADR 0024) overlays its sibling: `SplitTree::rects` gives
-  the sibling the whole area, the floating pane its split side, sorted last;
+- A floating pane (ADR 0024): `SplitTree::rects` gives the sibling the
+  whole area, the floating pane its split side, sorted last;
   `PaneView.overlay` fills it opaquely with a 1 px separator; `pane_at`/
   `scrollbar_hit` iterate in reverse.
 - ConPTY keeps its own screen buffer: `spawn_surface` sets
@@ -59,8 +59,8 @@ ADRs 0004–0026, `ROADMAP.md`, `history.md`.
   `GhosttySelection` from `SELECTED_MATCH`/`VIEWPORT_MATCHES` to viewport
   coordinates immediately; `search_set` must not run under a render borrow.
 - Clipboard callbacks run inside `vt_write`: reply once, never call back
-  into the terminal; `OpenClipboard` busy → `BUSY`. OSC 8 and URLs are
-  untrusted: cap length, check `http`/`https`/`mailto`.
+  into the terminal; `OpenClipboard` busy → `BUSY`. OSC 8/URLs untrusted:
+  cap length, check `http`/`https`/`mailto`.
 - Paste: `ghostty_terminal_paste` refuses `\n`/`\r`/`\x1b[201~` outside
   bracketed paste; PSReadLine 2.0.0 has none, so trailing whitespace is
   trimmed and the rest asks `dialog::confirm_paste`. Failures go to dialogs.
@@ -96,8 +96,8 @@ ADRs 0004–0026, `ROADMAP.md`, `history.md`.
 - **`windows` stays 0.58**, `windows-sys` 0.60.x: 0.61+ needs
   `windows-link`/`dlltool` (missing here); wgpu is out (no D3D11 backend,
   DX12 needs 0.62, ADR 0008). `Session` is `!Send`: UI thread only; a PTY
-  reader thread forwards bytes via `EventLoopProxy`. Release builds need
-  `ghostty-vt.dll` next to `tking.exe`; `tking.exe` is a console-subsystem
+  reader thread forwards bytes via `EventLoopProxy`. Release needs
+  `ghostty-vt.dll` next to `tking.exe`; `tking.exe` is console-subsystem
   CLI, `tking-gui.exe` window-subsystem.
 
 ### Shell integration
@@ -130,11 +130,16 @@ ADRs 0004–0026, `ROADMAP.md`, `history.md`.
 - Extension env: `vars_os()` yields hidden per-drive entries (`=C:`, `=::`,
   `=ExitCode`); `environment_block` rejects `=` keys, so `merge_env` drops
   them (extension spawn failed silently).
-- Agent persistent shell: `cmd /Q /D /V:ON /K "chcp 866>nul & prompt
-  __TK_PROMPT__"` with `CREATE_NO_WINDOW`; write commands in CP866 (CP 65001
-  pipe input turns every byte into U+FFFD), wait for the first prompt; output
-  decodes as UTF-8 else CP866. `cargo clippy` in CI (rust 1.100) is newer
-  than local: run the pushed check before tagging.
+- Agent persistent shell: `cmd /Q /D /V:ON /K "chcp 866>nul"` with
+  `CREATE_NO_WINDOW`; write in CP866 (CP 65001 pipe input turns every byte
+  into U+FFFD); output decodes as UTF-8 else CP866. Each launched line sets
+  `prompt __TK_P_<pid>_<seq>__& ...`; `reconcile()` consumes a finished
+  command's token before input/signal. `shell_input` → `status:
+  idle|running|exited`; `shell_signal interrupt` kills cmd's child tree
+  (Toolhelp32) else kill-tree, `kill` kills tree; plain `shell` errors busy
+  while an interactive command lives; 0x03 on a pipe makes cmd drop the next
+  line. `cargo clippy` in CI (rust 1.100) is newer than local: run the
+  pushed check before tagging.
 - Esc/Ctrl+C latch in `cancel`; shell kills use `taskkill /F /T` or
   grandchildren hold pipes and reader joins hang. crossterm on Windows
   sends Press+Release; ignore `KeyEventKind::Release`. `ctrl+shift+a` opens
@@ -159,8 +164,8 @@ ADRs 0004–0026, `ROADMAP.md`, `history.md`.
 - Hooks: `cmd /S /C` via `raw_arg`; `tools::decode_output`, `kill_tree`.
   Commands: `commands\<name>.md` → `/name args`, `$ARGUMENTS`, names
   `[a-z0-9_-]`.
-- Todo: legacy `done: true` → `Done`; `phases`/`items` replace, `updates`
-  patches by text; badge `todo done/total: phase · current`; not persisted.
+- Todo: `done: true` → `Done`; `phases`/`items` replace, `updates` patch by
+  text; badge `todo done/total: phase · current`; not persisted.
 - Profiles: `default_provider` may name profile or provider (profile wins);
   `/model` saves it; compaction `compact_profile` → `smol` → current; task
   `profile` xor `provider`.
@@ -170,14 +175,14 @@ ADRs 0004–0026, `ROADMAP.md`, `history.md`.
   Cancel/Esc keeps plan mode. Resume: exact id loads directly
   (`Session::exists`); query searches normalized text/id; `/fork` copies
   messages.
-- `webfetch`: manual 5-hop redirect loop re-checks each URL (DNS resolved,
-  local/private IPs refused unless `allow_local`); permission `web`;
-  HTML→markdown-lite in `src/web.rs`.
+- `webfetch`: 5-hop redirect loop re-checks each URL (DNS; local/private IPs
+  refused unless `allow_local`); permission `web`; HTML→markdown-lite in
+  `src/web.rs`.
 - MCP/LSP: `mcp_list_resources`/`mcp_read_resource` (16k cap; blob → size;
-  transport error restarts server once, re-lists, retries);
-  `lsp_definition`/`lsp_references`/`lsp_hover` take 1-based
-  `{path,line,character}` → `path:line:col: snippet`; `mcp`/`lsp`
-  permissions apply; read-only, hidden from subagents.
+  transport error restarts server once and retries); `lsp_definition`/
+  `lsp_references`/`lsp_hover` take 1-based `{path,line,character}` →
+  `path:line:col: snippet`; `mcp`/`lsp` permissions; read-only, hidden from
+  subagents.
 
 ### Process and verification
 
