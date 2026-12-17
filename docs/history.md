@@ -1954,3 +1954,30 @@ when the marker exists. Tests: `lists_and_calls_tools_over_stdio`,
 `subagent_specs_exclude_agent_only_and_resource_tools`; 156 tests pass,
 fmt/clippy clean; reviewer APPROVE/CLEAR (evidence
 `.omo/evidence/p2-12a-code-review.md`). Next: P2-12b LSP.
+
+Agent 0.6.0 — P2-12b LSP definition/references/hover (2026-12-17,
+tking-agent `11e066a`): `src/lsp.rs` — `LspManager::open_document` extracts
+the shared server lookup, spawn and `didOpen`/`didChange` sync; new
+`definition`, `references` (`includeDeclaration: true`) and `hover` call
+`textDocument/definition`, `textDocument/references` and
+`textDocument/hover`. Tool args `{ path, line, character }` are 1-based;
+`lsp_position` converts to 0-based LSP positions and rejects 0. Location /
+LocationLink results format as `path:line:col: <trimmed source line>`
+(relative path, URI decoded from `file:///`, snippet capped at 120 chars,
+max 50 entries + `… N more`); hover contents (string, MarkupContent,
+MarkedString[]) joined and capped at 16 000 chars; empty results print `no
+definition found` / `no references found` / `no hover information`.
+Tools `lsp_definition`, `lsp_references`, `lsp_hover` added to
+`tools::specs`, dispatched in `Agent::execute_call` (missing-argument and
+1-based validation errors), rendered in `render.rs` as
+`path:line:character`, read-only for plan mode, default `allow` with the
+`lsp` permission key (or exact tool name) overriding (also wired for
+`lsp_diagnostics`), excluded from subagent specs and dispatch. Fixture
+`tests/fixtures/lsp_server.ps1` answers `definition` (null on line 9),
+`references` (two locations) and `hover` (markdown). Tests:
+`converts_one_based_positions_to_lsp_positions`,
+`formats_locations_and_hover_contents`,
+`definition_references_and_hover_use_the_fixture_server`,
+`lsp_symbol_tools_are_dispatched_and_validate_positions`; 160 tests pass,
+fmt/clippy clean; reviewer APPROVE/CLEAR (evidence
+`.omo/evidence/p2-12b-code-review.md`). Next: REL-0.6.0.

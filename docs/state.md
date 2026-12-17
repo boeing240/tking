@@ -1,35 +1,32 @@
 # State
 
-> Current position; the only file read at session start. Evidence lives in
-> `docs/history.md`, read by offset. Keep this under 10 KB. Last updated:
-> 2026-12-16
+> Current position; read at session start. Evidence: `docs/history.md`
+> (by offset). Keep under 10 KB. Last updated: 2026-12-17
 
 ## Goal
 
-Agent 0.6.0 in progress: P2-12a MCP resources/reconnect done
-(`tking-agent 7e95b76`); next P2-12b LSP, REL-0.6.0, 0.7.0,
-Accessibility. tking 0.12.0 (`v0.12.0`).
+Agent 0.6.0: P2-11, P2-12a, P2-12b done (`tking-agent 11e066a`);
+next REL-0.6.0, 0.7.0, Accessibility. tking 0.12.0 (`v0.12.0`).
 
 ## Now
 
-- Plan `agent-next.md`: 0.4.0 shipped (`v0.4.0`, `18fe7d9`); 0.5.0
-  P1-8a–8d done and REL-0.5.0 shipped (`da1a8c5`, tag `v0.5.0`, catalog
-  0.5.0); 0.6.0 P2-12a MCP resources + reconnect done (`7e95b76`); next
-  P2-12b LSP.
+- Plan `agent-next.md`: 0.4.0 (`v0.4.0`, `18fe7d9`), 0.5.0 (`da1a8c5`, tag
+  `v0.5.0`) shipped; 0.6.0 P2-11/P2-12a/P2-12b done (`11e066a`); next
+  REL-0.6.0.
 - Live pitfalls: libghostty-vt GB9; no flag emoji glyph; ConPTY drops kitty
   APC/DCS pre-24H2 and owns the screen buffer; PowerShell omits `133;A`.
 
 ## Milestones
 
 Through `0.12.0` (ADR 0026); agent `0.5.0` (`v0.3.1`–`v0.5.0`).
-`docs/ROADMAP.md`; ADRs 0004–0026; evidence: `docs/history.md`.
+ADRs 0004–0026, `docs/ROADMAP.md`, `docs/history.md`.
 
 ## Pitfalls
 
 ### Window and desktop
 
-- A frameless winit window answers `HTCLIENT` everywhere: the app owns
-  drag, resize (5 px band) and double-click maximize; DWM shadow needs
+- Frameless winit window answers `HTCLIENT` everywhere: app owns drag,
+  resize (5 px band), double-click maximize; DWM shadow needs
   `DwmExtendFrameIntoClientArea` 1 px. `Ui::header_layout`/`HeaderLayout::hit`
   are header geometry/hit-test.
 - `winit` caches `VISIBLE`: toggle the quick window via
@@ -42,11 +39,10 @@ Through `0.12.0` (ADR 0026); agent `0.5.0` (`v0.3.1`–`v0.5.0`).
   builds libraries only; the window is `-p tking-app`.
 ### Dialogs
 
-- `crates/dialog` paints frameless GDI windows in the palette with a modal
-  loop; `WS_EX_DLGMODALFRAME` adds a 3 px white border — keep it plain.
-  `ListDialog` always has a button row (empty becomes `Close`); Enter picks
-  the default button, Esc the cancel one (`dialog.choose` uses
-  `Cancel`/`Choose`).
+- `crates/dialog`: frameless GDI windows in the palette, modal loop;
+  `WS_EX_DLGMODALFRAME` adds a 3 px white border — keep it plain.
+  `ListDialog` has a button row (empty → `Close`); Enter = default, Esc =
+  cancel (`dialog.choose` uses `Cancel`/`Choose`).
 
 ### Panes, rendering, search
 
@@ -58,7 +54,7 @@ Through `0.12.0` (ADR 0026); agent `0.5.0` (`v0.3.1`–`v0.5.0`).
   `Session::set_resize_pull_scrollback(false)` so growing appends blank rows.
 - `HashMap<PaneId, Surface>`: build frames from `iter_mut()` filtered by
   visible rects. Keys/wheel/selection go to the focused pane; press focuses it
-  first. `close_surface` closes pane, tab, window; a live child asks via the
+  first. `close_surface` closes pane, tab, window; a live child asks the
   close dialog, an exited one keeps its pane `(exited)`.
 - Glyph atlas is shared by panes and header: overflow clears and rebuilds
   the frame or UVs go stale; coordinates hold per generation.
@@ -97,10 +93,9 @@ Through `0.12.0` (ADR 0026); agent `0.5.0` (`v0.3.1`–`v0.5.0`).
 
 - Line order matters: `theme = X` replaces the theme at its line; later
   color lines live in `ThemeOverrides`. `build.rs` generates the catalog
-  from `crates/core/themes/*.conf`; user themes in
-  `%APPDATA%\tking\themes` win. Every `about_to_wait` branch schedules
-  `config_check_at`, stamp updated before a reload. A `global:` keybind may
-  only name `toggle_quick_terminal`.
+  from `crates/core/themes/*.conf`; `%APPDATA%\tking\themes` wins. Every
+  `about_to_wait` branch schedules `config_check_at`, stamp updated before a
+  reload. A `global:` keybind may only name `toggle_quick_terminal`.
 
 ### Build and dependencies
 
@@ -154,13 +149,12 @@ Through `0.12.0` (ADR 0026); agent `0.5.0` (`v0.3.1`–`v0.5.0`).
 
 ### Agent
 
-- QA installed `tking-gui` as a copy with mutex renamed
-  (`Local\boeing240-tking` → `…tkinG`), else it only activates the user's window.
+- QA runs `tking-gui` as a copy with mutex renamed
+  (`Local\boeing240-tking` → `…tkinG`), else it activates the user's window.
 - Type with `WM_KEYDOWN(VK_PACKET)`+`WM_CHAR`; drive a dialog through its own
   `TkingListDialogWindow`/`TkingDialogWindow` handle (`-Hwnd` on `post.ps1`).
-  Enter with the completion popup open accepts the completion, not sends; Esc
-  closes the popup first. A 15 s notify showed only as the extra `tking` tray
-  icon.
+  Enter with the completion popup open accepts it, not sends; Esc closes the
+  popup first. A 15 s notify showed only as the extra `tking` tray icon.
 - `clear_live` clears by `drawn_layout`; Enter sends, Tab accepts
   completion; phase footer keeps `bg N` before status (`is_bg_badge`); a
   shell timeout is `Err` `timed out after N ms` / `exit: -1`, drawn
@@ -176,9 +170,11 @@ Through `0.12.0` (ADR 0026); agent `0.5.0` (`v0.3.1`–`v0.5.0`).
 - `webfetch`: WinHTTP redirects off, manual 5-hop loop re-checks each URL
   (DNS resolved, local/private IPs refused unless `allow_local`); permission
   `web`; HTML→markdown-lite in `src/web.rs`.
-- MCP: `mcp_list_resources`/`mcp_read_resource` (16k cap; blob → size);
-  transport errors restart the server once, re-list tools, retry; `mcp` key
-  applies; read-only, hidden from subagents.
+- MCP/LSP: `mcp_list_resources`/`mcp_read_resource` (16k cap; blob → size;
+  transport errors restart the server once, re-list tools, retry);
+  `lsp_definition`/`lsp_references`/`lsp_hover` take 1-based
+  `{path,line,character}`, print `path:line:col: snippet`; `mcp`/`lsp`
+  permission keys apply; read-only, hidden from subagents.
 
 ### Process and verification
 
@@ -188,5 +184,5 @@ Through `0.12.0` (ADR 0026); agent `0.5.0` (`v0.3.1`–`v0.5.0`).
 - No foreground window here (`SendInput` fails with error 5): post `WM_*`
   messages; capture with `PrintWindow(hwnd, hdc, 2)`.
 - CI (GNU+MinGW) can't run locally: first run is a push. Assets immutable per
-  tag: changed build needs a new tag. Public repo: anonymous downloads; 404 =
-  no release.
+  tag (changed build → new tag). Public repo: anonymous downloads; 404 = no
+  release.
