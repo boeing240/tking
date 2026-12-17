@@ -2093,3 +2093,24 @@ fmt/clippy clean; reviewer APPROVE/WATCH, its MEDIUM (whitespace stems
 uninvokable, duplicate names) and case-insensitivity/error-color LOW fixed
 after review (evidence `.omo/evidence/p2-14b-code-review.md`, checks
 `p2-14b-checks.log`). Next: P2-15a code highlighting.
+
+Agent 0.7.0 — P2-15a code highlighting (2026-12-17, tking-agent `ae01799`):
+`MarkdownLite` remembers the fence info string (first word, lowercased) in
+`code_lang`; `render.rs` adds `CodeLang` (Rust, Js/Ts, Python, Shell,
+C-like/Java/Go/JSON), keyword tables per language and `highlight_code(line,
+lang, theme)` coloring comments (`//`, `/* */`, `#`), strings (escapes,
+backticks for Js/Shell), numbers and keywords; untagged or unknown fences
+stay dim as before. Rust `'` is only a char literal (`'x'`, `'\n'`,
+`'\''`) via `char_literal_end` — lifetimes stay plain and comments after
+them survive. `Theme` gains `keyword`/`string`/`number` from
+`TKING_THEME_ANSI_5`/`2`/`6` with the accent fallback (tking already passes
+all 16 ANSI colors); plain code text uses `fg` falling back to `dim`.
+README updated. Tests:
+`highlight_code_colors_keywords_strings_comments_and_numbers`,
+`highlight_code_does_not_treat_rust_lifetimes_as_strings`,
+`markdown_highlights_fenced_code_by_language` (incl. `ts title=demo`),
+`parses_hex_colors_and_builds_theme` (ANSI_5/2/6 + accent fallbacks); 182
+tests pass, fmt/clippy clean; first review CHANGES REQUESTED (Rust
+lifetimes tokenized as strings), fixed; re-review APPROVE/WATCH (evidence
+`.omo/evidence/p2-15a-code-review.md`, checks `p2-15a-checks.log`). Next:
+P2-15b diff blocks.
