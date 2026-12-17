@@ -9,7 +9,8 @@ shipped (`v0.3.1`–`v0.3.3`), P1-6a done (`tking-agent 5258168`), P1-6b done
 shipped (`tking-agent da1a8c5`, tag `v0.5.0`, catalog 0.5.0); `P2-11`
 `webfetch` done (`tking-agent a9b0348`); `P2-12a` MCP resources +
 reconnect done (`tking-agent 7e95b76`); `P2-12b` LSP done (`tking-agent
-11e066a`); next `REL-0.6.0`.
+11e066a`); `REL-0.6.0` shipped (`tking-agent 3e98e9c`, tag `v0.6.0`,
+catalog 0.6.0); next `P2-13` model profiles (0.7.0).
 Repos: `boeing240/tking-agent` (основной), `boeing240/tking` (интеграция и
 каталог). Источник пунктов: `docs/plans/agent-capabilities.md` (P1 №6–10,
 P2 №11–15) и незакрытый раздел Verification из `docs/plans/agent-0.2.md`.
@@ -64,13 +65,15 @@ Atomic items:
 - 0.6.0: `P2-11` `webfetch` (done 2026-12-16, `tking-agent a9b0348`);
   `P2-12a` MCP resources + reconnect (done 2026-12-17, `tking-agent
   7e95b76`); `P2-12b` LSP `definition`/`references`/`hover` (done
-  2026-12-17, `tking-agent 11e066a`).
+  2026-12-17, `tking-agent 11e066a`); `REL-0.6.0` shipped (`tking-agent
+  3e98e9c`, tag `v0.6.0`).
 - 0.7.0: `P2-13` model profiles; `P2-14a` hooks; `P2-14b` custom
   commands; `P2-15a` code highlighting; `P2-15b` diff blocks; `P2-15c`
   long-output collapsing.
 - Releases: `REL-0.4.0` done (`18fe7d9`, tag `v0.4.0`); `REL-0.5.0` done
-  (`tking-agent da1a8c5`, tag `v0.5.0`); `REL-0.6.0`, `REL-0.7.0` (bump,
-  tag, release, catalog) after the last item of each release.
+  (`tking-agent da1a8c5`, tag `v0.5.0`); `REL-0.6.0` done (`tking-agent
+  3e98e9c`, tag `v0.6.0`); `REL-0.7.0` (bump, tag, release, catalog) after
+  the last item of 0.7.0.
 
 ## Current state (2026-12-16)
 
@@ -85,18 +88,17 @@ Atomic items:
   (`provider`/`max_steps`), P1-8b background subagents +
   `task_output`/`task_send`/`task_cancel`, P1-8c git worktree isolation,
   P1-8d opt-in auto-merge (134 tests).
-- `tking-agent 0.6.0` (in progress): P2-11 `webfetch` done (`a9b0348`);
-  P2-12a MCP resources + reconnect done (`7e95b76`); P2-12b LSP
-  `definition`/`references`/`hover` done (`11e066a`, 160 tests); version
-  still 0.5.0 until REL-0.6.0.
+- `tking-agent 0.6.0` (`v0.6.0`, `3e98e9c`): P2-11 `webfetch` (`a9b0348`);
+  P2-12a MCP resources + reconnect (`7e95b76`); P2-12b LSP
+  `definition`/`references`/`hover` (`11e066a`); 160 tests.
 - `tking 0.12.0` (`v0.12.0`): мост `dialog.choose` (ADR 0026), каталог
-  указывает на агента 0.5.0.
+  указывает на агента 0.6.0.
 - Сделано 2026-12-16: реальное оконное QA 0.2/0.3 — все строки Phase 0
   проверены (две оговорки: `unknown method` не воспроизведён — fallback
   проверен запуском без моста; тост не снят), evidence в `docs/history.md`;
   найдены дефекты A-QA1–A-QA3 (каждый — отдельный patch-релиз). A-QA1
   исправлен в 0.3.1, A-QA2 — в 0.3.2, A-QA3 — в 0.3.3 (78 unit-тестов).
-- Не сделано: REL-0.6.0 и 0.7.0.
+- Не сделано: 0.7.0 (P2-13–P2-15c).
 
 ## Decisions
 

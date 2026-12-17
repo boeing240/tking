@@ -5,14 +5,13 @@
 
 ## Goal
 
-Agent 0.6.0: P2-11, P2-12a, P2-12b done (`tking-agent 11e066a`);
-next REL-0.6.0, 0.7.0, Accessibility. tking 0.12.0 (`v0.12.0`).
+Agent 0.6.0 shipped (`tking-agent 3e98e9c`, tag `v0.6.0`, catalog 0.6.0);
+next 0.7.0 (P2-13), Accessibility. tking 0.12.0 (`v0.12.0`).
 
 ## Now
 
 - Plan `agent-next.md`: 0.4.0 (`v0.4.0`, `18fe7d9`), 0.5.0 (`da1a8c5`, tag
-  `v0.5.0`) shipped; 0.6.0 P2-11/P2-12a/P2-12b done (`11e066a`); next
-  REL-0.6.0.
+  `v0.5.0`), 0.6.0 (`3e98e9c`, tag `v0.6.0`) shipped; next P2-13.
 - Live pitfalls: libghostty-vt GB9; no flag emoji glyph; ConPTY drops kitty
   APC/DCS pre-24H2, owns screen buffer; PowerShell omits `133;A`.
 

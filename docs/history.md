@@ -1981,3 +1981,15 @@ Tools `lsp_definition`, `lsp_references`, `lsp_hover` added to
 `lsp_symbol_tools_are_dispatched_and_validate_positions`; 160 tests pass,
 fmt/clippy clean; reviewer APPROVE/CLEAR (evidence
 `.omo/evidence/p2-12b-code-review.md`). Next: REL-0.6.0.
+
+REL-0.6.0 (2026-12-17, tking-agent `3e98e9c`, tag `v0.6.0`): version bumped
+0.5.0 -> 0.6.0 in `Cargo.toml`, `Cargo.lock`, `manifest.json` (README already
+documented P2-11/P2-12a/P2-12b); `cargo fmt --all --check` and `cargo clippy
+--workspace --all-targets -- -D warnings` clean, `cargo test --workspace`
+160 passed; CI run 49993092476 and release run 49993096571 success; release
+assets `agent-0.6.0.zip` and `SHA256SUMS` (CRLF; strip `\r` before
+`sha256sum -c`); downloaded zip sha256
+`f204577c0d3399f18e7fb9a350adfb2bba136c0341e2ec13616b2ad28d048b5a` matches
+`SHA256SUMS`, extracted `agent.exe --version` prints `agent 0.6.0` and
+`manifest.json` has version 0.6.0; `extensions/index.json` in tking points at
+0.6.0 (`min_tking` 0.11.0, same sha256). Next: P2-13 model profiles (0.7.0).
