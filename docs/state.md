@@ -9,13 +9,10 @@ Agent 0.7.2 released; tking 0.12.0 released.
 
 ## Now
 
-- Agent 0.7.2: retries/idle watchdog, shell-pane restore fix; 0.7.1:
-  BOM-tolerant `config.json`.
-- Plan `agent-0.8.md` in progress: R1+R2+S1+S2+S3+U1 done (0.8.0
-  unreleased; S1 metadata, S2 `/sessions` picker, S3 CLI flags, U1 transcript
-  pager + `Ctrl+F`). Next: U2 bracketed paste.
-- Live pitfalls: libghostty-vt GB9; no flag emoji glyph; ConPTY drops kitty
-  APC/DCS pre-24H2, owns screen buffer; PowerShell omits `133;A`.
+- Agent 0.7.2 released.
+- Plan `agent-0.8.md`: R1–S3, U1, U2 done (0.8.0 unreleased). Next: U3
+  `/compact` + live `$cost`.
+- Live pitfalls: libghostty-vt GB9; no flag emoji glyph.
 
 ## Milestones
 
@@ -40,10 +37,9 @@ ADRs 0004–0026, `ROADMAP.md`, `history.md`.
   builds libraries only; the window is `-p tking-app`.
 ### Dialogs
 
-- `crates/dialog`: frameless GDI windows in the palette, modal loop;
-  `WS_EX_DLGMODALFRAME` adds a 3 px white border — keep it plain.
-  `ListDialog` has a button row (empty → `Close`); Enter = default, Esc =
-  cancel (`dialog.choose` uses `Cancel`/`Choose`).
+- `crates/dialog`: frameless GDI windows, modal loop; `WS_EX_DLGMODALFRAME`
+  adds a 3 px white border. `ListDialog` button row (empty → `Close`);
+  Enter = default, Esc = cancel (`dialog.choose`: `Cancel`/`Choose`).
 
 ### Panes, rendering, search
 
@@ -73,8 +69,7 @@ ADRs 0004–0026, `ROADMAP.md`, `history.md`.
   bar is an overlay and never resizes the grid.
 - Suggestions: counts/recent per context (`%APPDATA%\tking\suggestions`);
   popup up to 8, Ctrl+↑/↓ wrap, Tab replaces input, Esc dismisses per
-  pane/query, Enter and plain ↑/↓ pass to the shell. `input_text` reads from
-  the captured prompt start.
+  pane/query, Enter and plain ↑/↓ pass to the shell.
 
 ### Input and vt
 
@@ -108,10 +103,10 @@ ADRs 0004–0026, `ROADMAP.md`, `history.md`.
 
 ### Shell integration
 
-- PowerShell 5.1 clears the screen (`ESC[2J`) on its first prompt after the
-  marks and libghostty-vt drops that row; prompt rows live in
-  `Session::prompt_rows`. Do not send `133;A` (fresh line; marks arrive
-  before PSReadLine's newline). `tking.ps1` sends `9;9`, `133;B/C/D`.
+- PowerShell 5.1 clears the screen (`ESC[2J`) on its first prompt after
+  marks and libghostty-vt drops that row; rows live in
+  `Session::prompt_rows`. Don't send `133;A` (marks arrive before
+  PSReadLine's newline). `tking.ps1` sends `9;9`, `133;B/C/D`.
 - `Restricted` refuses `.ps1` in `%APPDATA%` (`-EncodedCommand` is base64
   UTF-16LE). PowerShell/cmd title the window with their exe path at
   startup; `tab_title` ignores that. A prompt row starting with a blank cell
@@ -127,16 +122,15 @@ ADRs 0004–0026, `ROADMAP.md`, `history.md`.
   other methods check `known_method` + `allows`. `workspace.close` closes
   only panes opened via `workspace.open` (restored: `linked: None`).
   `dialog.choose` is additive api 1 under `dialogs`.
-- Windows named pipes serialize I/O per file object: read and write on one
-  thread or deadlock. Closing a bridge pipe from the UI thread hung the
-  window (`CloseHandle` waits on the reader's `ReadFile`): `Pipe::close` sets
-  the flag, calls `CancelIoEx`, closes in `Pipe::drop`.
-- WinHTTP `WinHttpReadData` blocks until its buffer fills or the response
-  ends: 512 gives ~0.3 s batches. Decode UTF-8 per SSE line; shell output
-  whole (UTF-8, else OEM CP — `cmd` prints CP866).
+- Named pipes serialize I/O per file object: read/write on one thread or
+  deadlock. `Pipe::close` sets the flag, calls `CancelIoEx`, closes in
+  `Pipe::drop` (`CloseHandle` waits on the reader's `ReadFile`).
+- `WinHttpReadData` blocks until its buffer fills or the response ends:
+  512 gives ~0.3 s batches. Decode UTF-8 per SSE line; shell output whole
+  (UTF-8, else OEM CP — `cmd` prints CP866).
 - Extension env: `vars_os()` yields hidden per-drive entries (`=C:`, `=::`,
-  `=ExitCode`); `environment_block` rejects keys with `=`, so `merge_env`
-  drops them (extension spawn failed silently).
+  `=ExitCode`); `environment_block` rejects `=` keys, so `merge_env` drops
+  them (extension spawn failed silently).
 - Agent persistent shell: `cmd /Q /D /V:ON /K "chcp 866>nul & prompt
   __TK_PROMPT__"` with `CREATE_NO_WINDOW`; write commands in CP866 (CP 65001
   pipe input turns every byte into U+FFFD), wait for the first prompt; output
@@ -146,16 +140,21 @@ ADRs 0004–0026, `ROADMAP.md`, `history.md`.
   grandchildren hold pipes and reader joins hang. crossterm on Windows
   sends Press+Release; ignore `KeyEventKind::Release`. `ctrl+shift+a` opens
   the agent. crossterm reports the layout char for Ctrl+letter (Russian
-  layout: Ctrl+F=`Char('а')`); `tui::ctrl_letter` maps ЙЦУКЕН to QWERTY.
+  layout: Ctrl+F=`Char('а')`); `tui::ctrl_letter` maps ЙЦУКЕН to QWERTY. Windows crossterm has no
+  `Event::Paste`: ConPTY sends a paste as a key burst (newline = `Enter +
+  CONTROL`); `tui::key_input` segments ≥2 text keys (25 ms idle) into a
+  paste, a lone `Enter+CONTROL` is a pasted newline; `collect_paste`
+  merges 120 ms before the inline/>500/block `[paste #N]` + Send/Cancel
+  rule; choosers ignore pasted bursts and Enter for 120 ms.
 
 ### Agent
 
-- QA runs `tking-gui` as a copy with mutex renamed
-  (`Local\boeing240-tking` → `…tkinG`), else it activates the user's window.
+- QA: copy `tking-gui` with mutex renamed (`Local\boeing240-tking` →
+  `…tkinG`), else it activates the user's window.
 - Type with `WM_KEYDOWN(VK_PACKET)`+`WM_CHAR`; drive a dialog through its own
   `TkingListDialogWindow`/`TkingDialogWindow` handle (`-Hwnd` on `post.ps1`).
   Enter with the completion popup open accepts it, not sends; Esc closes the
-  popup first. A 15 s notify showed only as the extra `tking` tray icon.
+  popup first.
 - `clear_live` clears by `drawn_layout`; Enter sends, Tab accepts
   completion; phase footer keeps `bg N` before status (`is_bg_badge`); shell
   timeout is `Err` `timed out after N ms`, drawn `✗ timed out … · time`.
@@ -170,15 +169,15 @@ ADRs 0004–0026, `ROADMAP.md`, `history.md`.
 - Plan chooser: `Accept`/`Edit`/`Cancel`; Edit sets `Tui::input_hint`;
   Cancel/Esc keeps plan mode. Resume: exact id loads directly
   (`Session::exists`); query searches normalized text/id; `/fork` copies
-  messages (`valid_id` guards open).
-- `webfetch`: WinHTTP redirects off, manual 5-hop loop re-checks each URL
-  (DNS resolved, local/private IPs refused unless `allow_local`); permission
-  `web`; HTML→markdown-lite in `src/web.rs`.
+  messages.
+- `webfetch`: manual 5-hop redirect loop re-checks each URL (DNS resolved,
+  local/private IPs refused unless `allow_local`); permission `web`;
+  HTML→markdown-lite in `src/web.rs`.
 - MCP/LSP: `mcp_list_resources`/`mcp_read_resource` (16k cap; blob → size;
-  transport errors restart the server once, re-list tools, retry);
+  transport error restarts server once, re-lists, retries);
   `lsp_definition`/`lsp_references`/`lsp_hover` take 1-based
-  `{path,line,character}`, print `path:line:col: snippet`; `mcp`/`lsp`
-  permission keys apply; read-only, hidden from subagents.
+  `{path,line,character}` → `path:line:col: snippet`; `mcp`/`lsp`
+  permissions apply; read-only, hidden from subagents.
 
 ### Process and verification
 

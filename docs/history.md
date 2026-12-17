@@ -2308,3 +2308,46 @@ removed dead `stream_pending`, extracted and tested `apply_pager_key`,
 added Russian-layout tests for picker/cancel, handled short terminals/
 resize/Esc/search-nearest, moved `ctrl_letter` to `src/input.rs`; second
 round verified all fixes, remaining non-blocking: `tui.rs` module size).
+
+
+Agent 0.8.0 — U2 safe paste blocks and confirmation (2026-12-17, tking-agent
+`6870fdd`, not yet released): pasted text is sanitized — CRLF/CR → LF, then
+`strip_ansi` (DCS/APC/PM/SOS, C1 CSI/OSC, payloads to BEL/ST; an
+unterminated escape or malformed CSI never consumes a newline) runs on the
+whole text before line splitting; tabs expand and control chars drop per
+line. Small single-line text inserts inline at the cursor; multiline or
+>500-char text becomes an atomic block: a private-use marker char in
+`input` plus `PasteBlock { marker, id, text, lines, chars }`, rendered as
+`[paste #N: L lines, C chars]` (layout and cursor account for the label
+width). Backspace/Delete/Ctrl+W remove the whole marker; markers avoid
+input/paste text/stashed draft/history/blocks; an inline paste or a typed
+Char equal to an existing marker becomes a block; orphan blocks are
+pruned; blocks stay across history navigation so the stashed draft still
+expands, and literal history text `[paste #N: ...]` is never expanded.
+Enter with a referenced block returns `InputAction::ConfirmPaste` and opens
+the `Send`/`Cancel` chooser; `Send` calls `finish_submit` and runs the turn
+with expanded text, `Cancel` keeps input and block, Esc clears both. On
+Windows crossterm/ConPTY never emits `Event::Paste` (probe: pasted text
+arrives as individual `KeyEvent`s, newline as `Enter + CONTROL`);
+`tui::key_input` splits a 25 ms key burst into ordered segments — runs of
+≥2 text keys become `Paste(text)`, a lone `Enter+CONTROL` becomes
+`Paste("\n")` (never a submit; `handle_key` also treats Ctrl+Enter as
+no-op), other keys replay via `apply_key`; non-key events are deferred in
+`VecDeque<Event>`. `collect_paste` merges text keys arriving within 120 ms
+into one paste before the inline/block rule (a 10 000-char ConPTY paste
+stayed one block; probe max gap 9.18 ms). Choosers gather a 25 ms burst and
+ignore Ctrl/Alt keys, multi-key bursts, Repeat Enter and Enter within
+120 ms of opening, so a pasted `1\n` cannot pick or confirm an option.
+Tests: 245 lib + 2 bin pass, fmt/clippy clean; ConPTY harness
+`.omo/evidence/agent-0.8-u2-pty-harness.mjs` (19/19 PASS, log
+`agent-0.8-u2-pty-run.log`, summary `agent-0.8-u2-pty-check.md`):
+multiline paste → block no auto-submit, Enter → chooser, Send delivered
+`line one\nline two`, pasted `1\n` in chooser ignored (Cancel kept token),
+Backspace removed block, lone pasted newline ignored, inline paste + typed
+Enter submitted, split trailing newline ignored, 10k paste → one block.
+Reviewer: rounds 1–2 BLOCK (partial token edits, history/stashed
+collisions, dropped non-text keys, consumed non-key events, multiline/DCS
+sanitize, pasted newline treated as submit, chooser auto-confirm,
+malformed escape swallowing newlines, split paste); fixes above; final
+verdict APPROVE (round 3; codeQualityStatus WATCH — deferred oversized
+`src/tui.rs`).
