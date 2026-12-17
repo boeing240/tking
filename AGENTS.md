@@ -36,15 +36,17 @@ the repository are the source of truth.
   subagent for parallel or independent checks, and a reviewer before commit
   on changes beyond a trivial fix. Do not do broad searches, multi-file
   reviews or independent experiments in the main context when a subagent
-  can return the summary. One atomic item still owns the session; subagents
-  are its workers, not extra items. If an item truly needed no subagent,
-  say so in the final report with the reason.
-- **One atomic item per session, then handoff.** Pick exactly one
-  independent item from the plan, implement and verify it, update
-  `docs/state.md` and `docs/history.md`, and commit/push. The next item
-  starts in a fresh session from `docs/state.md`; do not batch several
-  items into one session or carry context across items. A release bump,
-  tag and catalog update is its own atomic step at the end of a release.
+  can return the summary. One atomic item is the unit of work and handoff;
+  subagents are its workers, not extra items. If an item truly needed no
+  subagent, say so in the final report with the reason.
+- **Autonomous loop through the plan, handoff after each item.** While the
+  plan has open items, keep going without waiting for the user: pick the
+  next item, implement and verify it, update `docs/state.md` and
+  `docs/history.md`, commit/push, then immediately start the next item from
+  the updated `docs/state.md`/plan. Do not ask the user to start each item;
+  stop only when the plan is done, a release step is complete, or a
+  decision/blocker needs the user. A release bump, tag and catalog update
+  is its own atomic step at the end of a release.
 - Verify with `test` and check with `review` before `commit`/`pr`.
 
 ## Rules
