@@ -2182,3 +2182,24 @@ success; `agent-0.7.1.zip` sha256
 `0450cc2e0741b7e7203d7967582508ba7296d24e9d02321f5725150e59468de4` matches
 `SHA256SUMS`, extracted `agent.exe --version` prints `agent 0.7.1` and
 `manifest.json` has version 0.7.1; `extensions/index.json` points at 0.7.1.
+
+Agent 0.7.2 — hotfix stalled provider streams and restored shell pane
+(2026-12-17, tking-agent `e54eee8`, tag `v0.7.2`): the agent hung twice on
+2026-12-17: a `shell visible:true` waited 120 s because after a restored
+layout the extension pane has no `linked` pane and `pane.run` targeted the
+agent pane itself (no `command_finished`), and a `starimg` stream stalled
+silently because WinHTTP's receive timeout does not cover `WinHttpReadData`.
+`Bridge::shell_target` now resolves a shell pane via `context.pane` +
+`workspace.list` (validating `extension` is null); visible shell, `/type` and
+context use explicit pane ids. `provider::post_sse` retries 408/429/5xx and
+network failures before the first delta (3 attempts, exponential backoff,
+`Retry-After` capped at 30 s), reads on a worker thread with a 30 s line-idle
+timeout, and takes a per-request `CancelToken` (foreground stream/compaction
+use their own flag; background subagents keep `worker_cancel`). `config.json`
+was verified valid (no BOM, key present, model `deepseek-v4.1-flash-1017`
+answers stream and non-stream); 196 tests pass, fmt/clippy clean, reviewer
+APPROVE/WATCH after three rounds. CI run 50031864265 and release run
+50031869153 success; `agent-0.7.2.zip` sha256
+`a7f341919c9a0b024c0cdad2e4c3d661281c1d2afdf67147a0164556ea875000` matches
+`SHA256SUMS`, extracted `agent.exe --version` prints `agent 0.7.2` and
+`manifest.json` has version 0.7.2; `extensions/index.json` points at 0.7.2.
