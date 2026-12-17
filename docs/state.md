@@ -5,18 +5,19 @@
 
 ## Goal
 
-Agent 0.7.0 released (`v0.7.0`); tking 0.12.0 (`v0.12.0`).
+Agent 0.7.1 released (`v0.7.1`); tking 0.12.0 (`v0.12.0`).
 
 ## Now
 
 - Plan `agent-next.md` closed: 0.4.0–0.7.0 shipped (`v0.4.0`–`v0.7.0`);
+  hotfix 0.7.1 (`v0.7.1`) tolerates a UTF-8 BOM in `config.json`;
   P2 backlog done; next: new plan from `ROADMAP.md`/backlog.
 - Live pitfalls: libghostty-vt GB9; no flag emoji glyph; ConPTY drops kitty
   APC/DCS pre-24H2, owns screen buffer; PowerShell omits `133;A`.
 
 ## Milestones
 
-Through `0.12.0` (ADR 0026); agent `0.7.0` (`v0.7.0`).
+Through `0.12.0` (ADR 0026); agent `0.7.1` (`v0.7.1`).
 ADRs 0004–0026, `ROADMAP.md`, `history.md`.
 
 ## Pitfalls

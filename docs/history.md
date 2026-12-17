@@ -2167,3 +2167,18 @@ and still fails on the old `from_utf8_lossy` path (`f2ef38a`). CI run
 `manifest.json` has version 0.7.0; `extensions/index.json` in tking points at
 0.7.0 (`min_tking` 0.11.0, same sha256). The `agent-next.md` backlog
 (0.4.0–0.7.0, P1/P2) is complete; next: a new plan from the backlog.
+
+Agent 0.7.1 — hotfix UTF-8 BOM in config (2026-12-17, tking-agent `a1a05d7`,
+tag `v0.7.1`): a PowerShell 5.1 `Set-Content -Encoding UTF8` rewrite of
+`%APPDATA%\tking-agent\config.json` added a leading U+FEFF, and
+`Config::load`/`save_default_selection` fed the raw text to `serde_json`,
+so the agent failed to load its settings. `config::strip_bom` now removes a
+single leading BOM before parsing on both paths; tests
+`load_accepts_utf8_bom_from_powershell_writers` and
+`save_default_selection_accepts_utf8_bom`; `cargo fmt --check`, clippy clean,
+187 tests pass; reviewer APPROVE/WATCH (no blockers; save-path test added
+for its MEDIUM finding). CI run 50021387935 and release run 50021392368
+success; `agent-0.7.1.zip` sha256
+`0450cc2e0741b7e7203d7967582508ba7296d24e9d02321f5725150e59468de4` matches
+`SHA256SUMS`, extracted `agent.exe --version` prints `agent 0.7.1` and
+`manifest.json` has version 0.7.1; `extensions/index.json` points at 0.7.1.
