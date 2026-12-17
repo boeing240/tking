@@ -14,12 +14,12 @@ next REL-0.6.0, 0.7.0, Accessibility. tking 0.12.0 (`v0.12.0`).
   `v0.5.0`) shipped; 0.6.0 P2-11/P2-12a/P2-12b done (`11e066a`); next
   REL-0.6.0.
 - Live pitfalls: libghostty-vt GB9; no flag emoji glyph; ConPTY drops kitty
-  APC/DCS pre-24H2 and owns the screen buffer; PowerShell omits `133;A`.
+  APC/DCS pre-24H2, owns screen buffer; PowerShell omits `133;A`.
 
 ## Milestones
 
 Through `0.12.0` (ADR 0026); agent `0.5.0` (`v0.3.1`–`v0.5.0`).
-ADRs 0004–0026, `docs/ROADMAP.md`, `docs/history.md`.
+ADRs 0004–0026, `ROADMAP.md`, `history.md`.
 
 ## Pitfalls
 
@@ -94,7 +94,7 @@ ADRs 0004–0026, `docs/ROADMAP.md`, `docs/history.md`.
 - Line order matters: `theme = X` replaces the theme at its line; later
   color lines live in `ThemeOverrides`. `build.rs` generates the catalog
   from `crates/core/themes/*.conf`; `%APPDATA%\tking\themes` wins. Every
-  `about_to_wait` branch schedules `config_check_at`, stamp updated before a
+  `about_to_wait` branch schedules `config_check_at`, stamp updated before
   reload. A `global:` keybind may only name `toggle_quick_terminal`.
 
 ### Build and dependencies
@@ -134,9 +134,9 @@ ADRs 0004–0026, `docs/ROADMAP.md`, `docs/history.md`.
 - WinHTTP `WinHttpReadData` blocks until its buffer fills or the response
   ends: 512 gives ~0.3 s batches. Decode UTF-8 per SSE line; shell output
   whole (UTF-8, else OEM CP — `cmd` prints CP866).
-- Extension env: `vars_os()` on Windows yields hidden per-drive entries
-  (`=C:`, `=::`, `=ExitCode`); `environment_block` rejects keys with `=`,
-  so `merge_env` drops them (extension spawn failed silently).
+- Extension env: `vars_os()` yields hidden per-drive entries (`=C:`, `=::`,
+  `=ExitCode`); `environment_block` rejects keys with `=`, so `merge_env`
+  drops them (extension spawn failed silently).
 - Agent persistent shell: `cmd /Q /D /V:ON /K "chcp 866>nul & prompt
   __TK_PROMPT__"` with `CREATE_NO_WINDOW`; write commands in CP866 (CP 65001
   pipe input turns every byte into U+FFFD), wait for the first prompt; output
@@ -179,8 +179,8 @@ ADRs 0004–0026, `docs/ROADMAP.md`, `docs/history.md`.
 ### Process and verification
 
 - `cargo fmt --check && … ; echo DONE` hides failures; run checks separately.
-  Local `cargo test -p tking-app` needs `TKING_SHELL_INTEGRATION=` unset
-  (this agent's shell runs inside tking).
+  `cargo test -p tking-app` needs `TKING_SHELL_INTEGRATION=` unset (this
+  shell runs inside tking).
 - No foreground window here (`SendInput` fails with error 5): post `WM_*`
   messages; capture with `PrintWindow(hwnd, hdc, 2)`.
 - CI (GNU+MinGW) can't run locally: first run is a push. Assets immutable per
