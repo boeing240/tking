@@ -10,7 +10,8 @@ shipped (`tking-agent da1a8c5`, tag `v0.5.0`, catalog 0.5.0); `P2-11`
 `webfetch` done (`tking-agent a9b0348`); `P2-12a` MCP resources +
 reconnect done (`tking-agent 7e95b76`); `P2-12b` LSP done (`tking-agent
 11e066a`); `REL-0.6.0` shipped (`tking-agent 3e98e9c`, tag `v0.6.0`,
-catalog 0.6.0); next `P2-13` model profiles (0.7.0).
+catalog 0.6.0); `P2-13` model profiles done (`tking-agent b0f1b25`); next
+`P2-14a` hooks (0.7.0).
 Repos: `boeing240/tking-agent` (основной), `boeing240/tking` (интеграция и
 каталог). Источник пунктов: `docs/plans/agent-capabilities.md` (P1 №6–10,
 P2 №11–15) и незакрытый раздел Verification из `docs/plans/agent-0.2.md`.
@@ -67,7 +68,8 @@ Atomic items:
   7e95b76`); `P2-12b` LSP `definition`/`references`/`hover` (done
   2026-12-17, `tking-agent 11e066a`); `REL-0.6.0` shipped (`tking-agent
   3e98e9c`, tag `v0.6.0`).
-- 0.7.0: `P2-13` model profiles; `P2-14a` hooks; `P2-14b` custom
+- 0.7.0: `P2-13` model profiles (done 2026-12-17, `tking-agent b0f1b25`);
+  `P2-14a` hooks; `P2-14b` custom
   commands; `P2-15a` code highlighting; `P2-15b` diff blocks; `P2-15c`
   long-output collapsing.
 - Releases: `REL-0.4.0` done (`18fe7d9`, tag `v0.4.0`); `REL-0.5.0` done
@@ -91,6 +93,8 @@ Atomic items:
 - `tking-agent 0.6.0` (`v0.6.0`, `3e98e9c`): P2-11 `webfetch` (`a9b0348`);
   P2-12a MCP resources + reconnect (`7e95b76`); P2-12b LSP
   `definition`/`references`/`hover` (`11e066a`); 160 tests.
+- `tking-agent 0.7.0` (in progress): P2-13 model profiles (`b0f1b25`);
+  169 tests.
 - `tking 0.12.0` (`v0.12.0`): мост `dialog.choose` (ADR 0026), каталог
   указывает на агента 0.6.0.
 - Сделано 2026-12-16: реальное оконное QA 0.2/0.3 — все строки Phase 0
@@ -98,7 +102,7 @@ Atomic items:
   проверен запуском без моста; тост не снят), evidence в `docs/history.md`;
   найдены дефекты A-QA1–A-QA3 (каждый — отдельный patch-релиз). A-QA1
   исправлен в 0.3.1, A-QA2 — в 0.3.2, A-QA3 — в 0.3.3 (78 unit-тестов).
-- Не сделано: 0.7.0 (P2-13–P2-15c).
+- Не сделано: 0.7.0 (P2-14a–P2-15c).
 
 ## Decisions
 
@@ -443,7 +447,39 @@ fmt/clippy clean; ревью APPROVE/CLEAR
 `profiles: { "smol": { provider, model }, "default": ..., "slow": ... }`;
 `task`, компакция и субагенты могут ссылаться на профиль; `/model`
 показывает профили; выбор провайдера по умолчанию сохраняется.
-Аддитивно: старые `providers` работают без `profiles`.
+Аддитивно: старые `providers` работают без `profiles`. **Сделано
+2026-12-17** (`tking-agent b0f1b25`): `profiles` (имя → `{ provider,
+model?, context_window? }`) и `compact_profile` в `Config`;
+`Config::resolve_model` разрешает имя (профиль важнее одноимённого
+провайдера, его `model`/`context_window` перекрывают запись
+провайдера; ошибки `profile \`x\` refers to unknown provider \`y\`` и
+`unknown provider or profile \`x\``). `provider::create` принимает
+профиль или провайдера (ключ берётся по имени провайдера),
+`provider::create_profile` требует профиль. `default_provider` может
+называть профиль или провайдера; `/model <name>` и chooser (сначала
+отсортированные профили, затем провайдеры, активный помечен `*`)
+переключают и сохраняют выбор: `config::save_default_selection` в
+существующем файле меняет только `default_provider` (прочие и
+неизвестные ключи сохраняются), отсутствующий файл пишет полным
+конфигом, чтобы не потерять провайдеров; completion `/model `
+показывает профили (detail `profile`) перед провайдерами. `task`
+получил `profile` (взаимоисключим с `provider`), фоновые субагенты
+получают разрешённый провайдер. Компакция берёт `compact_profile`,
+иначе профиль `smol`, иначе текущую модель (при ошибке создания —
+текущий провайдер). Hot reload сравнивает разрешённые конфиги
+провайдера и пересоздаёт его при смене модели/окна профиля. README
+обновлён. Тесты: `profiles_resolve_provider_model_and_context_window`,
+`save_default_selection_keeps_other_keys_and_creates_the_file`,
+`profile_uses_the_provider_endpoint_with_the_profile_model`,
+`task_call_uses_a_profile_and_rejects_combined_provider`,
+`model_command_switches_to_profile_and_saves_the_default`,
+`model_choices_list_profiles_and_providers_with_the_active_marker`,
+`compaction_uses_the_configured_or_smol_profile`,
+`reload_recreates_the_provider_when_the_active_profile_changes`,
+`completion_lists_profiles_before_providers_for_model`; 169 тестов,
+fmt/clippy clean; сквозной прогон бинарника (`--once "/model smol"` →
+`default_provider: "smol"`, следующий запуск стартует с профиля); ревью
+APPROVE/CLEAR (`.omo/evidence/p2-13-code-review.md`).
 
 **P2-14a. Хуки** — `src/config.rs`, `src/lib.rs`.
 `hooks`: `pre_tool`/`post_tool` — shell-команда с `matcher` (имя

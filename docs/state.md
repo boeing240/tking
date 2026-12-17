@@ -5,19 +5,18 @@
 
 ## Goal
 
-Agent 0.6.0 shipped (`tking-agent 3e98e9c`, tag `v0.6.0`, catalog 0.6.0);
-next 0.7.0 (P2-13), Accessibility. tking 0.12.0 (`v0.12.0`).
+Agent 0.7.0 in progress (`tking-agent`); tking 0.12.0 (`v0.12.0`).
 
 ## Now
 
-- Plan `agent-next.md`: 0.4.0 (`v0.4.0`, `18fe7d9`), 0.5.0 (`da1a8c5`, tag
-  `v0.5.0`), 0.6.0 (`3e98e9c`, tag `v0.6.0`) shipped; next P2-13.
+- Plan `agent-next.md`: 0.4.0–0.6.0 shipped (`v0.4.0`, `v0.5.0`, `v0.6.0`);
+  P2-13 done (`b0f1b25`); next P2-14a hooks.
 - Live pitfalls: libghostty-vt GB9; no flag emoji glyph; ConPTY drops kitty
   APC/DCS pre-24H2, owns screen buffer; PowerShell omits `133;A`.
 
 ## Milestones
 
-Through `0.12.0` (ADR 0026); agent `0.5.0` (`v0.3.1`–`v0.5.0`).
+Through `0.12.0` (ADR 0026); agent `0.6.0` (`v0.3.1`–`v0.6.0`).
 ADRs 0004–0026, `ROADMAP.md`, `history.md`.
 
 ## Pitfalls
@@ -62,12 +61,11 @@ ADRs 0004–0026, `ROADMAP.md`, `history.md`.
   `GhosttySelection` from `SELECTED_MATCH`/`VIEWPORT_MATCHES` to viewport
   coordinates immediately; `search_set` must not run under a render borrow.
 - Clipboard callbacks run inside `vt_write`: reply once, never call back
-  into the terminal; `OpenClipboard` busy maps to `BUSY`. OSC 8 and URLs are
+  into the terminal; `OpenClipboard` busy → `BUSY`. OSC 8 and URLs are
   untrusted: cap length, check `http`/`https`/`mailto`.
 - Paste: `ghostty_terminal_paste` refuses `\n`/`\r`/`\x1b[201~` outside
   bracketed paste; PSReadLine 2.0.0 has none, so trailing whitespace is
-  trimmed and the rest asks `dialog::confirm_paste`. No stderr: failures go
-  to dialogs.
+  trimmed and the rest asks `dialog::confirm_paste`. Failures go to dialogs.
 - `Ui::find_bar_layout` is geometry and `FindBarLayout::hit` hit-test; the
   bar is an overlay and never resizes the grid.
 - Suggestions: counts/recent per context (`%APPDATA%\tking\suggestions`);
@@ -82,9 +80,9 @@ ADRs 0004–0026, `ROADMAP.md`, `history.md`.
 - Numpad Enter is `KeyCode::Enter` (`input::numpad_code`) as
   `\x1b[57414u` (`kpenter`): opencode then inserts a newline. Plain Enter
   stays `\r` in every mode.
-- Empty cells have no text; a wide character's trailing cell is empty, so
-  style runs break there. A selection highlight must swap **resolved**
-  colors (`StyleColor` values both `None` swap to nothing).
+- Empty cells have no text; a wide char's trailing cell is empty, so style
+  runs break there. Selection highlight must swap **resolved** colors
+  (`StyleColor` both `None` swaps to nothing).
 - `ghostty_tracked_grid_ref_snapshot(ref, out)` takes no terminal; a drag
   anchor must be tracked. IME is wired but no real CJK IME was tested.
 
@@ -157,15 +155,18 @@ ADRs 0004–0026, `ROADMAP.md`, `history.md`.
 - `clear_live` clears by `drawn_layout`; Enter sends, Tab accepts
   completion; phase footer keeps `bg N` before status (`is_bg_badge`); a
   shell timeout is `Err` `timed out after N ms` / `exit: -1`, drawn
-  `✗ timed out after … · time`.
-- `post.ps1 -Text` (15 ms/char) drops pane chars: type char-by-char
-  with sleeps (or short `.\a.exe`), Enter separately.
+  `✗ timed out after … · time`. `post.ps1 -Text` drops pane chars: type
+  char-by-char with sleeps, Enter separately.
 - Todo: legacy `done: true` → `Done`; `phases`/`items` replace, `updates`
   patches by text; badge `todo done/total: phase · current`; not persisted.
-- Plan chooser: `Accept plan`/`Edit plan`/`Cancel`; Edit sets `Tui::input_hint`;
+- Profiles: `default_provider` may name profile or provider (profile wins);
+  `/model` saves it (existing file keeps keys, missing gets full config);
+  compaction `compact_profile` → `smol` → current; task `profile` xor
+  `provider`.
+- Plan chooser: `Accept`/`Edit`/`Cancel`; Edit sets `Tui::input_hint`;
   Cancel/Esc keeps plan mode. Resume: exact id loads directly
   (`Session::exists`); query searches normalized text/id; highlights are char
-  ranges; `/fork` copies messages to a new id (`valid_id` guards open).
+  ranges; `/fork` copies messages (`valid_id` guards open).
 - `webfetch`: WinHTTP redirects off, manual 5-hop loop re-checks each URL
   (DNS resolved, local/private IPs refused unless `allow_local`); permission
   `web`; HTML→markdown-lite in `src/web.rs`.

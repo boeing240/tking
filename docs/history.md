@@ -1993,3 +1993,43 @@ assets `agent-0.6.0.zip` and `SHA256SUMS` (CRLF; strip `\r` before
 `SHA256SUMS`, extracted `agent.exe --version` prints `agent 0.6.0` and
 `manifest.json` has version 0.6.0; `extensions/index.json` in tking points at
 0.6.0 (`min_tking` 0.11.0, same sha256). Next: P2-13 model profiles (0.7.0).
+
+Agent 0.7.0 — P2-13 model profiles (2026-12-17, tking-agent `b0f1b25`):
+`config.json` gains `profiles` (name -> `{ provider, model?,
+context_window? }`) and `compact_profile`. `Config::resolve_model`
+resolves a selection name: a profile wins over a provider of the same
+name, and its `model`/`context_window` override the provider entry; a
+profile pointing at a missing provider errors `profile \`x\` refers to
+unknown provider \`y\``, an unknown name errors `unknown provider or
+profile \`x\``. `provider::create` resolves a profile or a provider
+(key looked up by the underlying provider name) and
+`provider::create_profile` requires a profile. `default_provider` may
+name a profile or a provider; `/model <name>` and the `/model` chooser
+(sorted profiles first, then providers, active marked `*`) switch and
+persist the choice through `config::save_default_selection`: an existing
+file only gets `default_provider` updated (other and unknown keys
+preserved), a missing file is written as the full config so the default
+providers survive. `/model ` completion lists profiles (detail
+`profile`) before providers. `task` takes optional `profile` (mutually
+exclusive with `provider`); background subagents get the resolved
+provider. Compaction uses `compact_profile` when it names an existing
+profile, else the `smol` profile, else the current model, falling back
+to the current provider if it cannot be created. Hot reload compares
+resolved provider configs so a profile model/context_window change
+rebuilds the provider. README updated. End-to-end on the debug binary:
+`--once "/model smol"` printed `model: smol (small-model)` and wrote
+`default_provider: "smol"`; the next run started from the profile and
+`/model local` wrote `default_provider: "local"`; with no config file
+and dummy keys `/model anthropic` wrote a full config with both default
+providers and the next run started cleanly. Tests:
+`profiles_resolve_provider_model_and_context_window`,
+`save_default_selection_keeps_other_keys_and_creates_the_file`,
+`profile_uses_the_provider_endpoint_with_the_profile_model`,
+`task_call_uses_a_profile_and_rejects_combined_provider`,
+`model_command_switches_to_profile_and_saves_the_default`,
+`model_choices_list_profiles_and_providers_with_the_active_marker`,
+`compaction_uses_the_configured_or_smol_profile`,
+`reload_recreates_the_provider_when_the_active_profile_changes`,
+`completion_lists_profiles_before_providers_for_model`; 169 tests pass,
+fmt/clippy clean; reviewer APPROVE/CLEAR (evidence
+`.omo/evidence/p2-13-code-review.md`). Next: P2-14a hooks.
