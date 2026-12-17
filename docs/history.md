@@ -2134,3 +2134,17 @@ empty old, identical texts, CRLF, invalid JSON, long-line truncation
 before painting); 184 tests pass, fmt/clippy clean; reviewer
 APPROVE/WATCH (evidence `.omo/evidence/p2-15b-code-review.md`, checks
 `p2-15b-checks.log`). Next: P2-15c long-output collapsing.
+
+Agent 0.7.0 — P2-15c long-output collapsing (2026-12-17, tking-agent
+`ee6bb5b`): `render::more_lines_hint(count)` produces `… N more lines (see
+tool output)`; `tool_result_lines` (preview capped at `PREVIEW_LINES` = 6
+lines, each truncated to `PREVIEW_CHARS` = 120 before the hint) and
+`diff_preview` use it, so long tool output previews and diff blocks end
+with the hint; the full output stays in the tool result sent to the model.
+README updated. Tests:
+`long_tool_output_collapses_at_the_threshold_with_a_counter` (6 lines no
+hint, 7 lines `… 1 more lines (see tool output)`, 11 lines `… 5 more lines
+(see tool output)`), existing preview/diff tests updated; 185 tests pass,
+fmt/clippy clean; reviewer APPROVE/WATCH (evidence
+`.omo/evidence/p2-15c-code-review.md`, checks `p2-15c-checks.log`). Next:
+REL-0.7.0.

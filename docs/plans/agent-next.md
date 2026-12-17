@@ -73,7 +73,7 @@ Atomic items:
   commands (done 2026-12-17, `tking-agent 925459f`); `P2-15a` code
   highlighting (done 2026-12-17, `tking-agent ae01799`); `P2-15b` diff
   blocks (done 2026-12-17, `tking-agent 03c2871`); `P2-15c` long-output
-  collapsing.
+  collapsing (done 2026-12-17, `tking-agent ee6bb5b`).
 - Releases: `REL-0.4.0` done (`18fe7d9`, tag `v0.4.0`); `REL-0.5.0` done
   (`tking-agent da1a8c5`, tag `v0.5.0`); `REL-0.6.0` done (`tking-agent
   3e98e9c`, tag `v0.6.0`); `REL-0.7.0` (bump, tag, release, catalog) after
