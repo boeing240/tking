@@ -6,23 +6,23 @@
 
 ## Goal
 
-Agent 0.6.0 in progress: P2-11 `webfetch` done (`tking-agent a9b0348`);
-next P2-12a MCP resources/reconnect, P2-12b LSP, REL-0.6.0, 0.7.0,
+Agent 0.6.0 in progress: P2-12a MCP resources/reconnect done
+(`tking-agent 7e95b76`); next P2-12b LSP, REL-0.6.0, 0.7.0,
 Accessibility. tking 0.12.0 (`v0.12.0`).
 
 ## Now
 
 - Plan `agent-next.md`: 0.4.0 shipped (`v0.4.0`, `18fe7d9`); 0.5.0
   P1-8a–8d done and REL-0.5.0 shipped (`da1a8c5`, tag `v0.5.0`, catalog
-  0.5.0); 0.6.0 P2-11 `webfetch` done (`a9b0348`); next P2-12a MCP
-  resources + reconnect.
+  0.5.0); 0.6.0 P2-12a MCP resources + reconnect done (`7e95b76`); next
+  P2-12b LSP.
 - Live pitfalls: libghostty-vt GB9; no flag emoji glyph; ConPTY drops kitty
   APC/DCS pre-24H2 and owns the screen buffer; PowerShell omits `133;A`.
 
 ## Milestones
 
-Through `0.12.0` (ADR 0026); agent `0.5.0` shipped (`v0.3.1`–`v0.5.0`).
-Table: `docs/ROADMAP.md`; ADRs 0004–0026; evidence: `docs/history.md`.
+Through `0.12.0` (ADR 0026); agent `0.5.0` (`v0.3.1`–`v0.5.0`).
+`docs/ROADMAP.md`; ADRs 0004–0026; evidence: `docs/history.md`.
 
 ## Pitfalls
 
@@ -31,7 +31,7 @@ Table: `docs/ROADMAP.md`; ADRs 0004–0026; evidence: `docs/history.md`.
 - A frameless winit window answers `HTCLIENT` everywhere: the app owns
   drag, resize (5 px band) and double-click maximize; DWM shadow needs
   `DwmExtendFrameIntoClientArea` 1 px. `Ui::header_layout`/`HeaderLayout::hit`
-  are header geometry/hit-test; the header shows even with one tab.
+  are header geometry/hit-test.
 - `winit` caches `VISIBLE`: toggle the quick window via
   `Window::set_visible`, not `ShowWindow`. State is written only on a clean
   exit; post `WM_CLOSE` in tests. Swap chain is DirectComposition
@@ -45,8 +45,8 @@ Table: `docs/ROADMAP.md`; ADRs 0004–0026; evidence: `docs/history.md`.
 - `crates/dialog` paints frameless GDI windows in the palette with a modal
   loop; `WS_EX_DLGMODALFRAME` adds a 3 px white border — keep it plain.
   `ListDialog` always has a button row (empty becomes `Close`); Enter picks
-  the default button, Esc the cancel one — `dialog.choose` uses
-  `Cancel`/`Choose` so Enter and Esc differ.
+  the default button, Esc the cancel one (`dialog.choose` uses
+  `Cancel`/`Choose`).
 
 ### Panes, rendering, search
 
@@ -116,8 +116,7 @@ Table: `docs/ROADMAP.md`; ADRs 0004–0026; evidence: `docs/history.md`.
 - PowerShell 5.1 clears the screen (`ESC[2J`) on its first prompt after the
   marks and libghostty-vt drops that row; prompt rows live in
   `Session::prompt_rows`. Do not send `133;A` (fresh line; marks arrive
-  before PSReadLine's newline). `tking.ps1` sends `9;9`, `133;B/C/D`; the
-  prompt row updates when the prompt is drawn.
+  before PSReadLine's newline). `tking.ps1` sends `9;9`, `133;B/C/D`.
 - `Restricted` refuses `.ps1` in `%APPDATA%` (`-EncodedCommand` is base64
   UTF-16LE). PowerShell/cmd title the window with their exe path at
   startup; `tab_title` ignores that. A prompt row starting with a blank cell
@@ -162,10 +161,10 @@ Table: `docs/ROADMAP.md`; ADRs 0004–0026; evidence: `docs/history.md`.
   Enter with the completion popup open accepts the completion, not sends; Esc
   closes the popup first. A 15 s notify showed only as the extra `tking` tray
   icon.
-- `clear_live` clears by `drawn_layout` (never recompute from current
-  state); Enter sends, Tab accepts completion; phase footer keeps `bg N`
-  before the status (`is_bg_badge`); a shell timeout is `Err` content
-  `timed out after N ms` / `exit: -1`, drawn `✗ timed out after … · time`.
+- `clear_live` clears by `drawn_layout`; Enter sends, Tab accepts
+  completion; phase footer keeps `bg N` before status (`is_bg_badge`); a
+  shell timeout is `Err` `timed out after N ms` / `exit: -1`, drawn
+  `✗ timed out after … · time`.
 - `post.ps1 -Text` (15 ms/char) drops pane chars: type char-by-char
   with sleeps (or short `.\a.exe`), Enter separately.
 - Todo: legacy `done: true` → `Done`; `phases`/`items` replace, `updates`
@@ -177,6 +176,9 @@ Table: `docs/ROADMAP.md`; ADRs 0004–0026; evidence: `docs/history.md`.
 - `webfetch`: WinHTTP redirects off, manual 5-hop loop re-checks each URL
   (DNS resolved, local/private IPs refused unless `allow_local`); permission
   `web`; HTML→markdown-lite in `src/web.rs`.
+- MCP: `mcp_list_resources`/`mcp_read_resource` (16k cap; blob → size);
+  transport errors restart the server once, re-list tools, retry; `mcp` key
+  applies; read-only, hidden from subagents.
 
 ### Process and verification
 
@@ -186,5 +188,5 @@ Table: `docs/ROADMAP.md`; ADRs 0004–0026; evidence: `docs/history.md`.
 - No foreground window here (`SendInput` fails with error 5): post `WM_*`
   messages; capture with `PrintWindow(hwnd, hdc, 2)`.
 - CI (GNU+MinGW) can't run locally: first run is a push. Assets immutable per
-  tag: changed build needs a new tag. Repo public: `releases/latest` and
-  assets download anonymously; 404 = no release.
+  tag: changed build needs a new tag. Public repo: anonymous downloads; 404 =
+  no release.

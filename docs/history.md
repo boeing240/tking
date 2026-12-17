@@ -1926,3 +1926,31 @@ parser bare `<`/quoted `>`, `&colon;` href bypass), second BLOCK (apostrophe
 in `<!-- ... -->` comment aborted conversion), third APPROVE/CLEAR.
 Evidence: `.omo/evidence/p2-11-code-review.md`. Next: P2-12a MCP resources +
 reconnect.
+
+Agent 0.6.0 — P2-12a MCP resources and reconnect (2026-12-17, tking-agent
+`7e95b76`, no log yet): `src/mcp.rs` — `McpManager` keeps per-server
+`tools` and rebuilds the flat list (`refresh_tools`); `connect` = spawn +
+`initialize` + `notifications/initialized` + `tools/list`;
+`McpError::{Transport, Remote, Cancelled}`; `request_with_reconnect`
+retries once on a transport error (removes and stops the dead server,
+reconnects, repeats the same method, refreshes tools) and never retries
+remote errors or cancellation. New `list_resources` (`resources/list`,
+follows `nextCursor` up to 20 pages, `uri — name (mime): description`
+lines) and `read_resource` (`resources/read`, joins `contents[].text`,
+reports `blob` as `[binary <mime>: N base64 chars]`, 16 000-char cap). Tools
+`mcp_list_resources { server }` and `mcp_read_resource { server, uri }` in
+`tools::specs`, dispatched in `Agent::execute_call` (missing-argument
+errors), rendered in `render.rs`, read-only for plan mode, default `allow`
+with the `mcp` permission key (or exact tool name) overriding, excluded
+from subagent specs and dispatch. Config hot reload still rebuilds the
+manager and re-lists tools; a restart also re-fetches `tools/list`.
+Fixture `tests/fixtures/mcp_server.ps1` gained `resources/list`,
+`resources/read` (text, blob, error), `crash_once` (creates
+`MCP_FIXTURE_CRASH_FILE` and exits) and `echo_after_restart`, listed only
+when the marker exists. Tests: `lists_and_calls_tools_over_stdio`,
+`lists_and_reads_resources`,
+`restarts_the_server_once_and_relists_tools_after_a_crash`,
+`hot_reload_refreshes_mcp_tools_and_resource_tools_are_dispatched`,
+`subagent_specs_exclude_agent_only_and_resource_tools`; 156 tests pass,
+fmt/clippy clean; reviewer APPROVE/CLEAR (evidence
+`.omo/evidence/p2-12a-code-review.md`). Next: P2-12b LSP.

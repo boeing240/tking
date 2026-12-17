@@ -7,8 +7,8 @@ shipped (`v0.3.1`–`v0.3.3`), P1-6a done (`tking-agent 5258168`), P1-6b done
 (`3e9e9ae`), `P1-8b` done (`tking-agent 3ea85ca`), `P1-8c` done
 (`tking-agent f35d40c`), `P1-8d` done (`tking-agent 412a677`), `REL-0.5.0`
 shipped (`tking-agent da1a8c5`, tag `v0.5.0`, catalog 0.5.0); `P2-11`
-`webfetch` done (`tking-agent a9b0348`); next `P2-12a` MCP resources +
-reconnect.
+`webfetch` done (`tking-agent a9b0348`); `P2-12a` MCP resources +
+reconnect done (`tking-agent 7e95b76`); next `P2-12b` LSP.
 Repos: `boeing240/tking-agent` (основной), `boeing240/tking` (интеграция и
 каталог). Источник пунктов: `docs/plans/agent-capabilities.md` (P1 №6–10,
 P2 №11–15) и незакрытый раздел Verification из `docs/plans/agent-0.2.md`.
@@ -61,8 +61,8 @@ Atomic items:
   2026-12-16, `tking-agent 412a677`); `REL-0.5.0` shipped (`tking-agent
   da1a8c5`, tag `v0.5.0`).
 - 0.6.0: `P2-11` `webfetch` (done 2026-12-16, `tking-agent a9b0348`);
-  `P2-12a` MCP resources + reconnect; `P2-12b` LSP
-  `definition`/`references`/`hover`.
+  `P2-12a` MCP resources + reconnect (done 2026-12-17, `tking-agent
+  7e95b76`); `P2-12b` LSP `definition`/`references`/`hover`.
 - 0.7.0: `P2-13` model profiles; `P2-14a` hooks; `P2-14b` custom
   commands; `P2-15a` code highlighting; `P2-15b` diff blocks; `P2-15c`
   long-output collapsing.
@@ -83,8 +83,9 @@ Atomic items:
   (`provider`/`max_steps`), P1-8b background subagents +
   `task_output`/`task_send`/`task_cancel`, P1-8c git worktree isolation,
   P1-8d opt-in auto-merge (134 tests).
-- `tking-agent 0.6.0` (in progress): P2-11 `webfetch` done (`a9b0348`,
-  152 tests); version still 0.5.0 until REL-0.6.0.
+- `tking-agent 0.6.0` (in progress): P2-11 `webfetch` done (`a9b0348`);
+  P2-12a MCP resources + reconnect done (`7e95b76`, 156 tests); version
+  still 0.5.0 until REL-0.6.0.
 - `tking 0.12.0` (`v0.12.0`): мост `dialog.choose` (ADR 0026), каталог
   указывает на агента 0.5.0.
 - Сделано 2026-12-16: реальное оконное QA 0.2/0.3 — все строки Phase 0
@@ -92,7 +93,7 @@ Atomic items:
   проверен запуском без моста; тост не снят), evidence в `docs/history.md`;
   найдены дефекты A-QA1–A-QA3 (каждый — отдельный patch-релиз). A-QA1
   исправлен в 0.3.1, A-QA2 — в 0.3.2, A-QA3 — в 0.3.3 (78 unit-тестов).
-- Не сделано: P2-12a/b (0.6.0) и 0.7.0.
+- Не сделано: P2-12b (0.6.0) и 0.7.0.
 
 ## Decisions
 
@@ -379,13 +380,31 @@ true` в конфиге снимает запрет); таймауты 10/20 с,
 APPROVE/CLEAR (evidence `.omo/evidence/p2-11-code-review.md`).
 
 **P2-12a. MCP resources и переподключение** — `src/mcp.rs`,
-`src/tools.rs`.
-Новые инструменты `mcp_list_resources { server }` и
-`mcp_read_resource { server, uri }` поверх JSON-RPC `resources/list` /
-`resources/read`; при обрыве stdio-процесса сервер перезапускается один
-раз и повторяет `tools/list`; `tools/list` обновляется при hot reload.
-Тесты: фейковый MCP-сервер (как в текущих тестах), повтор после
-обрыва.
+`src/tools.rs`. **Сделано 2026-12-17** (`tking-agent 7e95b76`):
+`McpManager` хранит `tools` каждого сервера и пересобирает общий список
+(`refresh_tools`); `connect` = spawn + `initialize` +
+`notifications/initialized` + `tools/list`; `McpError::{Transport, Remote,
+Cancelled}`; `request_with_reconnect` при транспортной ошибке один раз
+удаляет и останавливает мёртвый сервер, переподключается, повторяет вызов и
+обновляет `tools/list` (remote-ошибки и отмена не повторяются). Новые
+`list_resources` (`resources/list`, `nextCursor` до 20 страниц, строки
+`uri — name (mime): description`) и `read_resource` (`resources/read`,
+склейка `contents[].text`, `blob` → `[binary <mime>: N base64 chars]`,
+лимит 16 000 символов). Инструменты `mcp_list_resources { server }` и
+`mcp_read_resource { server, uri }` в `tools::specs`, диспетчеризация в
+`Agent::execute_call` (ошибки на пропущенные аргументы), подпись в
+`render.rs`, read-only для plan mode, по умолчанию `allow` (ключ `mcp` или
+точное имя инструмента переопределяет), скрыты из субагентов. Hot reload
+по-прежнему пересоздаёт менеджер и перечитывает `tools/list`. Фикстура
+`tests/fixtures/mcp_server.ps1`: `resources/list`, `resources/read` (текст,
+blob, ошибка), `crash_once` (создаёт `MCP_FIXTURE_CRASH_FILE` и выходит) и
+`echo_after_restart`, появляющийся только после рестарта. Тесты:
+`lists_and_calls_tools_over_stdio`, `lists_and_reads_resources`,
+`restarts_the_server_once_and_relists_tools_after_a_crash`,
+`hot_reload_refreshes_mcp_tools_and_resource_tools_are_dispatched`,
+`subagent_specs_exclude_agent_only_and_resource_tools`; 156 тестов,
+fmt/clippy clean; ревью APPROVE/CLEAR
+(`.omo/evidence/p2-12a-code-review.md`).
 
 **P2-12b. LSP глубже** — `src/lsp.rs`, `src/tools.rs`.
 `lsp_definition`, `lsp_references`, `lsp_hover` с параметрами
