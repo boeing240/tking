@@ -10,7 +10,7 @@ Agent 0.7.1 released (`v0.7.1`); tking 0.12.0 (`v0.12.0`).
 ## Now
 
 - Plan `agent-next.md` closed: 0.4.0–0.7.0 shipped (`v0.4.0`–`v0.7.0`);
-  hotfix 0.7.1 (`v0.7.1`) tolerates a UTF-8 BOM in `config.json`;
+  hotfix 0.7.1 (`v0.7.1`): BOM-tolerant `config.json`;
   P2 backlog done; next: new plan from `ROADMAP.md`/backlog.
 - Live pitfalls: libghostty-vt GB9; no flag emoji glyph; ConPTY drops kitty
   APC/DCS pre-24H2, owns screen buffer; PowerShell omits `133;A`.
@@ -119,7 +119,7 @@ ADRs 0004–0026, `ROADMAP.md`, `history.md`.
 
 - Extensions live in `%APPDATA%\tking\extensions\<id>`, staging in
   `%LOCALAPPDATA%\tking\extensions\tmp`; catalog fetched only on
-  manager/list/install; the 1 s poll and `focused(true)` rescan installs.
+  manager/list/install.
 - Bridge: per-surface pipe `\\.\pipe\tking-ext-<pid>-<n>`, env
   `TKING_BRIDGE` + `TKING_BRIDGE_TOKEN`; first request `hello {token, api}`;
   other methods check `known_method` + `allows`. `workspace.close` closes
@@ -156,21 +156,18 @@ ADRs 0004–0026, `ROADMAP.md`, `history.md`.
 - `clear_live` clears by `drawn_layout`; Enter sends, Tab accepts
   completion; phase footer keeps `bg N` before status (`is_bg_badge`); shell
   timeout is `Err` `timed out after N ms`, drawn `✗ timed out … · time`.
-  `post.ps1 -Text` drops pane chars: type char-by-char with sleeps, Enter
-  separately.
 - Hooks: `cmd /S /C` via `raw_arg`; `tools::decode_output`, `kill_tree`.
   Commands: `commands\<name>.md` → `/name args`, `$ARGUMENTS`, names
   `[a-z0-9_-]`.
 - Todo: legacy `done: true` → `Done`; `phases`/`items` replace, `updates`
   patches by text; badge `todo done/total: phase · current`; not persisted.
 - Profiles: `default_provider` may name profile or provider (profile wins);
-  `/model` saves it (existing file keeps keys, missing gets full config);
-  compaction `compact_profile` → `smol` → current; task `profile` xor
-  `provider`.
+  `/model` saves it; compaction `compact_profile` → `smol` → current; task
+  `profile` xor `provider`.
 - Plan chooser: `Accept`/`Edit`/`Cancel`; Edit sets `Tui::input_hint`;
   Cancel/Esc keeps plan mode. Resume: exact id loads directly
-  (`Session::exists`); query searches normalized text/id; highlights are char
-  ranges; `/fork` copies messages (`valid_id` guards open).
+  (`Session::exists`); query searches normalized text/id; `/fork` copies
+  messages (`valid_id` guards open).
 - `webfetch`: WinHTTP redirects off, manual 5-hop loop re-checks each URL
   (DNS resolved, local/private IPs refused unless `allow_local`); permission
   `web`; HTML→markdown-lite in `src/web.rs`.
