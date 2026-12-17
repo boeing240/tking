@@ -11,9 +11,9 @@ Agent 0.7.2 released; tking 0.12.0 released.
 
 - Agent 0.7.2: retries/idle watchdog, shell-pane restore fix; 0.7.1:
   BOM-tolerant `config.json`.
-- Plan `agent-0.8.md` in progress: R1+R2+S1+S2 done (0.8.0 unreleased; S1
-  session metadata, S2 `/sessions` live-filter picker). Next: S3 CLI
-  `--resume <id|query>`, `--list`, `--new`.
+- Plan `agent-0.8.md` in progress: R1+R2+S1+S2+S3 done (0.8.0 unreleased;
+  S1 metadata, S2 `/sessions` picker, S3 CLI `--resume`/`--list`/`--new`).
+  Next: U1 transcript scrolling + `Ctrl+F`.
 - Live pitfalls: libghostty-vt GB9; no flag emoji glyph; ConPTY drops kitty
   APC/DCS pre-24H2, owns screen buffer; PowerShell omits `133;A`.
 

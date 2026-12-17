@@ -2255,3 +2255,20 @@ label, and the filter searches every displayed field. Tests: 216 pass (+5),
 clippy/fmt clean; reviewer APPROVE/WATCH (preview matches now visible,
 selection/filter state tested, empty backspace keeps selection, narrow
 placeholder truncated).
+
+Agent 0.8.0 — S3 CLI session flags (2026-12-17, tking-agent pending commit,
+not yet released): `--resume <id|query>` opens an exact session id or the
+most recent session matching the query (`Session::resolve` checks id, title
+and message text; missing query errors `no sessions match`), `--list` prints
+a `PIN ID UPDATED MSGS TITLE` table for the project and exits without
+loading a provider, and `--new` explicitly starts a new session and is
+rejected when combined with `--continue`/`--resume`. `resolve_root` is now
+public for CLI paths that need the project root (bridge pane cwd or the
+current directory). Verified the built binary: `--list` prints the table,
+`--new --continue` and `--resume` without a value exit 1 with clear errors.
+Tests: 222 lib + 2 bin pass (+4), clippy/fmt clean; reviewer
+APPROVE/WATCH (fixed: `--list` conflicts with `--continue`/`--resume`/`--new`,
+bridge errors propagate instead of falling back to cwd, `resolve_root` and
+`Agent::new` share `root_with_cwd`, CLI parsing/conflict matrix extracted to
+`parse_args`/`validate_args` with bin tests, table test checks the MSGS
+column, empty `--resume` rejected, HELP columns aligned).
