@@ -2351,3 +2351,36 @@ sanitize, pasted newline treated as submit, chooser auto-confirm,
 malformed escape swallowing newlines, split paste); fixes above; final
 verdict APPROVE (round 3; codeQualityStatus WATCH — deferred oversized
 `src/tui.rs`).
+
+Agent 0.8.0 — U3 manual /compact, live $cost, per-model /usage (2026-12-17,
+tking-agent `9507ac5`, not yet released): `/compact` (`SlashCommand::Compact`
+→ `compact_now`) summarizes everything before the last user turn on demand,
+bypassing `compact_at`; it reuses `compact(force=true)` (keeps the last turn
+when it fits the 25% keep budget, else keeps only the last user prompt), prints
+`[nothing to compact]` when there is no older non-system history, brackets the
+run with `begin_turn`/`end_turn` only when interactive so the footer shows
+`compacting…`, and Esc cancels. Usage is tracked per model (`Usage.models:
+BTreeMap<String, ModelUsage>`, `add_for` prices each step with that model's
+`cost` entry, `reprice` on config reload, `compact_profile`/`smol`/current
+model billing for summarization); `/usage` prints totals plus an indented
+`model: in/out tokens, $cost` breakdown. Live footer cost: `Usage.live`
+(`serde(skip)`, merged by `Usage::display` at the current model rate) is set
+at the start of `stream_step_inner` from `estimate_message` over the request,
+updated on each `Text`/`ToolCall` event before redrawing, replaced by
+provider-reported usage (or the same estimates when no usage event arrives)
+on step completion, and cleared by the `stream_step` wrapper on error/cancel;
+`status_right` is rebuilt before `stream_chunk`/`refresh_footer`. Tests: 258
+lib + 2 bin pass, fmt/clippy clean; ConPTY harness
+`.omo/evidence/agent-0.8-u3-pty-harness.mjs` (14/14 PASS, log
+`agent-0.8-u3-pty-run.log`, summary `agent-0.8-u3-pty-check.md`): live footer
+`tokens 196/0 · $0.3920` while the stream was in flight, then provider usage
+`tokens 1000/500 · $6.0000`, `/usage` totals + `test-model` line, second turn
+accumulates `2000/1000 · $12.0000`, `/compact` → `[compacted 2 earlier
+messages]` with summarization request (no tools) billed to the same model
+(`2200/1050 · $12.8000`), `/clear` + `/compact` → `[nothing to compact]` with
+no request. Reviewer: APPROVE (codeQualityStatus WATCH; no blockers;
+MEDIUM-1 test gaps closed after review — fallback estimate pricing, error
+clearing live, multi-step accumulation, distinct compact-model billing,
+switch-model keeps old costs, reload reprice, legacy serde; MEDIUM-2 deferred
+lib.rs split, MEDIUM-3 background notifications as role=user kept as known
+edge; LOW doc wording fixed).

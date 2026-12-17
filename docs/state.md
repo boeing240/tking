@@ -9,9 +9,8 @@ Agent 0.7.2 released; tking 0.12.0 released.
 
 ## Now
 
-- Agent 0.7.2 released.
-- Plan `agent-0.8.md`: R1–S3, U1, U2 done (0.8.0 unreleased). Next: U3
-  `/compact` + live `$cost`.
+- Plan `agent-0.8.md`: R1–S3, U1–U3 done (0.8.0 unreleased). Next: T1
+  `shell_input`/`shell_signal`.
 - Live pitfalls: libghostty-vt GB9; no flag emoji glyph.
 
 ## Milestones
@@ -140,12 +139,11 @@ ADRs 0004–0026, `ROADMAP.md`, `history.md`.
   grandchildren hold pipes and reader joins hang. crossterm on Windows
   sends Press+Release; ignore `KeyEventKind::Release`. `ctrl+shift+a` opens
   the agent. crossterm reports the layout char for Ctrl+letter (Russian
-  layout: Ctrl+F=`Char('а')`); `tui::ctrl_letter` maps ЙЦУКЕН to QWERTY. Windows crossterm has no
-  `Event::Paste`: ConPTY sends a paste as a key burst (newline = `Enter +
-  CONTROL`); `tui::key_input` segments ≥2 text keys (25 ms idle) into a
-  paste, a lone `Enter+CONTROL` is a pasted newline; `collect_paste`
-  merges 120 ms before the inline/>500/block `[paste #N]` + Send/Cancel
-  rule; choosers ignore pasted bursts and Enter for 120 ms.
+  layout: Ctrl+F=`Char('а')`); `tui::ctrl_letter` maps ЙЦУКЕН to QWERTY.
+  Windows crossterm has no `Event::Paste`: `tui::key_input` segments a key
+  burst into paste segments (`Enter+CONTROL` = pasted newline);
+  `collect_paste` merges 120 ms before the inline/>500/block `[paste #N]`
+  rule; choosers ignore pasted bursts/Enter for 120 ms.
 
 ### Agent
 
@@ -166,6 +164,8 @@ ADRs 0004–0026, `ROADMAP.md`, `history.md`.
 - Profiles: `default_provider` may name profile or provider (profile wins);
   `/model` saves it; compaction `compact_profile` → `smol` → current; task
   `profile` xor `provider`.
+- Usage: per-model `Usage.models`; `Usage.live` = live footer estimate;
+  `/compact` = `compact(force=true)`.
 - Plan chooser: `Accept`/`Edit`/`Cancel`; Edit sets `Tui::input_hint`;
   Cancel/Esc keeps plan mode. Resume: exact id loads directly
   (`Session::exists`); query searches normalized text/id; `/fork` copies
