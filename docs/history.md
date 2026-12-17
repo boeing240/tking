@@ -2223,3 +2223,19 @@ clippy/fmt clean; reviewer APPROVE/WATCH after three rounds (fixed
 forced-compaction progress in multi-turn and post-summary states, code-only
 stream errors, null error chunks, detector false positives, behavioral
 tests, session-rewrite assertions).
+
+Agent 0.8.0 — S1 session metadata, rename/pin/delete (2026-12-17, tking-agent
+pending commit, not yet released): sessions keep optional sidecar
+`<id>.meta.json` (`title`, `created`, `pinned`) next to `<id>.jsonl`; the
+JSONL format is unchanged. `SessionInfo` gains `title`/`created`/`pinned`
+and `display_title()` (explicit `/rename` title, else the first user message,
+whitespace-normalized). New `Session::meta`/`rename`/`set_pinned`/`delete`;
+`/rename <title>` titles the current session, `/pin [id]` toggles pinning
+(pinned sessions sort first in the `/resume` chooser and completion), and
+`/delete <id> [--yes]` asks for confirmation in the interactive TUI (or
+requires `--yes` when non-interactive), removes both files, and starts a new
+session when the deleted one was current. `/resume` search now matches
+explicit titles too. Tests: 211 pass (+3), clippy/fmt clean; reviewer
+APPROVE/WATCH (fixed `/pin missing` test to assert no sidecar is written,
+`Session::meta` rejects invalid ids, `Session::delete` treats sidecar cleanup
+as best-effort after the JSONL is gone).
