@@ -26,22 +26,21 @@ MCP/LSP глубже, профили моделей, хуки/команды, ma
 
 ## Workflow — atomic items and handoff
 
-Each atomic item below is independent and ends with a handoff: start from
-`docs/state.md`, read only the section for that item, implement, run unit
-tests and (where applicable) the real-window check, then update
-`docs/state.md` + `docs/history.md` and commit/push. After the handoff
-continue immediately with the next open item — the loop runs autonomously
-while the plan has items; do not ask the user to start each item.
+Each atomic item below is independent and is done in its own session:
+start from `docs/state.md`, read only the section for that item, implement,
+run unit tests and (where applicable) the real-window check, then update
+`docs/state.md` + `docs/history.md` and commit/push. The next item starts in
+a fresh session; no context carries over except the repository docs.
 Release bookkeeping (version bump, tag, release, `extensions/index.json`)
 is a separate atomic step after the last item of a release. If an item
 turns out to depend on another, record the dependency here instead of
 carrying state between sessions.
 
-Subagents are the workers inside one atomic item: `explore` maps the
+Subagents are the workers inside one atomic session: `explore` maps the
 files before an edit, `general`/category subagents run independent checks,
 and a reviewer checks the diff before commit. They do not replace the
-handoff rule and never carry context between items. Each subagent result
-is folded into that item's evidence.
+one-item-per-session rule and never carry context between sessions.
+Each subagent result is folded into that item's evidence.
 
 Atomic items:
 
