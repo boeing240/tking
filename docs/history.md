@@ -2056,3 +2056,40 @@ clean; first review CHANGES REQUESTED (quoted commands corrupted by
 `Command::arg` escaping, CP866 output mojibake), both fixed; re-review
 APPROVE/WATCH (evidence `.omo/evidence/p2-14a-code-review.md`, checks
 `p2-14a-checks.log`). Next: P2-14b custom commands.
+
+Agent 0.7.0 — P2-14b custom commands (2026-12-17, tking-agent `925459f`):
+`src/slash.rs` gains `CustomCommand { name, description, template }`,
+`commands_dir()` (`%APPDATA%\tking-agent\commands`), `load_custom_from(dir)`,
+`load_custom()`, `arguments(line)` and `help_with(&custom)`. Each `*.md`
+file is a command: the lowercased stem is the name (letters, digits, `-`,
+`_` only; built-in names win; duplicate lowercased names deduped), the
+first `# heading` line is the description, the whole body is the prompt
+template with `$ARGUMENTS` replaced by the text typed after `/name`. In
+`Agent::handle_slash`, an unknown command name is looked up in
+`tui.custom_commands` (then on disk), expanded, echoed as `> prompt`, and
+run through `run_turn` (wrapped in `begin_turn`/`end_turn` only in
+interactive mode); invocation is case-insensitive; unknown commands print
+`help_with`. `refresh_sessions` loads the commands into
+`tui.custom_commands`; `--once` now calls `update_status` and
+`refresh_sessions` before `handle_slash` so `/help` lists them too. Tui
+`compute_completion` lists custom commands after built-ins; `/help` appends
+a `Custom` group with `/name [args]` when the template has `$ARGUMENTS`.
+README updated. End-to-end on the debug binary with a temp
+`TKING_AGENT_HOME`: `--once "/help"` printed the `Custom` group with
+`/review [args] Review changes`; `--once "/review src/lib.rs"` printed
+`> # Review changes / Look at src/lib.rs and report.` and dispatched a turn
+(provider connection error as expected); `/nope x` printed `unknown command
+/nope`. Also hardened `pre_tool_hook_timeout_kills_the_process_tree` from
+P2-14a: the ping-marker version flaked under full-suite load (taskkill
+could fire while the outer cmd was still starting); it now writes a
+`started-<pid>.txt` marker from the grandchild and checks via a
+`Win32_Process` CIM query that no process with that marker in its command
+line survived (4/4 full-suite runs green). Tests:
+`custom_commands_load_from_markdown_and_expand_arguments`,
+`arguments_returns_text_after_the_command_name`,
+`completion_includes_custom_commands`,
+`custom_command_expands_arguments_and_runs_a_turn`; 179 tests pass,
+fmt/clippy clean; reviewer APPROVE/WATCH, its MEDIUM (whitespace stems
+uninvokable, duplicate names) and case-insensitivity/error-color LOW fixed
+after review (evidence `.omo/evidence/p2-14b-code-review.md`, checks
+`p2-14b-checks.log`). Next: P2-15a code highlighting.

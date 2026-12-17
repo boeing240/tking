@@ -10,13 +10,14 @@ Agent 0.7.0 in progress (`tking-agent`); tking 0.12.0 (`v0.12.0`).
 ## Now
 
 - Plan `agent-next.md`: 0.4.0–0.6.0 shipped (`v0.4.0`, `v0.5.0`, `v0.6.0`);
-  P2-13 done (`b0f1b25`); P2-14a done (`9d444a4`); next P2-14b commands.
+  P2-13 `b0f1b25`; P2-14a `9d444a4`; P2-14b `925459f`; next P2-15a code
+  highlighting.
 - Live pitfalls: libghostty-vt GB9; no flag emoji glyph; ConPTY drops kitty
   APC/DCS pre-24H2, owns screen buffer; PowerShell omits `133;A`.
 
 ## Milestones
 
-Through `0.12.0` (ADR 0026); agent `0.6.0` (`v0.3.1`–`v0.6.0`).
+Through `0.12.0` (ADR 0026); agent `0.7.0` in progress.
 ADRs 0004–0026, `ROADMAP.md`, `history.md`.
 
 ## Pitfalls
@@ -127,7 +128,7 @@ ADRs 0004–0026, `ROADMAP.md`, `history.md`.
 - Windows named pipes serialize I/O per file object: read and write on one
   thread or deadlock. Closing a bridge pipe from the UI thread hung the
   window (`CloseHandle` waits on the reader's `ReadFile`): `Pipe::close` sets
-  the flag and calls `CancelIoEx`; the handle closes in `Pipe::drop`.
+  the flag, calls `CancelIoEx`, closes in `Pipe::drop`.
 - WinHTTP `WinHttpReadData` blocks until its buffer fills or the response
   ends: 512 gives ~0.3 s batches. Decode UTF-8 per SSE line; shell output
   whole (UTF-8, else OEM CP — `cmd` prints CP866).
@@ -153,12 +154,13 @@ ADRs 0004–0026, `ROADMAP.md`, `history.md`.
   Enter with the completion popup open accepts it, not sends; Esc closes the
   popup first. A 15 s notify showed only as the extra `tking` tray icon.
 - `clear_live` clears by `drawn_layout`; Enter sends, Tab accepts
-  completion; phase footer keeps `bg N` before status (`is_bg_badge`); a
-  shell timeout is `Err` `timed out after N ms` / `exit: -1`, drawn
-  `✗ timed out after … · time`. `post.ps1 -Text` drops pane chars: type
-  char-by-char with sleeps, Enter separately.
-- Hooks: `cmd /S /C` via `raw_arg` (never `.arg`); decode output with
-  `tools::decode_output`; kill tree with `tools::kill_tree`.
+  completion; phase footer keeps `bg N` before status (`is_bg_badge`); shell
+  timeout is `Err` `timed out after N ms`, drawn `✗ timed out … · time`.
+  `post.ps1 -Text` drops pane chars: type char-by-char with sleeps, Enter
+  separately.
+- Hooks: `cmd /S /C` via `raw_arg`; `tools::decode_output`, `kill_tree`.
+  Commands: `commands\<name>.md` → `/name args`, `$ARGUMENTS`, names
+  `[a-z0-9_-]`.
 - Todo: legacy `done: true` → `Done`; `phases`/`items` replace, `updates`
   patches by text; badge `todo done/total: phase · current`; not persisted.
 - Profiles: `default_provider` may name profile or provider (profile wins);
