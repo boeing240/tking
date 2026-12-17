@@ -2239,3 +2239,19 @@ explicit titles too. Tests: 211 pass (+3), clippy/fmt clean; reviewer
 APPROVE/WATCH (fixed `/pin missing` test to assert no sidecar is written,
 `Session::meta` rejects invalid ids, `Session::delete` treats sidecar cleanup
 as best-effort after the JSONL is gone).
+
+Agent 0.8.0 — S2 session list screen with live filter (2026-12-17,
+tking-agent pending commit, not yet released): `/sessions [query]` opens a
+filtered picker over sessions (pinned first, then updated): typing narrows
+by id/title/preview with highlighted matches, Backspace/Ctrl+U edit the
+filter, Up/Down and PageUp/PageDown move, Enter loads the session, Esc
+cancels; the list shows a 10-row window with above/below counts. In a
+non-interactive run `/sessions [query]` prints the matching list instead.
+TUI gained `PickerItem`/`PickerAction`/`filter_picker`/`PickerState` and
+`Tui::pick_filtered` (shared by future pickers); `PickerState::apply` holds
+the key/filter state machine so selection wrap/clamp, refilter reset and
+Enter/Esc are unit-tested. Renamed sessions still show the preview in the
+label, and the filter searches every displayed field. Tests: 216 pass (+5),
+clippy/fmt clean; reviewer APPROVE/WATCH (preview matches now visible,
+selection/filter state tested, empty backspace keeps selection, narrow
+placeholder truncated).
