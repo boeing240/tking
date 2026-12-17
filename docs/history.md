@@ -2148,3 +2148,22 @@ hint, 7 lines `… 1 more lines (see tool output)`, 11 lines `… 5 more lines
 fmt/clippy clean; reviewer APPROVE/WATCH (evidence
 `.omo/evidence/p2-15c-code-review.md`, checks `p2-15c-checks.log`). Next:
 REL-0.7.0.
+
+REL-0.7.0 (2026-12-17, tking-agent `f2ef38a`, tag `v0.7.0`): version bumped
+0.6.0 -> 0.7.0 in `Cargo.toml`, `Cargo.lock`, `manifest.json` (README
+already documented P2-14a/P2-14b/P2-15a/P2-15b/P2-15c); `cargo fmt --all
+--check` and `cargo clippy --workspace --all-targets -- -D warnings` clean,
+`cargo test --workspace` 185 passed. The first CI run 50012080899 failed on
+`pre_tool_hook_keeps_quoted_arguments_and_non_ascii_output`: on the English
+runner `cmd` with CP437 turns `echo Привет` into `??????`; the hook now
+emits the CP866 bytes of `Привет` directly via PowerShell
+`[Console]::OpenStandardOutput().Write(...)`, which is locale-independent
+and still fails on the old `from_utf8_lossy` path (`f2ef38a`). CI run
+50012680287 and release run 50013156732 success; release assets
+`agent-0.7.0.zip` and `SHA256SUMS` (CRLF; strip `\r` before
+`sha256sum -c`); downloaded zip sha256
+`119812a228fcd6af499a948f0e86f32a27fa921b6a4e91977add13d4f1337cf7` matches
+`SHA256SUMS`, extracted `agent.exe --version` prints `agent 0.7.0` and
+`manifest.json` has version 0.7.0; `extensions/index.json` in tking points at
+0.7.0 (`min_tking` 0.11.0, same sha256). The `agent-next.md` backlog
+(0.4.0–0.7.0, P1/P2) is complete; next: a new plan from the backlog.

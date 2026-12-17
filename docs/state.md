@@ -5,19 +5,18 @@
 
 ## Goal
 
-Agent 0.7.0 in progress (`tking-agent`); tking 0.12.0 (`v0.12.0`).
+Agent 0.7.0 released (`v0.7.0`); tking 0.12.0 (`v0.12.0`).
 
 ## Now
 
-- Plan `agent-next.md`: 0.4.0–0.6.0 shipped (`v0.4.0`, `v0.5.0`, `v0.6.0`);
-  all 0.7.0 items done (P2-13..P2-15c); next REL-0.7.0 (bump, tag, release,
-  catalog).
+- Plan `agent-next.md` closed: 0.4.0–0.7.0 shipped (`v0.4.0`–`v0.7.0`);
+  P2 backlog done; next: new plan from `ROADMAP.md`/backlog.
 - Live pitfalls: libghostty-vt GB9; no flag emoji glyph; ConPTY drops kitty
   APC/DCS pre-24H2, owns screen buffer; PowerShell omits `133;A`.
 
 ## Milestones
 
-Through `0.12.0` (ADR 0026); agent `0.7.0` in progress.
+Through `0.12.0` (ADR 0026); agent `0.7.0` (`v0.7.0`).
 ADRs 0004–0026, `ROADMAP.md`, `history.md`.
 
 ## Pitfalls
