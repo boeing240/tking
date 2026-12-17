@@ -10,7 +10,7 @@ Agent 0.7.0 in progress (`tking-agent`); tking 0.12.0 (`v0.12.0`).
 ## Now
 
 - Plan `agent-next.md`: 0.4.0–0.6.0 shipped (`v0.4.0`, `v0.5.0`, `v0.6.0`);
-  P2-13 done (`b0f1b25`); next P2-14a hooks.
+  P2-13 done (`b0f1b25`); P2-14a done (`9d444a4`); next P2-14b commands.
 - Live pitfalls: libghostty-vt GB9; no flag emoji glyph; ConPTY drops kitty
   APC/DCS pre-24H2, owns screen buffer; PowerShell omits `133;A`.
 
@@ -157,6 +157,8 @@ ADRs 0004–0026, `ROADMAP.md`, `history.md`.
   shell timeout is `Err` `timed out after N ms` / `exit: -1`, drawn
   `✗ timed out after … · time`. `post.ps1 -Text` drops pane chars: type
   char-by-char with sleeps, Enter separately.
+- Hooks: `cmd /S /C` via `raw_arg` (never `.arg`); decode output with
+  `tools::decode_output`; kill tree with `tools::kill_tree`.
 - Todo: legacy `done: true` → `Done`; `phases`/`items` replace, `updates`
   patches by text; badge `todo done/total: phase · current`; not persisted.
 - Profiles: `default_provider` may name profile or provider (profile wins);

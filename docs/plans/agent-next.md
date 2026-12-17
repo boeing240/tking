@@ -69,7 +69,7 @@ Atomic items:
   2026-12-17, `tking-agent 11e066a`); `REL-0.6.0` shipped (`tking-agent
   3e98e9c`, tag `v0.6.0`).
 - 0.7.0: `P2-13` model profiles (done 2026-12-17, `tking-agent b0f1b25`);
-  `P2-14a` hooks; `P2-14b` custom
+  `P2-14a` hooks (done 2026-12-17, `tking-agent 9d444a4`); `P2-14b` custom
   commands; `P2-15a` code highlighting; `P2-15b` diff blocks; `P2-15c`
   long-output collapsing.
 - Releases: `REL-0.4.0` done (`18fe7d9`, tag `v0.4.0`); `REL-0.5.0` done

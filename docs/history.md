@@ -2033,3 +2033,26 @@ providers and the next run started cleanly. Tests:
 `completion_lists_profiles_before_providers_for_model`; 169 tests pass,
 fmt/clippy clean; reviewer APPROVE/CLEAR (evidence
 `.omo/evidence/p2-13-code-review.md`). Next: P2-14a hooks.
+
+Agent 0.7.0 — P2-14a hooks (2026-12-17, tking-agent `9d444a4`):
+`config.json` gains `hooks` (`pre_tool`/`post_tool`), each `{ matcher,
+command, timeout_ms }`; `matcher` is an exact tool name, `*`/empty, or a
+trailing-`*` prefix (`mcp__*`); `timeout_ms` defaults to 5000. Hooks run
+through `cmd /S /C` with `CommandExt::raw_arg` so quoted commands survive,
+cwd = project root; stdin gets JSON `{ hook, tool, arguments }` (plus
+`result: { ok, is_error, output }` for `post_tool`) and env gets
+`TKING_AGENT_HOOK_EVENT`/`TOOL`/`TOOL_ARGS`, `TKING_AGENT_TOOL_OK`/`OUTPUT`
+(NUL replaced); stdout/stderr decoded with `tools::decode_output` (CP866
+fallback). Non-zero exit or timeout in `pre_tool` blocks the call with the
+hook output as the reason; timeout kills the process tree via
+`tools::kill_tree`; `post_tool` failures only warn; hooks hot-reload. Tests:
+`hooks_are_optional_and_round_trip`,
+`hook_matcher_supports_exact_wildcards_and_prefixes`,
+`pre_tool_hook_blocks_the_call_with_its_output_as_reason`,
+`pre_tool_hook_keeps_quoted_arguments_and_non_ascii_output`,
+`pre_tool_hook_timeout_kills_the_process_tree`,
+`post_tool_hook_receives_the_tool_result`; 175 tests pass, fmt/clippy
+clean; first review CHANGES REQUESTED (quoted commands corrupted by
+`Command::arg` escaping, CP866 output mojibake), both fixed; re-review
+APPROVE/WATCH (evidence `.omo/evidence/p2-14a-code-review.md`, checks
+`p2-14a-checks.log`). Next: P2-14b custom commands.
