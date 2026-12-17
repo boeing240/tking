@@ -2203,3 +2203,23 @@ APPROVE/WATCH after three rounds. CI run 50031864265 and release run
 `a7f341919c9a0b024c0cdad2e4c3d661281c1d2afdf67147a0164556ea875000` matches
 `SHA256SUMS`, extracted `agent.exe --version` prints `agent 0.7.2` and
 `manifest.json` has version 0.7.2; `extensions/index.json` points at 0.7.2.
+
+Agent 0.8.0 — R2 auto-compaction on context overflow (2026-12-17, tking-agent
+`177de0d`, not yet released): `run_turn_inner` catches a provider
+context-overflow error once per turn (`is_context_overflow`: explicit codes
+and phrases such as `context_length_exceeded`, `maximum context length`,
+`prompt is too long`), forces compaction and retries the step. Forced
+compaction keeps the last user prompt: it summarizes older turns when they
+exist and the current-turn suffix fits the 25% keep budget, otherwise it
+summarizes the whole history including current assistant/tool steps and
+keeps only the prompt (this covers post-compaction states and oversized
+tool output); the non-forced path is unchanged. `apply_compaction` restores
+the previous messages if the session rewrite fails, and `compact` returns
+`Compaction { Compacted, Skipped, Cancelled }` so a cancelled compaction
+ends the turn cleanly. Provider SSE error events (OpenAI non-null
+`{"error":...}`, Anthropic `type:"error"`) now return `Err` with
+`code`/`type` included instead of an empty response. Tests: 208 pass,
+clippy/fmt clean; reviewer APPROVE/WATCH after three rounds (fixed
+forced-compaction progress in multi-turn and post-summary states, code-only
+stream errors, null error chunks, detector false positives, behavioral
+tests, session-rewrite assertions).

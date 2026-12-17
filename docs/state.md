@@ -12,8 +12,11 @@ Agent 0.7.2 released (`v0.7.2`); tking 0.12.0 (`v0.12.0`).
 - Plan `agent-next.md` closed: 0.4.0–0.7.0 shipped (`v0.4.0`–`v0.7.0`);
   hotfix 0.7.1 (`v0.7.1`): BOM-tolerant `config.json`;
   hotfix 0.7.2 (`v0.7.2`): provider retries/idle watchdog and shell-pane
-  resolution after restore;
-  P2 backlog done; next: new plan from `ROADMAP.md`/backlog.
+  resolution after restore.
+- Plan `agent-0.8.md` (tking-agent) in progress: R1+R2 done (R2 in 0.8.0,
+  unreleased: auto-compaction on context overflow with one turn retry,
+  forced fallback, in-stream provider errors). Next: S1 session metadata
+  (`title`/`pinned`, `/rename`, `/delete`).
 - Live pitfalls: libghostty-vt GB9; no flag emoji glyph; ConPTY drops kitty
   APC/DCS pre-24H2, owns screen buffer; PowerShell omits `133;A`.
 
