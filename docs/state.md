@@ -11,9 +11,9 @@ Agent 0.7.2 released; tking 0.12.0 released.
 
 - Agent 0.7.2: retries/idle watchdog, shell-pane restore fix; 0.7.1:
   BOM-tolerant `config.json`.
-- Plan `agent-0.8.md` in progress: R1+R2+S1+S2+S3 done (0.8.0 unreleased;
-  S1 metadata, S2 `/sessions` picker, S3 CLI `--resume`/`--list`/`--new`).
-  Next: U1 transcript scrolling + `Ctrl+F`.
+- Plan `agent-0.8.md` in progress: R1+R2+S1+S2+S3+U1 done (0.8.0
+  unreleased; S1 metadata, S2 `/sessions` picker, S3 CLI flags, U1 transcript
+  pager + `Ctrl+F`). Next: U2 bracketed paste.
 - Live pitfalls: libghostty-vt GB9; no flag emoji glyph; ConPTY drops kitty
   APC/DCS pre-24H2, owns screen buffer; PowerShell omits `133;A`.
 
@@ -145,7 +145,8 @@ ADRs 0004–0026, `ROADMAP.md`, `history.md`.
 - Esc/Ctrl+C latch in `cancel`; shell kills use `taskkill /F /T` or
   grandchildren hold pipes and reader joins hang. crossterm on Windows
   sends Press+Release; ignore `KeyEventKind::Release`. `ctrl+shift+a` opens
-  the agent.
+  the agent. crossterm reports the layout char for Ctrl+letter (Russian
+  layout: Ctrl+F=`Char('а')`); `tui::ctrl_letter` maps ЙЦУКЕН to QWERTY.
 
 ### Agent
 

@@ -2272,3 +2272,39 @@ bridge errors propagate instead of falling back to cwd, `resolve_root` and
 `Agent::new` share `root_with_cwd`, CLI parsing/conflict matrix extracted to
 `parse_args`/`validate_args` with bin tests, table test checks the MSGS
 column, empty `--resume` rejected, HELP columns aligned).
+
+
+
+Agent 0.8.0 — U1 transcript pager and Ctrl+F (2026-12-17, tking-agent
+`c00c056`, not yet released): `Tui` records every printed/styled/streamed
+line in `transcript`; each line goes through `sanitize_line` (CSI/OSC and
+two-byte ESC sequences stripped, tabs expanded to 8-column stops, CR and
+other C0 controls dropped) before wrapping, searching and rendering.
+`PageUp` opens a pager over it scrolled up one page, `PageDown` opens it
+at the end, `Ctrl+F` opens it with the search prompt; the pager runs on
+the alternate screen so the prompt and scrollback return unchanged. Inside:
+Up/Down/PageUp/PageDown, Home/End, `/` new search, `n`/`N`/Enter cycle
+matches, `q`/Esc/Ctrl+C close; search mode types/backspaces, Enter keeps
+the query and highlights, Esc clears the query and leaves search mode (Esc
+again closes). Matches use `find_ci_matches` on the trimmed query with
+highlight and an active-row marker; the first match at/after the current
+offset is selected (else the first). `TranscriptView` holds wrap/scroll/
+search state and rebuilds on terminal resize; `apply_pager_key` is a pure
+key-dispatch state machine with tests, and `handle_key` returns
+`InputAction::Browse { search, scroll_up }` handled by the main loop.
+Fixed Ctrl+letter shortcuts on the Russian keyboard layout: crossterm on
+Windows reports the active layout character (PTY probe: `\x06` arrives as
+`Char('а')` + CONTROL, `\x03` as `Char('с')`), so `input::ctrl_letter`
+maps the Russian ЙЦУКЕН physical keys back to QWERTY and is used by Ctrl+F,
+Ctrl+C/W/U/K, picker Ctrl+U/C, the pager's Ctrl+C, `cancel::is_cancel_key`
+and `stream_step`; pager `q`/`n`/`N` also accept the Russian
+`й`/`т`/`Т` keys. Tests: 227 lib + 2 bin pass, clippy/fmt clean; PTY
+runs (Bun terminal + local SSE fixture, 40-line reply) showed
+`transcript · 11-28 of 46` after PageUp, `search: needle` with
+`4 matches` after Ctrl+F, Esc leaving search with the pager open, a second
+Esc returning to the prompt, Ctrl+C exit 0. Reviewer: APPROVE/WATCH after two rounds (first round BLOCK on transcript
+sanitization; fixed with `sanitize_line` and a stricter `strip_ansi`,
+removed dead `stream_pending`, extracted and tested `apply_pager_key`,
+added Russian-layout tests for picker/cancel, handled short terminals/
+resize/Esc/search-nearest, moved `ctrl_letter` to `src/input.rs`; second
+round verified all fixes, remaining non-blocking: `tui.rs` module size).
