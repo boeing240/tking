@@ -2514,3 +2514,15 @@ rename, H2 откат записи, M1 строковые аргументы п�
 `.omo/evidence/t3-mcp-prompts-lsp-symbols-rename-code-review.md` и
 `…-round2.md`. Долг: размеры модулей (P3-18). Релиз (0.9.0) — отдельным
 шагом.
+
+Agent 0.9.0 — task categories and MCP prompts / LSP symbols and rename
+(2026-12-18, tking-agent `aa1f56a`, tag `v0.9.0`): release of T2
+(`3579b12`: `categories` with provider/profile/max_steps/skills, `task
+{category}` with preloaded skills) and T3 (`f0cb789`: MCP pagination,
+resource templates, prompts, `lsp_document_symbols`, `lsp_rename`).
+Cargo.toml/Cargo.lock/manifest.json bumped to 0.9.0; fmt/clippy/test
+clean locally (297 lib + 2 bin). CI run 50287735673 and release run
+50287736085 success; `agent-0.9.0.zip` sha256
+`be97d8165a79b8570d3b3fd58dcb962610f3ee219380994fcce45145df713664` matches
+`SHA256SUMS`, extracted `agent.exe --version` prints `agent 0.9.0` and
+`manifest.json` has version 0.9.0; `extensions/index.json` points at 0.9.0.

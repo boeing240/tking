@@ -5,17 +5,17 @@
 
 ## Goal
 
-Agent 0.8.0 released (`v0.8.0`); tking 0.12.0 released.
+Agent 0.9.0 released (`v0.9.0`); tking 0.12.0 released.
 
 ## Now
 
-- Plan `agent-0.8.md`: R1–S3, U1–U3, T1 in 0.7.3; pinned input in 0.8.0;
-  T2 `task {category}` (`3579b12`) and T3 MCP templates/prompts, LSP
-  symbols/rename (`f0cb789`) done, unreleased; next `REL-0.8.0`.
+- Plan `agent-0.8.md` closed: R1–S3, U1–U3, T1 in 0.7.3; pinned input
+  in 0.8.0; T2 (`3579b12`) and T3 (`f0cb789`) released in 0.9.0
+  (`aa1f56a`, `v0.9.0`). Next: P3-18 module split or a new backlog plan.
 
 ## Milestones
 
-Through `0.12.0` (ADR 0026); agent `0.8.0`. ADRs 0004–0026,
+Through `0.12.0` (ADR 0026); agent `0.9.0` (`v0.9.0`). ADRs 0004–0026,
 `ROADMAP.md`, `history.md`.
 
 ## Pitfalls
@@ -178,7 +178,7 @@ Through `0.12.0` (ADR 0026); agent `0.8.0`. ADRs 0004–0026,
   `src/web.rs`.
 - MCP/LSP: list calls follow `nextCursor` (≤20 pages, 16k cap); prompt
   `arguments` strings only; `lsp_document_symbols`; `lsp_rename` (edits
-  canonicalized/merged inside root, rollback on write failure, server docs
+  canonicalized/merged in root, rollback on write failure, server docs
   resynced); `mcp`/`lsp` permissions (`lsp_rename` ask, read-only allow);
   hidden from subagents.
 
