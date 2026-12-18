@@ -11,8 +11,10 @@ Agent 0.7.3 released (`v0.7.3`); tking 0.12.0 released.
 
 - Plan `agent-0.8.md`: R1–S3, U1–U3, T1 shipped in 0.7.3; next T2
   `task {category}`.
-- Hotfix 0.7.3: no 24-step cap (`max_turn_steps` optional); notifications
-  report the real outcome.
+- Agent plan `pinned-input.md`: pinned bottom input + model row, typing
+  flicker fix (agreed).
+- Hotfix 0.7.3: no 24-step cap (`max_turn_steps` optional); real outcome
+  notifications.
 - Live pitfalls: libghostty-vt GB9; no flag emoji.
 
 ## Milestones
@@ -74,7 +76,7 @@ Through `0.12.0` (ADR 0026); agent `0.7.3` (`v0.7.3`). ADRs 0004–0026,
 
 ### Input and vt
 
-- `KeyInput.unshifted` must come from `key_without_modifiers()`; without it
+- `KeyInput.unshifted` comes from `key_without_modifiers()`; without it
   the Kitty encoder drops a modified key with no text (Ctrl+D). Numpad
   Enter is `KeyCode::Enter` (`input::numpad_code`) as `\x1b[57414u`
   (`kpenter`): opencode then inserts a newline; plain Enter stays `\r`.
@@ -82,7 +84,7 @@ Through `0.12.0` (ADR 0026); agent `0.7.3` (`v0.7.3`). ADRs 0004–0026,
   runs break there. Selection highlight swaps **resolved** colors
   (`StyleColor` both `None` swaps to nothing).
 - `ghostty_tracked_grid_ref_snapshot(ref, out)` takes no terminal; a drag
-  anchor must be tracked. IME is wired, no real CJK IME tested.
+  anchor must be tracked.
 
 ### Config and themes
 
@@ -90,7 +92,7 @@ Through `0.12.0` (ADR 0026); agent `0.7.3` (`v0.7.3`). ADRs 0004–0026,
   color lines live in `ThemeOverrides`. `build.rs` generates the catalog
   from `crates/core/themes/*.conf`; `%APPDATA%\tking\themes` wins. Every
   `about_to_wait` branch schedules `config_check_at`, stamp set before
-  reload. A `global:` keybind may only name `toggle_quick_terminal`.
+  reload. A `global:` keybind names only `toggle_quick_terminal`.
 
 ### Build and dependencies
 
@@ -107,18 +109,18 @@ Through `0.12.0` (ADR 0026); agent `0.7.3` (`v0.7.3`). ADRs 0004–0026,
   Don't send `133;A` (marks precede PSReadLine's newline); `tking.ps1` sends
   `9;9`, `133;B/C/D`.
 - `Restricted` refuses `.ps1` in `%APPDATA%` (`-EncodedCommand` is base64
-  UTF-16LE). PowerShell/cmd title the window with their exe path at startup;
+  UTF-16LE). PowerShell/cmd title the window with their exe path;
   `tab_title` ignores that. A prompt row starting with a blank cell is
   skipped when painting bars.
 
 ### Extensions and the bridge
 
 - Extensions live in `%APPDATA%\tking\extensions\<id>`, staging in
-  `%LOCALAPPDATA%\tking\extensions\tmp`; catalog fetched only on
+  `%LOCALAPPDATA%\tking\extensions\tmp`; catalog fetched on
   manager/list/install.
 - Bridge: per-surface pipe `\\.\pipe\tking-ext-<pid>-<n>`, env `TKING_BRIDGE`
   + `TKING_BRIDGE_TOKEN`; first request `hello {token, api}`; methods check
-  `known_method` + `allows`. `workspace.close` closes only panes opened via
+  `known_method` + `allows`. `workspace.close` closes panes opened via
   `workspace.open` (restored: `linked: None`); `dialog.choose` is additive
   api 1 under `dialogs`.
 - Named pipes serialize I/O per file object: read/write on one thread or
@@ -155,8 +157,7 @@ Through `0.12.0` (ADR 0026); agent `0.7.3` (`v0.7.3`). ADRs 0004–0026,
   `…tkinG`), else it activates the user's window. Type with
   `WM_KEYDOWN(VK_PACKET)`+`WM_CHAR`; drive a dialog via its
   `TkingListDialogWindow`/`TkingDialogWindow` handle (`-Hwnd` on `post.ps1`).
-  Enter with the completion popup open accepts it, not sends; Esc closes it
-  first.
+  Enter with the completion popup open accepts it; Esc closes it first.
 - `clear_live` clears by `drawn_layout`; Enter sends, Tab accepts
   completion; phase footer keeps `bg N` before status (`is_bg_badge`); shell
   timeout `Err` `timed out after N ms`, drawn `✗ timed out … · time`.
@@ -170,9 +171,8 @@ Through `0.12.0` (ADR 0026); agent `0.7.3` (`v0.7.3`). ADRs 0004–0026,
 - Usage: per-model `Usage.models`; `Usage.live` = footer estimate;
   `/compact` = `compact(force=true)`.
 - Plan chooser: `Accept`/`Edit`/`Cancel`; Edit sets `Tui::input_hint`;
-  Cancel/Esc keeps plan mode. Resume: exact id loads directly
-  (`Session::exists`); query matches normalized text/id; `/fork` copies
-  messages.
+  Cancel/Esc keeps plan mode. Resume: exact id loads (`Session::exists`);
+  query matches normalized text/id; `/fork` copies messages.
 - `webfetch`: 5-hop redirect loop re-checks each URL (DNS; local/private IPs
   refused unless `allow_local`); permission `web`; HTML→markdown-lite in
   `src/web.rs`.
@@ -186,8 +186,8 @@ Through `0.12.0` (ADR 0026); agent `0.7.3` (`v0.7.3`). ADRs 0004–0026,
 
 - `cargo fmt --check && … ; echo DONE` hides failures; run checks separately.
   `cargo test -p tking-app` needs `TKING_SHELL_INTEGRATION=` unset (this
-  shell runs in tking). No foreground window here (`SendInput` error 5):
-  post `WM_*` messages; capture with `PrintWindow(hwnd, hdc, 2)`.
+  shell runs in tking). No foreground window (`SendInput` error 5): post
+  `WM_*` messages; capture with `PrintWindow(hwnd, hdc, 2)`.
 - CI (GNU+MinGW) can't run locally: first run is a push. Assets immutable per
   tag (changed build → new tag). Public repo: anonymous downloads; 404 = no
   release.
