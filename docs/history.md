@@ -2591,3 +2591,20 @@ turn,compact,tasks,hooks,config,prompt}.rs` (323 / 292 / 497 / 518 / 1109 /
 `omo-native-code-reviewer` APPROVE/WATCH без findings,
 `.omo/evidence/p3-18c-code-review.md`). CI run 50312204366 success
 (`6fe5191`). План `module-split.md` закрыт.
+
+
+Agent 0.9.0-dev — T2 M1 `subagent::SubagentRequest` (2026-12-18, tking-agent
+`b98927e`, не выпущен): долг ревью T2 — параметры `subagent::run` (6 позиционных
+аргументов) и `subagent::spawn_background` (7) сгруппированы в
+`pub struct SubagentRequest { prompt, provider, config, root, max_steps,
+preloaded }`; `run(request)` и `spawn_background(request, worktree)` —
+`worktree` остаётся отдельным аргументом (его использует вызывающий после
+возврата `run` для коммита ветки и только фоновые агенты им владеют).
+Вызовы в `src/agent/turn.rs` (фон и параллельный поток) и 16 вызовов в
+тестах `subagent::tests` переведены на именованные поля; поведение не
+менялось. `cargo fmt --all --check`, `cargo clippy --all-targets -- -D
+warnings`, `cargo test` (294 lib + 2 bin passed; 5 `tui::tests` падают и
+на базовом коммите — env ANSI, не связаны). Ревью — самостоятельно
+(сабагент-ревьюер в сессии недоступен), evidence
+`.omo/evidence/t2-m1-self-review.md`. План `module-split.md`: M1 перенесён
+из «Вне рамок» в «Закрытый долг после плана».

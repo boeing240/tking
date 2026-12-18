@@ -13,7 +13,9 @@ Agent 0.9.0 released (`v0.9.0`); tking 0.12.0 released.
   (`3579b12`) and T3 (`f0cb789`) in 0.9.0 (`aa1f56a`, `v0.9.0`).
 - Plan `module-split.md` closed: P3-18a `tui.rs` → `tui/`, P3-18b
   `tools.rs` → `tools/`, P3-18c `lib.rs` → `agent.rs` + `agent/`
-  (`6fe5191`). Next: T2 M1 (`subagent::run` params as a type) or a new ask.
+  (`6fe5191`). T2 M1 debt closed (`b98927e`, unreleased):
+  `subagent::SubagentRequest` for `run`/`spawn_background`. Next: a new
+  ask or backlog.
 
 ## Milestones
 
