@@ -1781,6 +1781,22 @@ mod tests {
     }
 
     #[test]
+    fn alt_screen_hides_the_shell_and_restores_it() {
+        let mut session = Session::new(20, 4).expect("create session");
+        session.feed(b"shell line");
+        assert_eq!(session.text().expect("text")[0], "shell line");
+
+        session.feed(b"\x1b[?1049h");
+        let rows = session.text().expect("text");
+        assert!(rows.iter().all(|row| row.trim().is_empty()), "{rows:?}");
+        session.feed(b"\x1b[1;1Hagent frame");
+        assert_eq!(session.text().expect("text")[0].trim_end(), "agent frame");
+
+        session.feed(b"\x1b[?1049l");
+        assert_eq!(session.text().expect("text")[0], "shell line");
+    }
+
+    #[test]
     fn a_cleared_row_is_not_a_prompt() {
         let mut session = Session::new(20, 4).expect("create session");
         session.feed(b"\x1b]133;A\x07PS> \x1b]133;B\x07");

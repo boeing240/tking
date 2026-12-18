@@ -2696,3 +2696,26 @@ Plan `agent-mode.md` 2.1 — двусторонний push в bridge (2026-12-18
 доходит 150 мс, после `hello` доходит, следующий request получает ответ).
 `cargo test -p tking-app -p tking-core` и `cargo clippy -p tking-app
 --all-targets` зелёные (без `TKING_SHELL_INTEGRATION`). Следующий: 2.2.
+
+Plan `agent-mode.md` 2.2 — состояние agent-mode панели (2026-12-18):
+`core/src/config.rs`: `Action::ToggleAgentMode`, имя `toggle_agent_mode`,
+bind `ctrl|shift, A` (тест `action_for(GhosttyKey::A, ctrl_shift)`).
+`app.rs`: `AgentPane { bridge_pane, running }`, `agent_panes`,
+`agent_children: HashMap<PaneId, AgentChild>` (`child`), `agent_env`
+(переопределение env в тестах), `spawn_agent` (в тестах false);
+`Surface.pty` стал `Option<Box<dyn Pty>>`; `ENTER_ALT_SCREEN`/
+LEAVE_ALT_SCREEN` = `ESC[?1049h` / `ESC[?1049l ESC[?25h`; `enter_agent_mode`:
+`Endpoint::new()` + `ensure_agent_bridge` (манифест `agent_manifest()`,
+id `agent`, `agent.exe`), убивает shell pty, `feed(ENTER_ALT_SCREEN)`,
+спавнит `installed/<id>/agent.exe --agent-mode` без PTY через
+`spawn_agent_process` (`CREATE_NO_WINDOW`, stdio null, env `TKING_SURFACE=
+agent.agent`, `TKING_PANE`, `TKING_BRIDGE`, `TKING_BRIDGE_TOKEN`, тема);
+`leave_agent_mode`: `end_agent_mode` (kill+wait, `Bridge::close` удалён),
+`feed(LEAVE_ALT_SCREEN)`, `spawn_surface` нового shell; `close_surface_handle`
+и `shutdown` зовут `end_agent_mode`/убивают детей. Тесты:
+`session::tests::alt_screen_hides_the_shell_and_restores_it`;
+`app::agent_tests::toggling_agent_mode_switches_the_alternate_screen_and_restores_the_shell`
+(`#[ignore]`, свой `EventLoop::with_any_thread(true)`, `State::new` реальный
+shell): проверено — `cargo test -p tking-app --lib -- --ignored agent_tests::`
+зелёный, `cargo test -p tking-core -p tking-app --lib` (51+157) и
+`cargo clippy -p tking-app -p tking-core --all-targets` зелёные. Следующий: 2.3.

@@ -404,7 +404,8 @@ impl App {
 /// One terminal surface: its VT state and the child it drives.
 struct Surface {
     session: Session,
-    pty: Box<dyn Pty>,
+    /// The pane's pty while it runs the shell or an extension surface.
+    pty: Option<Box<dyn Pty>>,
     exited: bool,
     /// The last OSC 9;4 report of this pane.
     progress: Option<(ProgressState, Option<u8>)>,
@@ -416,6 +417,52 @@ struct Surface {
     linked: Option<PaneId>,
     /// The last finished command: `(command, exit, duration_ms)`.
     last_command: Option<(String, i32, u64)>,
+}
+
+/// Agent-mode state of one pane: the agent process owns the pane's bridge
+/// and draws frames into its VT.
+struct AgentPane {
+    /// The pane whose bridge carries the agent's commands.
+    bridge_pane: PaneId,
+    running: bool,
+}
+
+/// The extension id and program of the bundled agent companion.
+const AGENT_ID: &str = "agent";
+const AGENT_EXE: &str = "agent.exe";
+
+/// The child `agent.exe --agent-mode` of one pane.
+struct AgentChild {
+    child: std::process::Child,
+}
+
+/// The bytes that enter and leave the terminal's alternate screen.
+const ENTER_ALT_SCREEN: &[u8] = b"\x1b[?1049h";
+const LEAVE_ALT_SCREEN: &[u8] = b"\x1b[?1049l\x1b[?25h";
+
+/// Desktop shell that runs `agent.exe` for `--agent-mode`.
+#[cfg(windows)]
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+/// Start `agent.exe --agent-mode` as a child with no pty and no console:
+/// only its bridge talks to tking.
+fn spawn_agent_process(command: &CommandSpec) -> std::io::Result<std::process::Child> {
+    let mut process = std::process::Command::new(&command.program);
+    process
+        .args(&command.args)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    if let Some(cwd) = &command.cwd {
+        process.current_dir(cwd);
+    }
+    process.envs(command.env.iter().map(|(key, value)| (key, value)));
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        process.creation_flags(CREATE_NO_WINDOW);
+    }
+    process.spawn()
 }
 
 /// The find bar's state; the drawing data is rebuilt each frame.
@@ -495,6 +542,15 @@ struct State {
     extension_bindings: Vec<Binding>,
     /// Live extension bridges by pane.
     bridges: HashMap<PaneId, bridge::Bridge>,
+    /// Panes in agent mode, keyed by the pane the frames appear in.
+    agent_panes: HashMap<PaneId, AgentPane>,
+    /// The agent process of each pane in agent mode.
+    agent_children: HashMap<PaneId, AgentChild>,
+    /// Environment the agent pane's bridge hands out; tests override it.
+    agent_env: Option<Vec<(String, String)>>,
+    /// Whether to start the agent process on entering agent mode; tests
+    /// turn it off to drive the state by hand.
+    spawn_agent: bool,
     /// The last focused pane announced to extensions.
     last_focus: Option<PaneId>,
     mods: ModifiersState,
@@ -750,6 +806,10 @@ impl State {
             extension_bindings: Vec::new(),
             extensions_stamp: Vec::new(),
             bridges: HashMap::new(),
+            agent_panes: HashMap::new(),
+            agent_children: HashMap::new(),
+            agent_env: None,
+            spawn_agent: true,
             last_focus: None,
             mods: ModifiersState::empty(),
             config,
@@ -1427,6 +1487,7 @@ impl State {
                 self.apply_layout();
                 self.refresh();
             }
+            Action::ToggleAgentMode => self.toggle_agent_mode(),
             Action::GotoTab(number) => {
                 if self.workspace.goto_tab(number) {
                     self.after_tab_change();
@@ -2067,10 +2128,13 @@ impl State {
             Value::Object(vec![("pane".to_owned(), Value::Number(pane.0 as f64))]),
         );
         self.bridges.remove(&pane);
+        self.end_agent_mode(pane);
         self.kinds.remove(&pane);
         self.pending_links.remove(&pane);
         if let Some(mut surface) = self.surfaces.remove(&pane) {
-            let _ = surface.pty.kill();
+            if let Some(pty) = surface.pty.as_mut() {
+                let _ = pty.kill();
+            }
         }
     }
 
@@ -2097,6 +2161,154 @@ impl State {
     /// completed its handshake reaches here; unknown commands are ignored
     /// until the agent-mode items (2.2+) add their handlers.
     fn handle_bridge_command(&mut self, _pane: PaneId, _command: bridge::BridgeCommand) {}
+
+    fn toggle_agent_mode(&mut self) {
+        if self.role == Role::Quick {
+            return;
+        }
+        let pane = self.workspace.focused_pane();
+        if !self.surfaces.contains_key(&pane) {
+            return;
+        }
+        if self.agent_panes.contains_key(&pane) {
+            self.leave_agent_mode(pane);
+        } else {
+            self.enter_agent_mode(pane);
+        }
+        self.refresh();
+    }
+
+    /// Hand the pane over to the agent: the shell's pty goes away, the agent
+    /// drives the pane's VT through the pane's bridge, and the shell's screen
+    /// waits on the alternate screen until the agent leaves.
+    fn enter_agent_mode(&mut self, pane: PaneId) {
+        let Some(surface) = self.surfaces.get_mut(&pane) else {
+            return;
+        };
+        if surface.kind.extension_id().is_some() {
+            return;
+        }
+        // The bridge first: a pane whose pipe cannot start keeps its shell.
+        let endpoint = bridge::Endpoint::new();
+        let env = self
+            .agent_env
+            .clone()
+            .unwrap_or_else(|| agent_env(&self.config.theme, pane, &endpoint));
+        if self.ensure_agent_bridge(pane, endpoint).is_none() {
+            return;
+        }
+        let Some(surface) = self.surfaces.get_mut(&pane) else {
+            return;
+        };
+        if let Some(mut pty) = surface.pty.take() {
+            let _ = pty.kill();
+        }
+        surface.exited = false;
+        surface.progress = None;
+        surface.session.feed(ENTER_ALT_SCREEN);
+        let running = self.agent_children.contains_key(&pane);
+        self.agent_panes.insert(
+            pane,
+            AgentPane {
+                bridge_pane: pane,
+                running,
+            },
+        );
+        if running || !self.spawn_agent {
+            return;
+        }
+        let Some(program) = self
+            .installed
+            .iter()
+            .find(|item| item.manifest.id == AGENT_ID)
+            .map(|item| item.dir.join(AGENT_EXE))
+            .filter(|path| path.is_file())
+        else {
+            return;
+        };
+        let command = CommandSpec {
+            program: program.to_string_lossy().into_owned(),
+            args: vec!["--agent-mode".to_owned()],
+            cwd: None,
+            env,
+        };
+        match spawn_agent_process(&command) {
+            Ok(child) => {
+                self.agent_children.insert(pane, AgentChild { child });
+                if let Some(entry) = self.agent_panes.get_mut(&pane) {
+                    entry.running = true;
+                }
+            }
+            Err(err) => eprintln!("tking: agent: {err}"),
+        }
+    }
+
+    /// Start the pane's bridge when it has none; `None` when it could not
+    /// start.
+    fn ensure_agent_bridge(&mut self, pane: PaneId, endpoint: bridge::Endpoint) -> Option<()> {
+        if self.bridges.contains_key(&pane) {
+            return Some(());
+        }
+        let manifest = agent_manifest();
+        let surface = manifest.surface(None)?.clone();
+        let proxy = self.proxy.clone();
+        let on_request = move |request: bridge::BridgeRequest, reply: mpsc::Sender<Value>| {
+            let _ = proxy.send_event(UserEvent::Bridge {
+                pane,
+                request,
+                reply,
+            });
+        };
+        let closed_proxy = self.proxy.clone();
+        let on_closed = move || {
+            let _ = closed_proxy.send_event(UserEvent::BridgeClosed(pane));
+        };
+        let command_proxy = self.proxy.clone();
+        let on_command = move |command: bridge::BridgeCommand| {
+            let _ = command_proxy.send_event(UserEvent::BridgeCommand { pane, command });
+        };
+        match bridge::Bridge::start_with_commands(
+            endpoint, &manifest, &surface, on_request, on_command, on_closed,
+        ) {
+            Ok(handle) => {
+                self.bridges.insert(pane, handle);
+                Some(())
+            }
+            Err(err) => {
+                eprintln!("tking: {err}");
+                None
+            }
+        }
+    }
+
+    /// Leave agent mode: the agent dies, the shell's screen comes back and a
+    /// fresh shell starts in the pane.
+    fn leave_agent_mode(&mut self, pane: PaneId) {
+        self.end_agent_mode(pane);
+        let Some(surface) = self.surfaces.get_mut(&pane) else {
+            return;
+        };
+        surface.session.feed(LEAVE_ALT_SCREEN);
+        if let Ok((cols, rows)) = surface.session.size() {
+            if let Err(err) = self.spawn_surface(pane, cols, rows) {
+                eprintln!("tking: {err}");
+            }
+        }
+    }
+
+    /// Stop the agent that serves `pane` and forget its bridge.
+    fn end_agent_mode(&mut self, pane: PaneId) {
+        let Some(agent) = self.agent_panes.remove(&pane) else {
+            return;
+        };
+        if let Some(mut agent) = self.agent_children.remove(&pane) {
+            let _ = agent.child.kill();
+            let _ = agent.child.wait();
+        }
+        if let Some(entry) = self.bridges.remove(&agent.bridge_pane) {
+            entry.close();
+        }
+    }
 
     fn handle_bridge(
         &mut self,
@@ -2651,8 +2863,14 @@ impl State {
 
     fn shutdown(&mut self) {
         self.save_state();
+        for (_, mut agent) in self.agent_children.drain() {
+            let _ = agent.child.kill();
+            let _ = agent.child.wait();
+        }
         for (_, mut surface) in self.surfaces.drain() {
-            let _ = surface.pty.kill();
+            if let Some(pty) = surface.pty.as_mut() {
+                let _ = pty.kill();
+            }
         }
     }
 
@@ -2774,7 +2992,7 @@ impl State {
             pane,
             Surface {
                 session,
-                pty,
+                pty: Some(pty),
                 exited: false,
                 progress: None,
                 images: 0,
@@ -3020,7 +3238,9 @@ impl State {
             {
                 eprintln!("tking: {err}");
             }
-            if let Err(err) = surface.pty.resize(PtySize { cols, rows }) {
+            if let Some(pty) = surface.pty.as_mut()
+                && let Err(err) = pty.resize(PtySize { cols, rows })
+            {
                 eprintln!("tking: {err}");
             }
         }
@@ -3848,6 +4068,42 @@ fn theme_value(theme: &tking_core::Theme) -> Value {
     )
 }
 
+/// The environment `agent.exe --agent-mode` starts with: the theme, its
+/// pane, and the bridge endpoint it connects to.
+fn agent_env(
+    theme: &tking_core::Theme,
+    pane: PaneId,
+    endpoint: &bridge::Endpoint,
+) -> Vec<(String, String)> {
+    let mut env = theme_env(theme);
+    env.push(("TKING_SURFACE".to_owned(), format!("{AGENT_ID}.agent")));
+    env.push(("TKING_PANE".to_owned(), pane.0.to_string()));
+    env.push(("TKING_BRIDGE".to_owned(), endpoint.pipe.clone()));
+    env.push(("TKING_BRIDGE_TOKEN".to_owned(), endpoint.token.clone()));
+    merged_env(env)
+}
+
+fn agent_manifest() -> tking_core::Manifest {
+    tking_core::Manifest {
+        id: AGENT_ID.to_owned(),
+        name: "tking agent".to_owned(),
+        version: tking_core::Version::parse("0.0.0").expect("version"),
+        api: tking_core::extension::API_VERSION,
+        min_tking: tking_core::Version::parse("0.0.0").expect("version"),
+        summary: String::new(),
+        author: String::new(),
+        homepage: None,
+        permissions: vec![tking_core::extension::Permission::Workspace],
+        surfaces: vec![tking_core::Surface {
+            id: "agent".to_owned(),
+            title: "Agent".to_owned(),
+            program: AGENT_EXE.to_owned(),
+            args: vec!["--agent-mode".to_owned()],
+            default_keybind: None,
+        }],
+    }
+}
+
 /// The parent environment plus `extra`, replacing keys case-insensitively.
 ///
 /// Windows keeps hidden per-drive working directory entries such as `=C:`
@@ -4282,6 +4538,92 @@ fn monitor_work_area(left: i32, top: i32, right: i32, bottom: i32) -> Option<Wor
         })
     } else {
         None
+    }
+}
+
+#[cfg(all(test, windows))]
+mod agent_tests {
+    use super::*;
+
+    /// Toggle agent mode on a real window with a real shell. Resumed runs
+    /// inside `run_app`, so the checks happen there and leave the result for
+    /// the test to assert.
+    #[test]
+    #[ignore = "owns the process event loop; run --ignored agent_tests::"]
+    fn toggling_agent_mode_switches_the_alternate_screen_and_restores_the_shell() {
+        use winit::application::ApplicationHandler;
+        use winit::event::WindowEvent;
+        use winit::event_loop::ActiveEventLoop;
+        use winit::window::WindowId;
+
+        struct Harness {
+            proxy: EventLoopProxy<UserEvent>,
+            result: Option<Result<(), String>>,
+        }
+        impl ApplicationHandler<UserEvent> for Harness {
+            fn resumed(&mut self, event_loop: &ActiveEventLoop) {
+                let check = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    let cli = Cli::default();
+                    let mut state =
+                        State::new(event_loop, self.proxy.clone(), cli, Role::Main).unwrap();
+                    let pane = state.workspace.focused_pane();
+                    assert!(state.surfaces.contains_key(&pane));
+                    state.toggle_agent_mode();
+                    assert!(state.agent_panes.contains_key(&pane));
+                    assert!(state.bridges.contains_key(&pane));
+                    let rows = state
+                        .surfaces
+                        .get_mut(&pane)
+                        .unwrap()
+                        .session
+                        .text()
+                        .unwrap();
+                    assert!(rows.iter().all(|row| row.trim().is_empty()), "{rows:?}");
+                    state.toggle_agent_mode();
+                    assert!(!state.agent_panes.contains_key(&pane));
+                    assert!(!state.bridges.contains_key(&pane));
+                    state.shutdown();
+                }));
+                self.result = Some(match check {
+                    Ok(()) => Ok(()),
+                    Err(payload) => Err(payload
+                        .downcast_ref::<String>()
+                        .cloned()
+                        .or_else(|| payload.downcast_ref::<&str>().map(|s| (*s).to_owned()))
+                        .unwrap_or_else(|| "panic".to_owned())),
+                });
+                event_loop.exit();
+            }
+            fn window_event(
+                &mut self,
+                _event_loop: &ActiveEventLoop,
+                _id: WindowId,
+                _event: WindowEvent,
+            ) {
+            }
+            fn user_event(&mut self, _event_loop: &ActiveEventLoop, _event: UserEvent) {}
+            fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+                if self.result.is_some() {
+                    event_loop.exit();
+                }
+            }
+        }
+        use winit::platform::windows::EventLoopBuilderExtWindows;
+
+        let event_loop = EventLoop::<UserEvent>::with_user_event()
+            .with_any_thread(true)
+            .build()
+            .expect("event loop");
+        let proxy = event_loop.create_proxy();
+        let mut harness = Harness {
+            proxy,
+            result: None,
+        };
+        event_loop.run_app(&mut harness).expect("run");
+        match harness.result.expect("resumed ran") {
+            Ok(()) => {}
+            Err(message) => panic!("{message}"),
+        }
     }
 }
 

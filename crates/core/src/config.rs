@@ -56,6 +56,7 @@ pub enum Action {
     GotoSplit(SplitDirection),
     ResizeSplit(SplitDirection, u16),
     ToggleSplitZoom,
+    ToggleAgentMode,
     GotoTab(usize),
     LastTab,
     NextTab,
@@ -918,6 +919,7 @@ fn action_text(action: Action) -> String {
             format!("resize_split:{},{cells}", split_direction_text(direction))
         }
         Action::ToggleSplitZoom => "toggle_split_zoom".to_owned(),
+        Action::ToggleAgentMode => "toggle_agent_mode".to_owned(),
         Action::GotoTab(number) => format!("goto_tab:{number}"),
         Action::LastTab => "last_tab".to_owned(),
         Action::NextTab => "next_tab".to_owned(),
@@ -1343,6 +1345,7 @@ fn parse_action(action: &str) -> Result<Action, String> {
         ("goto_split", Some(direction)) => parse_split_direction(direction).map(Action::GotoSplit),
         ("resize_split", Some(argument)) => parse_resize(argument),
         ("toggle_split_zoom", None) => Ok(Action::ToggleSplitZoom),
+        ("toggle_agent_mode", None) => Ok(Action::ToggleAgentMode),
         ("goto_tab", Some(number)) => number
             .parse()
             .map(Action::GotoTab)
@@ -1629,6 +1632,7 @@ pub fn default_bindings() -> Vec<Binding> {
             Action::ResizeSplit(SplitDirection::Down, 10),
         ),
         bind(ctrl | shift, Enter, Action::ToggleSplitZoom),
+        bind(ctrl | shift, A, Action::ToggleAgentMode),
         bind(alt, Digit1, Action::GotoTab(1)),
         bind(alt, Digit2, Action::GotoTab(2)),
         bind(alt, Digit3, Action::GotoTab(3)),
@@ -2043,6 +2047,10 @@ keybind = ctrl+shift+tab=previous_tab
         assert_eq!(
             config.action_for(GhosttyKey::Enter, ctrl_shift),
             Some(Action::ToggleSplitZoom)
+        );
+        assert_eq!(
+            config.action_for(GhosttyKey::A, ctrl_shift),
+            Some(Action::ToggleAgentMode)
         );
         assert_eq!(
             config.action_for(
