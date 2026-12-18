@@ -18,6 +18,8 @@ Agent 0.9.0 released (`v0.9.0`); tking 0.12.0 released.
   2A agent-mode в той же панели (`Ctrl+Shift+A`, ANSI в VT, push в
   bridge) → tking 0.14.0; компаньон в `tking-agent`. **1.1 done**
   (`API_VERSION = 2`, тесты/пример/индекс обновлены). **Next: 1.2.**
+  Вне 2A добавлен пункт **2.9** (сабагент-ревьюер не падает по
+  `max_steps`, `tking-agent`).
 
 ## Milestones
 
