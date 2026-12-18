@@ -13,7 +13,7 @@ Agent 0.9.0 released (`v0.9.0`); tking 0.12.0 released.
   in 0.8.0; T2 (`3579b12`) and T3 (`f0cb789`) released in 0.9.0
   (`aa1f56a`, `v0.9.0`).
 - P3-18 (`tking-agent/docs/plans/module-split.md`): P3-18a `src/tui.rs` →
-  `src/tui/` done; next P3-18b `src/tools.rs` → `src/tools/`, then P3-18c
+  `src/tui/` and P3-18b `src/tools.rs` → `src/tools/` done; next P3-18c
   `src/lib.rs` → `src/agent.rs` + `src/agent/`.
 
 ## Milestones

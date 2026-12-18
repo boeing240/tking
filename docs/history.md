@@ -2547,3 +2547,21 @@ replay): ввод/backspace, completion overlay, `/help`, resize 60×12 → 40×
 `top == 0` исправлен; M2 тесты L8 добавлены; L1 лишние `pub(super)` убраны;
 L2 `LayoutOp::Fill` слит с `Cell(' ')`); evidence
 `.omo/evidence/p3-18a-code-review.md`. Дальше P3-18b (`tools.rs`).
+
+Agent 0.9.0-dev — P3-18b `src/tools.rs` → `src/tools/` (2026-12-18,
+tking-agent `9ff7cc1`, не выпущен): `src/tools.rs` (3084 строки) разбит на
+корень (102 строки: `ToolOutcome`, `ToolContext`, `execute`,
+`execute_inner`, `arg_*`, `mod`/`pub use`) и подмодули
+`src/tools/{fs,process,todo,misc,specs,tests}.rs` (254 / 1084 / 211 / 139 /
+398 / 938 строк); `pub use`/`pub(crate) use` сохраняют прежние пути
+(`ToolOutcome`, `TodoStatus`, `TodoItem`, `BackgroundTasks`, `BgEvent`,
+`PersistentShell`, `ToolContext`, `execute`, `resolve`, `glob_match`,
+`tail_chars`, `render_todos`, `specs`, `pub(crate)` `kill_tree`/`decode_output`),
+приватные хелперы открыты `pub(super)` точечно. Логика не менялась:
+`cargo fmt --all --check`, `cargo clippy --all-targets -- -D warnings`,
+`cargo test` (299 lib + 2 bin passed; 23 теста в `tools/tests.rs` как было).
+Ревью `omo-native-code-reviewer` (deepseek-v4.1-flash-1214): APPROVE,
+findings нет (line-multiset сверка `HEAD:src/tools.rs` с новыми файлами,
+symbol parity, публичный API, минимальная видимость); evidence
+`.omo/evidence/p3-18b-code-review.md`. Дальше P3-18c (`lib.rs` → `agent.rs` +
+`agent/`).
