@@ -2719,3 +2719,29 @@ agent.agent`, `TKING_PANE`, `TKING_BRIDGE`, `TKING_BRIDGE_TOKEN`, тема);
 shell): проверено — `cargo test -p tking-app --lib -- --ignored agent_tests::`
 зелёный, `cargo test -p tking-core -p tking-app --lib` (51+157) и
 `cargo clippy -p tking-app -p tking-core --all-targets` зелёные. Следующий: 2.3.
+
+Plan `agent-mode.md` 2.3 — ввод в agent-mode (2026-12-18): новый
+`crates/app/src/agent_input.rs` — чистые конструкторы push-команд
+`key_command(&KeyInput)` (`agent.input {kind:"key", key:{key: GhosttyKey as
+i32 (0..=175, transmute с range-check), mods, text, action 0=release/1=press/
+2=repeat, unshifted}}`), `paste_command(text)`, `resize_command(cols, rows)`.
+`Bridge::send_command(line: Value)` кладёт готовую строку в очередь `events`
+(тот же writer, что у событий). `app.rs`: `State::key` после find bar/
+suggestions/bindings зовёт `route_key(input::key_input(...))` — если
+`agent_target(pane)` (`AgentPane { running: true, bridge_pane }`) есть, шлёт
+`agent_input(pane, key_command)` (release тоже) и в VT ничего не пишет;
+иначе — `session.key` как раньше. `ime_commit`/`paste_from_clipboard` → 
+`paste` (диалог confirm_paste не показывается — правила пасты у агента);
+`apply_layout` собирает `resized` и после цикла шлёт `resize` (только
+изменённый размер; borrow-конфликт с `get_mut`). Без живого агента
+(`running=false`) — всё идёт в VT/PTY, как до 2.3. Тесты: `agent_input::tests`
+(4: wire-код/моды/text/action/unshifted, все моды и action, round-trip
+0..=175 + -1/176 → None, paste/resize через `parse_command`);
+`bridge::tests::send_command_writes_an_agent_input_line` (клиент на pipe
+читает строку `{"command":"agent.input","params":{"kind":"resize",...}}`);
+live `agent_tests` расширен: hello через `handle_bridge`, клиент на pipe
+получает `resize` и `key`, VT панели пуст. Проверено: `cargo test -p
+tking-core -p tking-app --lib` (56+157) и `-- --ignored agent_tests::`
+зелёные (на машине установлен agent.exe 0.9.0: toggle его реально стартует,
+поэтому тест не требует `running=false`), `cargo fmt --all --check`,
+`cargo clippy -p tking-app -p tking-core --all-targets` чистые. Следующий: 2.4.

@@ -9,8 +9,9 @@ use std::time::{Duration, Instant, SystemTime};
 
 use tking_core::{
     Action, AppState, Binding, ClipboardPolicy, CommandSpec, Config, ConfigError, ConfigLoad,
-    PaneId, ProgressState, Pty, PtySize, PtySystem, Rect, SearchDirection, Session, SessionEvent,
-    SplitAxis, SplitDirection, SurfaceRef, Value, Version, WindowGeometry, WorkArea, Workspace,
+    KeyInput, PaneId, ProgressState, Pty, PtySize, PtySystem, Rect, SearchDirection, Session,
+    SessionEvent, SplitAxis, SplitDirection, SurfaceRef, Value, Version, WindowGeometry, WorkArea,
+    Workspace,
 };
 use tking_pty::WinPtySystem;
 use tking_ui::{
@@ -1240,11 +1241,43 @@ impl State {
                 return;
             }
         }
+        self.route_key(input::key_input(&event, self.mods));
+    }
+
+    /// Send one key to the focused pane: an agent-mode pane gets
+    /// `agent.input {kind:"key"}`, a terminal pane feeds its VT encoder.
+    /// Returns whether the key was delivered.
+    fn route_key(&mut self, input: KeyInput) -> bool {
         let pane = self.workspace.focused_pane();
+        if self.agent_target(pane).is_some() {
+            self.agent_input(pane, crate::agent_input::key_command(&input));
+            return true;
+        }
         if let Some(surface) = self.surfaces.get_mut(&pane)
-            && let Err(err) = surface.session.key(&input::key_input(&event, self.mods))
+            && let Err(err) = surface.session.key(&input)
         {
             eprintln!("tking: {err}");
+            return false;
+        }
+        true
+    }
+
+    /// The bridge that carries user input for `pane` while it is in
+    /// agent-mode, with a live agent on the other end.
+    fn agent_target(&self, pane: PaneId) -> Option<PaneId> {
+        let agent = self.agent_panes.get(&pane)?;
+        if !agent.running {
+            return None;
+        }
+        Some(agent.bridge_pane)
+    }
+
+    /// Queue one `agent.input` line for the agent that owns `pane`.
+    fn agent_input(&mut self, pane: PaneId, line: Value) {
+        if let Some(target) = self.agent_target(pane)
+            && let Some(entry) = self.bridges.get(&target)
+        {
+            entry.send_command(line);
         }
     }
 
@@ -3217,6 +3250,7 @@ impl State {
         self.update_cursor();
 
         let rects = self.pane_rects.clone();
+        let mut resized: Vec<(PaneId, u16, u16)> = Vec::new();
         for (pane, rect) in rects {
             let (cols, rows) = self.ui.grid_size(rect.width, rect.height);
             let Some(surface) = self.surfaces.get_mut(&pane) else {
@@ -3242,6 +3276,12 @@ impl State {
                 && let Err(err) = pty.resize(PtySize { cols, rows })
             {
                 eprintln!("tking: {err}");
+            }
+            resized.push((pane, cols, rows));
+        }
+        for (pane, cols, rows) in resized {
+            if self.agent_target(pane).is_some() {
+                self.agent_input(pane, crate::agent_input::resize_command(cols, rows));
             }
         }
     }
@@ -3283,6 +3323,11 @@ impl State {
             return;
         };
         let pane = self.workspace.focused_pane();
+        if self.agent_target(pane).is_some() {
+            // The agent applies its own paste rules (confirmation, blocks).
+            self.agent_input(pane, crate::agent_input::paste_command(&text));
+            return;
+        }
         let Some(surface) = self.surfaces.get_mut(&pane) else {
             return;
         };
@@ -3779,6 +3824,10 @@ impl State {
             return;
         }
         let pane = self.workspace.focused_pane();
+        if self.agent_target(pane).is_some() {
+            self.agent_input(pane, crate::agent_input::paste_command(text));
+            return;
+        }
         if let Some(surface) = self.surfaces.get_mut(&pane)
             && let Err(err) = surface.session.write(text.as_bytes())
         {
@@ -4579,6 +4628,95 @@ mod agent_tests {
                         .text()
                         .unwrap();
                     assert!(rows.iter().all(|row| row.trim().is_empty()), "{rows:?}");
+                    // A pane without a live agent keeps its keys in the VT.
+                    // (When agent.exe is installed on this machine, toggling
+                    // starts it, so `running` is true and keys go to it.)
+                    let target = state.agent_target(pane);
+                    if target.is_none() {
+                        let line = crate::agent_input::resize_command(80, 24);
+                        state.agent_input(pane, line);
+                        assert!(state.agent_target(pane).is_none());
+                    }
+                    // With a live agent on the pane's bridge, keys are pushed
+                    // to the agent and the pane's VT stays untouched.
+                    let endpoint = bridge::Endpoint::new();
+                    drop(state.bridges.remove(&pane));
+                    state.ensure_agent_bridge(pane, endpoint.clone()).unwrap();
+                    let (reply_tx, reply_rx) = mpsc::channel();
+                    state.handle_bridge(
+                        pane,
+                        bridge::BridgeRequest {
+                            id: 1,
+                            method: "hello".to_owned(),
+                            params: Value::Object(vec![
+                                ("token".to_owned(), Value::String(endpoint.token.clone())),
+                                ("api".to_owned(), Value::Number(2.0)),
+                            ]),
+                        },
+                        reply_tx,
+                    );
+                    assert!(reply_rx.try_recv().is_ok());
+                    // An already running agent (started by the first toggle,
+                    // when agent.exe is installed) keeps its child; the test
+                    // owns only the bridge.
+                    state.agent_panes.get_mut(&pane).unwrap().running = true;
+                    let mut client = std::fs::OpenOptions::new()
+                        .read(true)
+                        .write(true)
+                        .open(&endpoint.pipe)
+                        .unwrap();
+                    let line = crate::agent_input::resize_command(80, 24);
+                    state.agent_input(pane, line);
+                    let input = KeyInput {
+                        key: tking_core::GhosttyKey::G,
+                        mods: 0,
+                        action: tking_core::KeyAction::Press,
+                        text: "a".to_owned(),
+                        unshifted: Some('a'),
+                    };
+                    assert!(state.route_key(input));
+                    // Give the bridge writer a moment to flush the queue.
+                    std::thread::sleep(Duration::from_millis(200));
+                    let rows = state
+                        .surfaces
+                        .get_mut(&pane)
+                        .unwrap()
+                        .session
+                        .text()
+                        .unwrap();
+                    assert!(rows.iter().all(|row| row.trim().is_empty()), "{rows:?}");
+                    // A real client on the pipe receives resize, then key.
+                    let mut pending = Vec::new();
+                    let mut byte = [0u8; 1];
+                    let deadline = Instant::now() + Duration::from_secs(3);
+                    while Instant::now() < deadline {
+                        let read = client.read(&mut byte).unwrap();
+                        if read == 1 {
+                            pending.push(byte[0]);
+                            if byte[0] == b'\n'
+                                && pending.iter().filter(|&&b| b == b'\n').count() == 2
+                            {
+                                break;
+                            }
+                        }
+                    }
+                    let lines = String::from_utf8_lossy(&pending).to_string();
+                    let mut lines = lines.lines();
+                    let resize = lines.next().unwrap_or_default();
+                    assert!(resize.contains(r#""command":"agent.input""#), "{resize}");
+                    assert!(
+                        resize.contains(r#""kind":"resize","cols":80,"rows":24"#),
+                        "{resize}"
+                    );
+                    let key = lines.next().unwrap_or_default();
+                    assert!(key.contains(r#""kind":"key""#), "{key}");
+                    assert!(
+                        key.contains(&format!(r#""key":{}"#, tking_core::GhosttyKey::G as i32)),
+                        "{key}"
+                    );
+                    assert!(key.contains(r#""text":"a""#), "{key}");
+                    assert!(key.contains(r#""unshifted":"a""#), "{key}");
+                    drop(client);
                     state.toggle_agent_mode();
                     assert!(!state.agent_panes.contains_key(&pane));
                     assert!(!state.bridges.contains_key(&pane));

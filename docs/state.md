@@ -1,7 +1,7 @@
 # State
 
 > Current position; evidence `docs/history.md`. Keep under 10 KB.
-> Last updated: 2026-12-18 (2.1 → 2.2)
+> Last updated: 2026-12-18 (2.2 → 2.3)
 
 ## Goal
 
@@ -12,12 +12,11 @@ Agent 0.10.0 released (`v0.10.0`); tking 0.13.0 released (`v0.13.0`).
 - `agent-0.8.md`, `module-split.md` closed (`0.9.0`).
 - `docs/plans/agent-mode.md`: 1B → 0.13.0; 2A agent-mode в той же панели
   (`Ctrl+Shift+A`, ANSI в VT, push) → 0.14.0; компаньон `tking-agent`.
-  **1.1–1.5, 2.1, 2.2 done**; **Next: 2.3** (`agent.input`). Вне 2A: **2.9**.
+  **1.1–1.5, 2.1–2.3 done**; **Next: 2.4** (`agent.frame`). Вне 2A: **2.9**.
 
 ## Milestones
 
 0.13.0 (1B), agent `0.10.0`; ADRs 0004–0026, `ROADMAP.md`, `history.md`.
-
 ## Pitfalls
 
 ### Window and desktop
@@ -49,7 +48,8 @@ Agent 0.10.0 released (`v0.10.0`); tking 0.13.0 released (`v0.13.0`).
 - Scenes paint base solids, base glyphs, then overlays (`begin_overlay` for
   find bar/scrollbar). `Search` lives on the UI thread; convert
   `GhosttySelection` from `SELECTED_MATCH`/`VIEWPORT_MATCHES` to viewport at
-  once; `search_set` never under a render borrow.- Clipboard callbacks run inside `vt_write`: reply once, never call back into
+  once; `search_set` never under a render borrow.
+- Clipboard callbacks run inside `vt_write`: reply once, never call back into
   the terminal; `OpenClipboard` busy → `BUSY`. OSC 8/URLs untrusted: cap
   length, allow `http`/`https`/`mailto`.
 - Paste: `ghostty_terminal_paste` refuses `\n`/`\r`/`\x1b[201~` outside
@@ -69,7 +69,6 @@ Agent 0.10.0 released (`v0.10.0`); tking 0.13.0 released (`v0.13.0`).
   one), so style runs break there. Selection highlight swaps **resolved**
   colors (both `None` → nothing). `ghostty_tracked_grid_ref_snapshot` takes
   no terminal; a drag anchor must be tracked.
-
 ### Config and themes
 
 - `theme = X` replaces the theme at its line; later color lines live in
@@ -100,34 +99,37 @@ Agent 0.10.0 released (`v0.10.0`); tking 0.13.0 released (`v0.13.0`).
 ### Extensions and the bridge
 
 - Extensions live in `%APPDATA%\tking\extensions\<id>`, staging in
-  `%LOCALAPPDATA%\tking\extensions\tmp`; catalog fetched on manager/list/install.
+  `%LOCALAPPDATA%\tking\extensions\tmp`; catalog on manager/list/install.
 - Bridge: per-surface pipe `\\.\pipe\tking-ext-<pid>-<n>`, env `TKING_BRIDGE`
   + `TKING_BRIDGE_TOKEN`; `hello {token, api}`; `known_method` + `allows`;
   `workspace.close`: panes opened via `workspace.open` (restored:
   `linked: None`); `dialog.choose`; `workspace.zoom` (api 2) defaults to the
-  calling pane; `workspace.open {fullscreen}` zooms;
-  Push-команды (без `id`): `on_command` только после ответа с объектным
-  `result` (успешный `hello`); ошибки не отвечают. Alt-screen
-  `ESC[?1049h`/`l` работает в `Session::feed`; agent-mode убивает shell-PTY
-  и запускает `agent.exe --agent-mode` без PTY (`CREATE_NO_WINDOW`);
-  `agent_tests` (`#[ignore]`): `EventLoop::with_any_thread(true)`.
+  calling pane; `workspace.open {fullscreen}` zooms. Push-команды (без `id`):
+  `on_command` только после ответа с объектным `result`; обратно:
+  `Bridge::send_command`. `agent.input` (`agent_input::{key,paste,resize}_command`):
+  key — `{key: GhosttyKey as i32, mods, text, action 0/1/2, unshifted}`;
+  маршрут `State::route_key`, `ime_commit`/`paste_from_clipboard` → `paste`,
+  `apply_layout` → `resize`; только при `agent_target` (running).
+  Alt-screen `ESC[?1049h`/`l` в `Session::feed`; agent-mode убивает
+  shell-PTY и запускает `agent.exe --agent-mode` без PTY; `agent_tests`
+  (`#[ignore]`): `EventLoop::with_any_thread(true)`; toggle стартует реальный
+  `agent.exe` → `running`.
 - Named pipes serialize I/O per file object: read/write on one thread or
   deadlock. `Pipe::close` sets the flag, calls `CancelIoEx`, closes in
   `Pipe::drop` (`CloseHandle` waits on the reader's `ReadFile`).
   `WinHttpReadData` blocks until its buffer fills or the response ends: 512
   gives ~0.3 s batches. Decode UTF-8 per SSE line; shell output whole (UTF-8,
   else OEM CP — `cmd` prints CP866).
-- Extension env: `vars_os()` yields hidden per-drive entries (`=C:`, `=::`,
-  `=ExitCode`); `merge_env` drops `=` keys (spawn failed silently).
+- Extension env: `vars_os()` has hidden per-drive entries (`=C:` etc.);
+  `merge_env` drops `=` keys.
 - Agent persistent shell: `cmd /Q /D /V:ON /K "chcp 866>nul"` with
   `CREATE_NO_WINDOW`; CP866 in (CP 65001 pipe input gives U+FFFD), output
   UTF-8 else CP866. Each line sets `prompt __TK_P_<pid>_<seq>__& ...`;
   `reconcile()` consumes a finished command's token before input/signal.
   `shell_input` → `status: idle|running|exited`; `shell_signal interrupt`
   kills cmd's child tree (Toolhelp32) else kill-tree, `kill` kills tree;
-  plain `shell` errors busy while an interactive command lives; 0x03 on a
-  pipe drops cmd's next line. CI clippy (rust 1.100) is newer than local:
-  run the pushed check before tagging.
+  0x03 on a pipe drops cmd's next line. CI clippy (rust 1.100) is newer than
+  local: run the pushed check before tagging.
 - Esc/Ctrl+C latch in `cancel`; shell kills use `taskkill /F /T` or
   grandchildren hold pipes and reader joins hang. crossterm sends
   Press+Release: ignore `KeyEventKind::Release`; `ctrl+shift+a` opens the
@@ -145,7 +147,7 @@ Agent 0.10.0 released (`v0.10.0`); tking 0.13.0 released (`v0.13.0`).
   `TkingListDialogWindow`/`TkingDialogWindow` handle (`-Hwnd` on `post.ps1`).
   Enter with the completion popup open accepts it; Esc closes it first.
   Agent TUI live QA: `Bun.spawn(agent.exe, { terminal })` (ConPTY) → tking
-  `Session` + `resize()` → `line_cells()`; text and Enter separately.
+  `Session` + `resize()` → `line_cells()`.
 - Pinned panel (overlay, input/phase row, model row) in DECSTBM
   `ESC[1;{h-B}r`, one `ESC[?2026h`…`l` diff frame, `ESC[2K` per changed row;
   overlay/modal shrink scrolls the region up (cursor kept); `resize()` clears
@@ -165,9 +167,8 @@ Agent 0.10.0 released (`v0.10.0`); tking 0.13.0 released (`v0.13.0`).
   keeps plan mode. Resume: exact id (`Session::exists`); query matches
   normalized text/id; `/fork` copies messages. MCP/LSP: list calls follow
   `nextCursor` (≤20 pages, 16k cap); prompt `arguments` strings only;
-  `lsp_document_symbols`; `lsp_rename` (edits merged in root, rollback on
-  write failure, docs resynced); `mcp`/`lsp` (`lsp_rename` ask); hidden from
-  subagents.
+  `lsp_rename` (edits merged in root, rollback on write failure, docs
+  resynced); `mcp`/`lsp` ask; hidden from subagents.
 
 ### Process and verification
 

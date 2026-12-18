@@ -1,6 +1,6 @@
 # tking: agent fullscreen (1B) и agent-mode в панели (2A)
 
-Date: 2026-12-18. Status: **in progress** (1B done, released 0.13.0; 2A next).
+Date: 2026-12-18. Status: **in progress** (1B done, released 0.13.0; 2A 2.1–2.3 done).
 Repo: план для `tking` (`crates/core`, `crates/app`); компаньон —
 `tking-agent/docs/plans/agent-mode.md` (команды протокола).
 Источник: запрос «агент на весь экран, а не только в правой части

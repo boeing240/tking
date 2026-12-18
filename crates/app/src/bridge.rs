@@ -400,6 +400,13 @@ impl Bridge {
         let _ = self.events.send(event_value(name, params));
     }
 
+    /// Queue a push command for the extension (`{"command":...,"params":...}`):
+    /// the reverse direction, for example user input for an agent-mode pane.
+    /// `command_line` is the complete line built by [`crate::agent_input`].
+    pub fn send_command(&self, line: Value) {
+        let _ = self.events.send(line);
+    }
+
     /// Panes this extension opened and may close.
     pub fn opened(&self) -> &HashSet<PaneId> {
         &self.opened
@@ -893,6 +900,48 @@ mod tests {
             .unwrap();
         assert_eq!(read_line(&mut reader), r#"{"id":2,"result":true}"#);
         assert_eq!(request.recv_timeout(Duration::from_secs(2)).unwrap(), 1);
+        drop(client);
+        drop(bridge);
+    }
+
+    #[test]
+    fn send_command_writes_an_agent_input_line() {
+        use std::io::Read;
+        use std::time::Duration;
+
+        let (manifest, surface) = echo_bridge();
+        let endpoint = Endpoint::new();
+        let bridge = Bridge::start_with_commands(
+            endpoint.clone(),
+            &manifest,
+            &surface,
+            |_request, reply| {
+                let _ = reply.send(reply_value(1, Value::Bool(true)));
+            },
+            |_| {},
+            || {},
+        )
+        .unwrap();
+        let mut client = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&endpoint.pipe)
+            .unwrap();
+        bridge.send_command(crate::agent_input::resize_command(80, 24));
+        let mut line = Vec::new();
+        let mut byte = [0u8; 1];
+        let deadline = std::time::Instant::now() + Duration::from_secs(2);
+        while byte[0] != b'\n' && std::time::Instant::now() < deadline {
+            let n = client.read(&mut byte).unwrap();
+            if n == 1 {
+                line.push(byte[0]);
+            }
+        }
+        let text = String::from_utf8(line).unwrap();
+        assert_eq!(
+            text.trim_end(),
+            r#"{"command":"agent.input","params":{"kind":"resize","cols":80,"rows":24}}"#
+        );
         drop(client);
         drop(bridge);
     }

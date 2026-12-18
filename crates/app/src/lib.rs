@@ -1,5 +1,6 @@
 //! Windows application layer: winit window, D3D11 renderer, PTY wiring.
 
+pub mod agent_input;
 pub mod app;
 pub mod background;
 pub mod bridge;
