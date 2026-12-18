@@ -6,7 +6,7 @@ use crate::json::Value;
 use crate::update::Version;
 
 /// The extension API version this build implements.
-pub const API_VERSION: u32 = 1;
+pub const API_VERSION: u32 = 2;
 
 /// What an extension may ask the host bridge to do.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -537,7 +537,7 @@ mod tests {
         "id": "agent",
         "name": "AI Agent",
         "version": "0.1.0",
-        "api": 1,
+        "api": 2,
         "min_tking": "0.11.0",
         "summary": "An agent in a pane",
         "author": "boeing240",
@@ -565,7 +565,7 @@ mod tests {
         assert_eq!(manifest.id, "agent");
         assert_eq!(manifest.name, "AI Agent");
         assert_eq!(manifest.version, Version::parse("0.1.0").unwrap());
-        assert_eq!(manifest.api, 1);
+        assert_eq!(manifest.api, 2);
         assert_eq!(manifest.min_tking, Version::parse("0.11.0").unwrap());
         assert_eq!(manifest.summary, "An agent in a pane");
         assert_eq!(manifest.author, "boeing240");
@@ -599,9 +599,13 @@ mod tests {
         assert!(manifest.compatible(Version::parse("0.12.3").unwrap()));
         assert!(!manifest.compatible(Version::parse("0.10.0").unwrap()));
 
-        let future_api = MANIFEST.replace("\"api\": 1", "\"api\": 2");
+        let future_api = MANIFEST.replace("\"api\": 2", "\"api\": 3");
         let manifest = parse_manifest(&future_api).expect("valid manifest");
-        assert!(!manifest.compatible(Version::parse("0.11.0").unwrap()));
+        assert!(!manifest.compatible(Version::parse("0.13.0").unwrap()));
+
+        let old_api = MANIFEST.replace("\"api\": 2", "\"api\": 1");
+        let manifest = parse_manifest(&old_api).expect("valid manifest");
+        assert!(!manifest.compatible(Version::parse("0.13.0").unwrap()));
     }
 
     #[test]
@@ -673,7 +677,7 @@ mod tests {
                 "id": "agent",
                 "name": "AI Agent",
                 "version": "0.1.0",
-                "api": 1,
+                "api": 2,
                 "min_tking": "0.11.0",
                 "summary": "An agent in a pane",
                 "author": "boeing240",

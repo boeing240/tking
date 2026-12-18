@@ -617,7 +617,7 @@ mod tests {
                 "id": "echo",
                 "name": "Echo",
                 "version": "0.1.0",
-                "api": 1,
+                "api": 2,
                 "min_tking": "0.10.0",
                 "permissions": [],
                 "surfaces": [{"id": "echo", "title": "Echo", "program": "echo.ps1"}]
@@ -657,7 +657,7 @@ mod tests {
                 "id": "echo",
                 "name": "Echo",
                 "version": "0.1.0",
-                "api": 1,
+                "api": 2,
                 "min_tking": "0.10.0",
                 "permissions": [],
                 "surfaces": [{"id": "echo", "title": "Echo", "program": "echo.ps1"}]
@@ -683,12 +683,20 @@ mod tests {
         );
         let bad = Value::Object(vec![
             ("token".to_owned(), Value::String("nope".to_owned())),
-            ("api".to_owned(), Value::Number(1.0)),
+            ("api".to_owned(), Value::Number(2.0)),
         ]);
         assert_eq!(bridge.authenticate(&bad).unwrap_err(), "bad token");
-        let good = Value::Object(vec![
+        let old_api = Value::Object(vec![
             ("token".to_owned(), Value::String(bridge.token.clone())),
             ("api".to_owned(), Value::Number(1.0)),
+        ]);
+        assert_eq!(
+            bridge.authenticate(&old_api).unwrap_err(),
+            "unsupported api 1"
+        );
+        let good = Value::Object(vec![
+            ("token".to_owned(), Value::String(bridge.token.clone())),
+            ("api".to_owned(), Value::Number(2.0)),
         ]);
         bridge.authenticate(&good).unwrap();
         assert_eq!(

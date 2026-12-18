@@ -2608,3 +2608,14 @@ warnings`, `cargo test` (294 lib + 2 bin passed; 5 `tui::tests` падают и
 (сабагент-ревьюер в сессии недоступен), evidence
 `.omo/evidence/t2-m1-self-review.md`. План `module-split.md`: M1 перенесён
 из «Вне рамок» в «Закрытый долг после плана».
+
+
+Plan `agent-mode.md` 1.1 — bridge API 2 (2026-12-18): `API_VERSION = 2`
+(`crates/core/src/extension.rs`); `Bridge::authenticate` требует ровно
+`api: 2` (api 1 → `unsupported api 1`); `compatible()` манифестов и
+каталога отвергает api 1 и api 3. Обновлены фикстуры и тесты
+(`extension::tests` — `compatible` на 0.13.0 false для api 1/3,
+`bridge::tests` — старый api 1 отвергнут, `extensions::tests` — манифест
+echo api 2), пример `examples/extensions/echo` (manifest + `hello` api = 2
+в `echo.ps1`), `extensions/index.json` (api 2) и `extensions/README.md`.
+`cargo test -p tking-core -p tking-app` зелёный (155 core + 49 app + интеграции).

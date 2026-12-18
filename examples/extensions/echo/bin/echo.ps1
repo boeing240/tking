@@ -91,7 +91,7 @@ function Run-Line([string]$line) {
     return $true
 }
 
-Send-Request 'hello' @{ token = $token; api = 1 }
+Send-Request 'hello' @{ token = $token; api = 2 }
 Send-Request 'events.subscribe' @{ events = @('command_finished', 'focus_changed', 'pane_closed', 'theme_changed') }
 Send-Request 'context.pane' @{}
 

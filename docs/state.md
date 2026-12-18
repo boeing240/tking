@@ -1,7 +1,7 @@
 # State
 
 > Current position; evidence: `docs/history.md`. Keep under 10 KB.
-> Last updated: 2026-12-18
+> Last updated: 2026-12-18 (plan 1.1)
 
 ## Goal
 
@@ -16,7 +16,8 @@ Agent 0.9.0 released (`v0.9.0`); tking 0.12.0 released.
 - `docs/plans/agent-mode.md` **approved**: 1B agent fullscreen (API 2,
   `workspace.open {fullscreen:true}` / `workspace.zoom`) → tking 0.13.0;
   2A agent-mode в той же панели (`Ctrl+Shift+A`, ANSI в VT, push в
-  bridge) → tking 0.14.0; компаньон в `tking-agent`. **Next: 1.1.**
+  bridge) → tking 0.14.0; компаньон в `tking-agent`. **1.1 done**
+  (`API_VERSION = 2`, тесты/пример/индекс обновлены). **Next: 1.2.**
 
 ## Milestones
 

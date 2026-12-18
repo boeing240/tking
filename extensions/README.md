@@ -11,7 +11,7 @@ manager show. The catalog is read only when the user asks for it.
       "id": "agent",
       "name": "AI Agent",
       "version": "0.1.1",
-      "api": 1,
+      "api": 2,
       "min_tking": "0.11.0",
       "summary": "AI agent in the terminal with tools, permissions and tking pane context",
       "author": "boeing240",
@@ -28,7 +28,7 @@ Each entry describes one zip archive:
 
 - `id` matches `[a-z0-9-]+` and is the folder name under
   `%APPDATA%\tking\extensions`.
-- `version` is the extension version; `api` is the extension API version (1).
+- `version` is the extension version; `api` is the extension API version (2).
 - `min_tking` is the oldest tking release that can run it.
 - `permissions` is a subset of `terminal.read`, `terminal.input`, `workspace`,
   `dialogs` and `notify`; the install dialog asks the user to consent to

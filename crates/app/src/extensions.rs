@@ -402,7 +402,7 @@ mod tests {
         "id": "echo",
         "name": "Echo",
         "version": "0.1.0",
-        "api": 1,
+        "api": 2,
         "min_tking": "0.10.0",
         "summary": "Echoes the bridge context",
         "permissions": ["terminal.read", "notify"],
