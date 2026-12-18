@@ -11,11 +11,12 @@ Agent 0.9.0 released (`v0.9.0`); tking 0.12.0 released.
 
 - Plan `agent-0.8.md` closed: T1 in 0.7.3, pinned input in 0.8.0, T2
   (`3579b12`) and T3 (`f0cb789`) in 0.9.0 (`aa1f56a`, `v0.9.0`).
-- Plan `module-split.md` closed: P3-18a `tui.rs` → `tui/`, P3-18b
-  `tools.rs` → `tools/`, P3-18c `lib.rs` → `agent.rs` + `agent/`
-  (`6fe5191`). T2 M1 debt closed (`b98927e`, unreleased):
-  `subagent::SubagentRequest` for `run`/`spawn_background`. Next: a new
-  ask or backlog.
+- Plan `module-split.md` closed: P3-18a/b/c (`6fe5191`), T2 M1 debt closed
+  (`b98927e`, unreleased): `SubagentRequest`.
+- `docs/plans/agent-mode.md` **approved**: 1B agent fullscreen (API 2,
+  `workspace.open {fullscreen:true}` / `workspace.zoom`) → tking 0.13.0;
+  2A agent-mode в той же панели (`Ctrl+Shift+A`, ANSI в VT, push в
+  bridge) → tking 0.14.0; компаньон в `tking-agent`. **Next: 1.1.**
 
 ## Milestones
 
