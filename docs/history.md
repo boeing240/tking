@@ -2481,3 +2481,36 @@ bin (конфиг parse/round-trip, `task_args`, `skills::preload_prompt`,
 M2 — размеры модулей, P3-18; L1–L5 исправлены); evidence
 `.omo/evidence/t2-task-category-code-review.md`. Релиз (0.9.0) — отдельным
 шагом.
+
+Agent 0.9.0-dev — T3 MCP templates/prompts, LSP symbols/rename
+(2026-12-18, tking-agent `f0cb789`, не выпущен): MCP-листинги
+(`mcp_list_resources`, `mcp_list_resource_templates`, `mcp_list_prompts`)
+идут по `nextCursor` до 20 страниц (пустой курсор — конец, вывод до 16k);
+`mcp_list_resource_templates` (`resources/templates/list`, `uriTemplate —
+name (mime): description`), `mcp_list_prompts` (`prompts/list`, аргументы с
+`(required)`), `mcp_get_prompt` (`prompts/get`; `arguments` — объект
+строковых значений, иначе ошибка; блоки `role: text`, image/audio и
+встроенные ресурсы — сводкой, неизвестный тип — JSON; нет `messages` —
+ошибка, пусто — `no prompt messages`). LSP: `lsp_document_symbols`
+(`textDocument/documentSymbol`; вложенные дети с отступом, плоские
+`SymbolInformation`, виды 1–26, до 100 строк с `… N more`, пусто —
+`no symbols`) и `lsp_rename` (`textDocument/rename`; пустое имя — ошибка;
+`documentChanges`/`changes`, ресурсные операции и битые правки
+отклоняются; пути канонизируются и сливаются по каноническому пути до
+применения, выход за корень проекта запрещён; UTF-16 позиции и CRLF,
+пересечения/инверсии — ошибка; запись с откатом уже записанных файлов при
+сбое; после записи документы пересинхронизируются в сервере
+(`didChange`/`didOpen` + версия); `null` — `no rename edits`). Инструменты
+прописаны в спецификациях, диспетчере, `is_read_only` (`lsp_rename` —
+мутация), политиках (`mcp`/`lsp`; read-only allow, `lsp_rename` ask),
+отрисовке вызовов и скрыты от субагентов. README обновлён. Тесты: 297 lib
++ 2 bin (пагинация фикстуры, шаблоны/промпты и ошибки аргументов,
+символы/rename через фикстуру с проверкой версии документа, слияние разных
+написаний URI, атомарность при файле вне проекта, откат при сбое записи,
+диспетчер и позиции, политики, отрисовка, скрытие от субагентов), fmt и
+clippy clean. Ревью: раунд 1 BLOCK (H1 состояние документа LSP после
+rename, H2 откат записи, M1 строковые аргументы промпта, M2 слияние до
+канонизации, M3 тест пагинации) → раунд 2 APPROVE/WATCH; evidence
+`.omo/evidence/t3-mcp-prompts-lsp-symbols-rename-code-review.md` и
+`…-round2.md`. Долг: размеры модулей (P3-18). Релиз (0.9.0) — отдельным
+шагом.

@@ -9,9 +9,9 @@ Agent 0.8.0 released (`v0.8.0`); tking 0.12.0 released.
 
 ## Now
 
-- Plan `agent-0.8.md`: R1–S3, U1–U3, T1 shipped in 0.7.3; pinned input
-  shipped in 0.8.0; T2 `task {category}` done (`tking-agent 3579b12`,
-  unreleased); next T3 MCP templates/prompts, LSP rename.
+- Plan `agent-0.8.md`: R1–S3, U1–U3, T1 in 0.7.3; pinned input in 0.8.0;
+  T2 `task {category}` (`3579b12`) and T3 MCP templates/prompts, LSP
+  symbols/rename (`f0cb789`) done, unreleased; next `REL-0.8.0`.
 
 ## Milestones
 
@@ -27,9 +27,9 @@ Through `0.12.0` (ADR 0026); agent `0.8.0`. ADRs 0004–0026,
   `DwmExtendFrameIntoClientArea` 1 px. `Ui::header_layout`/`HeaderLayout::hit`
   are header geometry/hit-test. `winit` caches `VISIBLE`: toggle the quick
   window via `Window::set_visible`, not `ShowWindow`. State is written only on
-  a clean exit; post `WM_CLOSE` in tests. Swap chain is DirectComposition
-  premultiplied alpha: clear alpha is `background-opacity`, base solids
-  scale, overlays stay 1.0; `PrintWindow` is opaque. `WinHTTP` needs
+  a clean exit; post `WM_CLOSE` in tests. Swap chain DirectComposition
+  premultiplied alpha: clear alpha = `background-opacity`, base solids
+  scale, overlays 1.0; `PrintWindow` opaque. `WinHTTP` needs
   `WINHTTP_OPTION_REDIRECT_POLICY_ALWAYS` for GitHub asset redirects;
   session/connect handles outlive the request. `cargo build --release`
   builds libraries only; the window is `-p tking-app`.
@@ -70,8 +70,8 @@ Through `0.12.0` (ADR 0026); agent `0.8.0`. ADRs 0004–0026,
   `KeyCode::Enter` (`input::numpad_code`) → `\x1b[57414u` (`kpenter`); plain
   Enter stays `\r`.
 - Empty cells have no text; a wide char's trailing cell is empty, so style
-  runs break there. Selection highlight swaps **resolved** colors
-  (`StyleColor` both `None` swaps to nothing).
+  runs break there. Selection highlight swaps **resolved** colors (both
+  `None` swaps to nothing).
 - `ghostty_tracked_grid_ref_snapshot(ref, out)` takes no terminal; a drag
   anchor must be tracked.
 
@@ -153,8 +153,8 @@ Through `0.12.0` (ADR 0026); agent `0.8.0`. ADRs 0004–0026,
 - Pinned panel (overlay, input/phase row, model row) in DECSTBM
   `ESC[1;{h-B}r`, one `ESC[?2026h`…`l` diff frame, `ESC[2K` per changed row;
   overlay/modal shrink scrolls the region up (cursor kept); `resize()` clears
-  the region and repaints the tail from `transcript_styled`; `Event::Resize`
-  is handled inside a turn; ConPTY keeps row wrap flags.
+  and repaints the tail from `transcript_styled`; `Event::Resize` handled
+  inside a turn; ConPTY keeps row wrap flags.
 - Enter sends, Tab accepts completion; the phase row replaces the input while
   a turn runs and the model row stays under it; shell timeout `Err`
   `timed out after N ms`, drawn `✗ timed out … · time`.
@@ -170,17 +170,17 @@ Through `0.12.0` (ADR 0026); agent `0.8.0`. ADRs 0004–0026,
   explicit args win; `preloaded` survives `set_root`.
 - Usage: per-model `Usage.models`; `Usage.live` = footer estimate;
   `/compact` = `compact(force=true)`.
-- Plan chooser: `Accept`/`Edit`/`Cancel`; Edit sets `Tui::input_hint`;
-  Cancel/Esc keeps plan mode. Resume: exact id loads (`Session::exists`);
-  query matches normalized text/id; `/fork` copies messages.
+- Plan chooser `Accept`/`Edit`/`Cancel`; Edit sets `Tui::input_hint`;
+  Cancel/Esc keeps plan mode. Resume: exact id (`Session::exists`); query
+  matches normalized text/id; `/fork` copies messages.
 - `webfetch`: 5-hop redirect loop re-checks each URL (DNS; local/private IPs
   refused unless `allow_local`); permission `web`; HTML→markdown-lite in
   `src/web.rs`.
-- MCP/LSP: `mcp_list_resources`/`mcp_read_resource` (16k cap; blob → size;
-  transport error restarts server once); `lsp_definition`/
-  `lsp_references`/`lsp_hover` take 1-based `{path,line,character}` →
-  `path:line:col: snippet`; `mcp`/`lsp` permissions; read-only, hidden from
-  subagents.
+- MCP/LSP: list calls follow `nextCursor` (≤20 pages, 16k cap); prompt
+  `arguments` strings only; `lsp_document_symbols`; `lsp_rename` (edits
+  canonicalized/merged inside root, rollback on write failure, server docs
+  resynced); `mcp`/`lsp` permissions (`lsp_rename` ask, read-only allow);
+  hidden from subagents.
 
 ### Process and verification
 
