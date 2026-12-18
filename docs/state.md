@@ -11,11 +11,11 @@ Agent 0.8.0 released (`v0.8.0`); tking 0.12.0 released.
 
 - Plan `agent-0.8.md`: R1–S3, U1–U3, T1 shipped in 0.7.3; pinned input
   shipped in 0.8.0; T2 `task {category}` done (`tking-agent 3579b12`,
-  unreleased); next T3 MCP templates/prompts, LSP symbols/rename.
+  unreleased); next T3 MCP templates/prompts, LSP rename.
 
 ## Milestones
 
-Through `0.12.0` (ADR 0026); agent `0.8.0` (`v0.8.0`). ADRs 0004–0026,
+Through `0.12.0` (ADR 0026); agent `0.8.0`. ADRs 0004–0026,
 `ROADMAP.md`, `history.md`.
 
 ## Pitfalls
@@ -166,8 +166,8 @@ Through `0.12.0` (ADR 0026); agent `0.8.0` (`v0.8.0`). ADRs 0004–0026,
   `/model` saves it; compaction `compact_profile` → `smol` → current; task
   `profile` xor `provider`.
 - Task categories (`categories`): preset `provider`/`profile` (xor),
-  `max_steps` (0 error, >32 clamp), `skills` preloaded into the subagent
-  prompt; explicit `task` args win; `preloaded` survives `set_root`.
+  `max_steps` (0 error, >32 clamp), `skills` in the subagent prompt;
+  explicit args win; `preloaded` survives `set_root`.
 - Usage: per-model `Usage.models`; `Usage.live` = footer estimate;
   `/compact` = `compact(force=true)`.
 - Plan chooser: `Accept`/`Edit`/`Cancel`; Edit sets `Tui::input_hint`;
