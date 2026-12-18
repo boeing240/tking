@@ -2662,3 +2662,19 @@ true}` в cwd целевого шелла. Триггеры: `--fullscreen` (с�
 --all-targets -- -D warnings`, `cargo test` (302 + 2) — зелёные (окружение
 без `TKING_*`: внутри tking `Tui::new` наследует тему и 5 tui-тестов ждут
 пустую). Живой QA в tking — на 1.5.
+
+Plan `agent-mode.md` 1.5 — релизы tking 0.13.0 и tking-agent 0.10.0 (2026-12-18):
+tking-agent `a490b09` (`chore: release 0.10.0`: Cargo.toml/Cargo.lock/manifest.json
+0.10.0, api 2, min_tking 0.13.0), CI `50360157692` и release `50360697495`
+success, тег `v0.10.0`; `agent-0.10.0.zip` (830159 байт, sha256
+`fe46425791ce22bca11cf458488f7e1d71b7659b000d418bf739fd9a0ee96923`) совпадает
+с `SHA256SUMS`, `agent.exe --version` — `agent 0.10.0`, `manifest.json` 0.10.0.
+tking `702d509` (`chore: release 0.13.0`: Cargo.toml/Cargo.lock 0.13.0),
+`extensions/index.json` → agent 0.10.0, api 2, min_tking 0.13.0, url v0.10.0,
+sha256 выше; CI `50361710336` и release `50362421019` success, тег `v0.13.0`;
+`tking-0.13.0-x86_64-pc-windows-gnu.zip` (2920784 байт, sha256
+`1b2ffc38b1ed0bdc5549b451cef162a8053fa193ad777bb1334a716c37c8587a`) и
+`tking-setup-0.13.0.exe` (7313408 байт, sha256
+`db74ddbfcffe4ff1d3ff054e9ab441133ea68b246c21742b3fb604399592cfe8`) совпадают
+с `SHA256SUMS`; распакованный `tking.exe --version` — `tking 0.13.0`. 1B закрыт
+(1.1–1.5); дальше 2.1. Живой QA fullscreen в tking на 1.5 не запускался.

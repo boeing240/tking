@@ -1,24 +1,23 @@
 # State
 
 > Current position; evidence `docs/history.md`. Keep under 10 KB.
-> Last updated: 2026-12-18 (plan 1.4)
+> Last updated: 2026-12-18 (plan 1.5)
 
 ## Goal
 
-Agent 0.9.0 released (`v0.9.0`); tking 0.12.0 released.
+Agent 0.10.0 released (`v0.10.0`); tking 0.13.0 released (`v0.13.0`).
 
 ## Now
 
 - `agent-0.8.md`, `module-split.md` closed (`0.9.0`, `v0.9.0`).
 - `docs/plans/agent-mode.md`: 1B fullscreen → 0.13.0; 2A agent-mode в той
   же панели (`Ctrl+Shift+A`, ANSI в VT, push) → 0.14.0; компаньон
-  `tking-agent`. **1.1–1.4 done** (API 2, `workspace.open {fullscreen}`,
-  `workspace.zoom`, агент: `request_fullscreen`, `--fullscreen`/`/fullscreen`/
-  env). **Next: 1.5** (tking 0.13.0, agent 0.10.0, индекс, CI). Вне 2A: **2.9**.
+  `tking-agent`. **1.1–1.5 done** (1B закрыт: tking 0.13.0, agent 0.10.0,
+  индекс на 0.10.0). **Next: 2.1** (двусторонний push в bridge). Вне 2A: **2.9**.
 
 ## Milestones
 
-0.12.0 (ADR 0026), agent `0.9.0`; ADRs 0004–0026, `ROADMAP.md`, `history.md`.
+0.13.0 (agent-mode 1B), agent `0.10.0`; ADRs 0004–0026, `ROADMAP.md`, `history.md`.
 
 ## Pitfalls
 
