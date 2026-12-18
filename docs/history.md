@@ -2459,3 +2459,25 @@ published `agent-0.8.0.zip` (sha256
 `179076fbbc5c6e4bce85e921aed0144d705ee8e30d022265f33ed0bf93f4938c`,
 `SHA256SUMS` matches, extracted `agent.exe --version` prints `agent 0.8.0`,
 `manifest.json` version 0.8.0); `extensions/index.json` points at 0.8.0.
+
+Agent 0.9.0-dev — T2 `task {category}` (2026-12-18, tking-agent `3579b12`,
+не выпущен): конфиг получил `categories` (`CategoryConfig { description?,
+provider?, profile?, max_steps?, skills? }`, все поля опциональны, hot
+reload подхватывает); `task` принимает `category` — дефолтные
+провайдер/профиль (взаимоисключимы), `max_steps` (0 → ошибка, >32
+зажимается) и скиллы, чей `SKILL.md` дописывается в системный промпт
+субагента (`skills::preload_prompt`); явные `provider`/`profile`/
+`max_steps` перекрывают категорию; неизвестная категория/скилл или плохое
+имя падают до создания worktree/субагента. `preloaded` передаётся в
+foreground (`subagent::run`) и background (`spawn_background`), хранится в
+`WorkerState` и переживает `set_root` в worktree. Главный системный промпт
+перечисляет категории с описаниями (сортировка по имени). README: пример и
+описание `categories`, `category?` у `task`, hot reload. Тесты: 291 lib + 2
+bin (конфиг parse/round-trip, `task_args`, `skills::preload_prompt`,
+`task_plan_in` приоритеты/ошибки, `system_prompt`, сквозной `task` с
+моделью категории через `FixtureServer`, preloaded в `run`/
+`spawn_background`/`set_root`), fmt и clippy clean. Ревью: APPROVE/WATCH
+(M1 — параметры `subagent::run`/`spawn_background` сгруппировать в тип;
+M2 — размеры модулей, P3-18; L1–L5 исправлены); evidence
+`.omo/evidence/t2-task-category-code-review.md`. Релиз (0.9.0) — отдельным
+шагом.
