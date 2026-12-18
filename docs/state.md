@@ -1,7 +1,7 @@
 # State
 
 > Current position; evidence `docs/history.md`. Keep under 10 KB.
-> Last updated: 2026-12-18 (plan 1.3)
+> Last updated: 2026-12-18 (plan 1.4)
 
 ## Goal
 
@@ -9,13 +9,12 @@ Agent 0.9.0 released (`v0.9.0`); tking 0.12.0 released.
 
 ## Now
 
-- Plan `agent-0.8.md` closed (0.9.0, `v0.9.0`); `module-split.md` closed
-  (`6fe5191`, `b98927e`: `SubagentRequest`).
-- `docs/plans/agent-mode.md` **approved**: 1B fullscreen → 0.13.0; 2A
-  agent-mode в той же панели (`Ctrl+Shift+A`, ANSI в VT, push) → 0.14.0;
-  компаньон `tking-agent`. **1.1–1.3 done** (API 2, `workspace.open
-  {fullscreen:true}`, `workspace.zoom {pane?, on}` → `{pane, zoomed}`).
-  **Next: 1.4** (`request_fullscreen`). Вне 2A: **2.9** (`max_steps`).
+- `agent-0.8.md`, `module-split.md` closed (`0.9.0`, `v0.9.0`).
+- `docs/plans/agent-mode.md`: 1B fullscreen → 0.13.0; 2A agent-mode в той
+  же панели (`Ctrl+Shift+A`, ANSI в VT, push) → 0.14.0; компаньон
+  `tking-agent`. **1.1–1.4 done** (API 2, `workspace.open {fullscreen}`,
+  `workspace.zoom`, агент: `request_fullscreen`, `--fullscreen`/`/fullscreen`/
+  env). **Next: 1.5** (tking 0.13.0, agent 0.10.0, индекс, CI). Вне 2A: **2.9**.
 
 ## Milestones
 
@@ -109,10 +108,10 @@ Agent 0.9.0 released (`v0.9.0`); tking 0.12.0 released.
   `%LOCALAPPDATA%\tking\extensions\tmp`; catalog fetched on
   manager/list/install.
 - Bridge: per-surface pipe `\\.\pipe\tking-ext-<pid>-<n>`, env `TKING_BRIDGE`
-  + `TKING_BRIDGE_TOKEN`; first request `hello {token, api}`; methods check
-  `known_method` + `allows`; `workspace.close` closes panes opened via
-  `workspace.open` (restored: `linked: None`); `dialog.choose` under
-  `dialogs`; `workspace.zoom` (api 2) defaults to the calling pane.
+  + `TKING_BRIDGE_TOKEN`; `hello {token, api}`; `known_method` +
+  `allows`; `workspace.close`: panes opened via `workspace.open`
+  (restored: `linked: None`); `dialog.choose`; `workspace.zoom` (api 2)
+  defaults to the calling pane; `workspace.open {fullscreen}` zooms.
 - Named pipes serialize I/O per file object: read/write on one thread or
   deadlock. `Pipe::close` sets the flag, calls `CancelIoEx`, closes in
   `Pipe::drop` (`CloseHandle` waits on the reader's `ReadFile`).

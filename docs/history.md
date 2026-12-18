@@ -2644,3 +2644,21 @@ Zoom на другой вкладке — общий флаг (`goto_tab` его
 чужой фокус не остаётся). Тестов на `State` нет (нужно окно): проверка —
 `cargo test -p tking-core -p tking-app` зелёный (156 core + 49 app +
 интеграции) и `cargo clippy --workspace --all-targets`.
+
+Plan `agent-mode.md` 1.4 — агент просит fullscreen (`tking-agent`, 2026-12-18):
+`bridge.rs` — `hello` с `api: 2`, `workspace_open_with(cwd, fullscreen)`
+(`workspace.open` с `fullscreen: true`), `workspace_zoom(pane, on)` →
+`{pane, zoomed}`, `request_fullscreen()` → `workspace.zoom {on: true}` для
+своей панели (`bridge.pane != 0`), иначе `workspace.open {cwd, fullscreen:
+true}` в cwd целевого шелла. Триггеры: `--fullscreen` (стартовый запрос
+`Agent::startup_fullscreen`, ошибку печатает `report_fullscreen` в TUI),
+`TKING_FULLSCREEN=1|true|yes|on`, slash `/fullscreen`
+(`SlashCommand::Fullscreen`, группа Workspace, `/help`). `manifest.json` →
+`api: 2`, `min_tking: 0.13.0`, версия 0.9.0 до релиза 1.5; README. Тесты:
+`bridge::tests::fullscreen_request_zooms_the_attached_pane_or_opens_one`,
+`workspace_zoom_sends_pane_and_on_and_reads_the_reply`,
+`agent::tests::chat::fullscreen_command_zooms_the_attached_pane_or_opens_one`,
+парсер `--fullscreen`. Проверка: `cargo fmt --all -- --check`, `cargo clippy
+--all-targets -- -D warnings`, `cargo test` (302 + 2) — зелёные (окружение
+без `TKING_*`: внутри tking `Tui::new` наследует тему и 5 tui-тестов ждут
+пустую). Живой QA в tking — на 1.5.
