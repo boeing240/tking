@@ -2428,3 +2428,34 @@ success; `agent-0.7.3.zip` sha256
 `e1b9f5f23610a74c6babb271fe15bb6c9bed7413cf91b535176bfc0de09aa2b6` matches
 `SHA256SUMS`, extracted `agent.exe --version` prints `agent 0.7.3` and
 `manifest.json` has version 0.7.3; `extensions/index.json` points at 0.7.3.
+
+Agent 0.8.0 — pinned bottom input and model row, flicker-free frames
+(2026-12-18, tking-agent `1617f01`, release `68d79b4`, tag `v0.8.0`): the
+inline live region is replaced by a bottom panel in a DECSTBM scroll region
+(`ESC[1;{h-B}r`): completion overlay rows, the input (wrapped, multiline, up
+to 8 rows) or the phase row during a turn, then the model/status row pinned
+to the last screen row. Transcript output goes only into the region;
+`draw_live` builds the whole block as one synchronized frame (`ESC[?2026h`…
+`l`) and writes only rows that changed, so typing repaints one row and
+streaming one flush per chunk with no `ESC[J`. Modals/choosers expand the
+block, scroll the region up and keep the transcript cursor;
+`browse_transcript` restores the region and panel. `Tui::resize()` (new)
+recomputes the region, clears it, repaints the visible tail from the stored
+styled lines (`transcript_styled`) and redraws the panel; `Event::Resize` is
+handled in `main.rs`, both turn loops and the parallel-tool wait loop
+(`cancel::take_resized()`); `render_panel`/`write_transcript` fall back to a
+full repaint when the terminal size changed before the event arrived, and
+`restore_panel` does the same after a pager-time resize. Tests: 284 lib + 2
+bin (region bounds, frame diff, no `ESC[J`, overlay scroll, modal cursor,
+stale-region repaint, pager resize reflow, wrapped tab, height 2, leave
+cursor row). Live ConPTY QA (Bun terminal + tking `Session` replay):
+typing/backspace, `/help`, `/` completion overlay open/close, `/model`
+chooser, resize 60×12 → 40×8 → 60×16 clean, exit cursor below the transcript.
+Review: round 1 BLOCK (H1–H4, M1–M4, L1–L6) → round 2 BLOCK (H5: resize
+during a tool wait used a stale region) → round 3 APPROVE (WATCH: deferred
+`tui.rs` size M6, wrap duplication L8, low L9–L12). CI run 50259474973
+(feature) and 50259915186 (release) success; release run 50259928651
+published `agent-0.8.0.zip` (sha256
+`179076fbbc5c6e4bce85e921aed0144d705ee8e30d022265f33ed0bf93f4938c`,
+`SHA256SUMS` matches, extracted `agent.exe --version` prints `agent 0.8.0`,
+`manifest.json` version 0.8.0); `extensions/index.json` points at 0.8.0.

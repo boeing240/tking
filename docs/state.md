@@ -5,21 +5,18 @@
 
 ## Goal
 
-Agent 0.7.3 released (`v0.7.3`); tking 0.12.0 released.
+Agent 0.8.0 released (`v0.8.0`); tking 0.12.0 released.
 
 ## Now
 
-- Plan `agent-0.8.md`: R1–S3, U1–U3, T1 shipped in 0.7.3; next T2
-  `task {category}`.
-- Agent plan `pinned-input.md`: pinned bottom input + model row, typing
-  flicker fix (agreed).
-- Hotfix 0.7.3: no 24-step cap (`max_turn_steps` optional); real outcome
-  notifications.
-- Live pitfalls: libghostty-vt GB9; no flag emoji.
+- Plan `agent-0.8.md`: R1–S3, U1–U3, T1 shipped in 0.7.3; pinned input
+  shipped in 0.8.0; next T2 `task {category}`.
+- Agent 0.8.0: pinned bottom input + model row under it, one diff frame per
+  update, DECSTBM transcript region, resize (`plan pinned-input.md`).
 
 ## Milestones
 
-Through `0.12.0` (ADR 0026); agent `0.7.3` (`v0.7.3`). ADRs 0004–0026,
+Through `0.12.0` (ADR 0026); agent `0.8.0` (`v0.8.0`). ADRs 0004–0026,
 `ROADMAP.md`, `history.md`.
 
 ## Pitfalls
@@ -29,21 +26,14 @@ Through `0.12.0` (ADR 0026); agent `0.7.3` (`v0.7.3`). ADRs 0004–0026,
 - Frameless winit window answers `HTCLIENT` everywhere: app owns drag,
   resize (5 px band), double-click maximize; DWM shadow needs
   `DwmExtendFrameIntoClientArea` 1 px. `Ui::header_layout`/`HeaderLayout::hit`
-  are header geometry/hit-test.
-- `winit` caches `VISIBLE`: toggle the quick window via
-  `Window::set_visible`, not `ShowWindow`. State is written only on a clean
-  exit; post `WM_CLOSE` in tests. Swap chain is DirectComposition
+  are header geometry/hit-test. `winit` caches `VISIBLE`: toggle the quick
+  window via `Window::set_visible`, not `ShowWindow`. State is written only on
+  a clean exit; post `WM_CLOSE` in tests. Swap chain is DirectComposition
   premultiplied alpha: clear alpha is `background-opacity`, base solids
   scale, overlays stay 1.0; `PrintWindow` is opaque. `WinHTTP` needs
   `WINHTTP_OPTION_REDIRECT_POLICY_ALWAYS` for GitHub asset redirects;
   session/connect handles outlive the request. `cargo build --release`
   builds libraries only; the window is `-p tking-app`.
-
-### Dialogs
-
-- `crates/dialog`: frameless GDI windows, modal loop; `WS_EX_DLGMODALFRAME`
-  adds a 3 px white border. `ListDialog` button row (empty → `Close`); Enter
-  default, Esc cancels (`dialog.choose`).
 
 ### Panes, rendering, search
 
@@ -57,7 +47,7 @@ Through `0.12.0` (ADR 0026); agent `0.7.3` (`v0.7.3`). ADRs 0004–0026,
   first. `close_surface` closes pane, tab, window; a live child asks the
   close dialog, an exited one keeps its pane `(exited)`.
 - Glyph atlas is shared by panes and header: overflow clears and rebuilds
-  the frame or UVs go stale; coordinates hold per generation.
+  the frame or UVs go stale.
 - Scenes paint base solids, base glyphs, then overlays (`begin_overlay` for
   find bar/scrollbar). `Search` lives on the UI thread; convert
   `GhosttySelection` from `SELECTED_MATCH`/`VIEWPORT_MATCHES` to viewport
@@ -66,20 +56,20 @@ Through `0.12.0` (ADR 0026); agent `0.7.3` (`v0.7.3`). ADRs 0004–0026,
   into the terminal; `OpenClipboard` busy → `BUSY`. OSC 8/URLs untrusted:
   cap length, allow `http`/`https`/`mailto`.
 - Paste: `ghostty_terminal_paste` refuses `\n`/`\r`/`\x1b[201~` outside
-  bracketed paste; PSReadLine 2.0.0 has none, so trailing whitespace is
-  trimmed and the rest asks `dialog::confirm_paste`. Failures go to dialogs.
+  bracketed paste; PSReadLine 2.0.0 has none: trailing whitespace trimmed,
+  rest asks `dialog::confirm_paste`; failures go to dialogs.
 - `Ui::find_bar_layout` is geometry and `FindBarLayout::hit` hit-test; the
   bar is an overlay and never resizes the grid.
-- Suggestions: counts/recent per context (`%APPDATA%\tking\suggestions`);
-  popup up to 8, Ctrl+↑/↓ wrap, Tab replaces input, Esc dismisses per
-  pane/query, Enter and plain ↑/↓ pass to the shell.
+- Suggestions: per-context counts in `%APPDATA%\tking\suggestions`;
+  popup 8, Ctrl+↑/↓ wrap, Tab replaces, Esc per pane/query, Enter/↑/↓ pass
+  through.
 
 ### Input and vt
 
-- `KeyInput.unshifted` comes from `key_without_modifiers()`; without it
-  the Kitty encoder drops a modified key with no text (Ctrl+D). Numpad
-  Enter is `KeyCode::Enter` (`input::numpad_code`) as `\x1b[57414u`
-  (`kpenter`): opencode then inserts a newline; plain Enter stays `\r`.
+- `KeyInput.unshifted` = `key_without_modifiers()`; without it the Kitty
+  encoder drops a modified key with no text (Ctrl+D). Numpad Enter is
+  `KeyCode::Enter` (`input::numpad_code`) → `\x1b[57414u` (`kpenter`); plain
+  Enter stays `\r`.
 - Empty cells have no text; a wide char's trailing cell is empty, so style
   runs break there. Selection highlight swaps **resolved** colors
   (`StyleColor` both `None` swaps to nothing).
@@ -99,8 +89,8 @@ Through `0.12.0` (ADR 0026); agent `0.7.3` (`v0.7.3`). ADRs 0004–0026,
 - **`windows` stays 0.58**, `windows-sys` 0.60.x: 0.61+ needs
   `windows-link`/`dlltool`; wgpu is out (no D3D11 backend, DX12 needs 0.62,
   ADR 0008). `Session` is `!Send`: UI thread only; PTY reader forwards bytes
-  via `EventLoopProxy`. Release needs `ghostty-vt.dll` next to `tking.exe`;
-  `tking.exe` is console-subsystem CLI, `tking-gui.exe` window-subsystem.
+  via `EventLoopProxy`. Release needs `ghostty-vt.dll` beside `tking.exe`;
+  `tking.exe` is console CLI, `tking-gui.exe` window-subsystem.
 
 ### Shell integration
 
@@ -158,9 +148,17 @@ Through `0.12.0` (ADR 0026); agent `0.7.3` (`v0.7.3`). ADRs 0004–0026,
   `WM_KEYDOWN(VK_PACKET)`+`WM_CHAR`; drive a dialog via its
   `TkingListDialogWindow`/`TkingDialogWindow` handle (`-Hwnd` on `post.ps1`).
   Enter with the completion popup open accepts it; Esc closes it first.
-- `clear_live` clears by `drawn_layout`; Enter sends, Tab accepts
-  completion; phase footer keeps `bg N` before status (`is_bg_badge`); shell
-  timeout `Err` `timed out after N ms`, drawn `✗ timed out … · time`.
+- Agent TUI live QA: `Bun.spawn(agent.exe, { terminal })` (ConPTY) → tking
+  `Session` + `resize()` → `line_cells()`; write text and Enter separately
+  (a burst becomes `[paste #N]`).
+- Pinned panel (overlay, input/phase row, model row) in DECSTBM
+  `ESC[1;{h-B}r`, one `ESC[?2026h`…`l` diff frame, `ESC[2K` per changed row;
+  overlay/modal shrink scrolls the region up (cursor kept); `resize()` clears
+  the region and repaints the tail from `transcript_styled`; `Event::Resize`
+  is handled inside a turn; ConPTY keeps row wrap flags.
+- Enter sends, Tab accepts completion; the phase row replaces the input while
+  a turn runs and the model row stays under it; shell timeout `Err`
+  `timed out after N ms`, drawn `✗ timed out … · time`.
 - Hooks: `cmd /S /C` via `raw_arg`; `tools::decode_output`, `kill_tree`;
   `commands\<name>.md` → `/name args`, `$ARGUMENTS`, `[a-z0-9_-]`.
 - Todo: `done: true` → `Done`; `phases`/`items` replace, `updates` patch by
