@@ -1,7 +1,7 @@
 # State
 
 > Current position; evidence `docs/history.md`. Keep under 10 KB.
-> Last updated: 2026-12-18 (plan 1.5)
+> Last updated: 2026-12-18 (plan 1.5 → 2.1)
 
 ## Goal
 
@@ -13,7 +13,10 @@ Agent 0.10.0 released (`v0.10.0`); tking 0.13.0 released (`v0.13.0`).
 - `docs/plans/agent-mode.md`: 1B fullscreen → 0.13.0; 2A agent-mode в той
   же панели (`Ctrl+Shift+A`, ANSI в VT, push) → 0.14.0; компаньон
   `tking-agent`. **1.1–1.5 done** (1B закрыт: tking 0.13.0, agent 0.10.0,
-  индекс на 0.10.0). **Next: 2.1** (двусторонний push в bridge). Вне 2A: **2.9**.
+  индекс на 0.10.0). **2.1 done** (push-команды bridge: `parse_command`,
+  `Bridge::start_with_commands`, `UserEvent::BridgeCommand`, заглушка
+  `handle_bridge_command`). **Next: 2.2** (состояние agent-mode панели,
+  `Action::ToggleAgentMode`, alt-screen). Вне 2A: **2.9**.
 
 ## Milestones
 
@@ -110,7 +113,9 @@ Agent 0.10.0 released (`v0.10.0`); tking 0.13.0 released (`v0.13.0`).
   + `TKING_BRIDGE_TOKEN`; `hello {token, api}`; `known_method` +
   `allows`; `workspace.close`: panes opened via `workspace.open`
   (restored: `linked: None`); `dialog.choose`; `workspace.zoom` (api 2)
-  defaults to the calling pane; `workspace.open {fullscreen}` zooms.
+  defaults to the calling pane; `workspace.open {fullscreen}` zooms;
+  push-команды (без `id`): reader зовёт `on_command` только после ответа с
+  объектным `result` (успешный `hello`), ошибки команд не отвечают.
 - Named pipes serialize I/O per file object: read/write on one thread or
   deadlock. `Pipe::close` sets the flag, calls `CancelIoEx`, closes in
   `Pipe::drop` (`CloseHandle` waits on the reader's `ReadFile`).

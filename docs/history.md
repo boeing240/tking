@@ -2678,3 +2678,21 @@ sha256 выше; CI `50361710336` и release `50362421019` success, тег `v0.1
 `db74ddbfcffe4ff1d3ff054e9ab441133ea68b246c21742b3fb604399592cfe8`) совпадают
 с `SHA256SUMS`; распакованный `tking.exe --version` — `tking 0.13.0`. 1B закрыт
 (1.1–1.5); дальше 2.1. Живой QA fullscreen в tking на 1.5 не запускался.
+
+Plan `agent-mode.md` 2.1 — двусторонний push в bridge (2026-12-18): в
+`bridge.rs` строка `{"command":"...","params":{...}}` (без `id`) —
+`parse_command` → `BridgeCommand`; `Bridge::start_with_commands` (`start`
+делегирует с пустым `on_command`), reader-поток зовёт `on_command` без
+ответа. Авторизация: флаг `authenticated` живёт в reader-потоке и ставится
+только когда на запрос ушёл ответ с объектным `result` (успешный `hello`;
+ошибки и прочие методы — `Bool`/строка), поэтому команда до `hello`
+отбрасывается молча. В `app.rs`: `UserEvent::BridgeCommand { pane, command }`
+→ `State::handle_bridge_command` (пока пустая заглушка — команды
+`agent.input/frame/exit` придут в 2.2–2.4), маршрут в окно по
+`bridges.contains_key(&pane)`; `on_command` повешен в spawn-месте
+(bridge создаётся в общем месте для поверхностей и будущего agent-mode).
+Тесты `bridge::tests`: `commands_parse_without_an_id`,
+`commands_reach_the_handler_only_after_hello` (команда до `hello` не
+доходит 150 мс, после `hello` доходит, следующий request получает ответ).
+`cargo test -p tking-app -p tking-core` и `cargo clippy -p tking-app
+--all-targets` зелёные (без `TKING_SHELL_INTEGRATION`). Следующий: 2.2.

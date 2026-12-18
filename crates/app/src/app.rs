@@ -76,6 +76,11 @@ enum UserEvent {
     },
     /// An extension surface's bridge pipe closed.
     BridgeClosed(PaneId),
+    /// A command an extension pushed on its own over its bridge.
+    BridgeCommand {
+        pane: PaneId,
+        command: bridge::BridgeCommand,
+    },
 }
 
 /// The outcome of a background extension operation.
@@ -235,6 +240,15 @@ impl ApplicationHandler<UserEvent> for App {
                     state.surfaces.contains_key(&pane) || state.bridges.contains_key(&pane)
                 }) {
                     state.user_event(UserEvent::BridgeClosed(pane));
+                }
+            }
+            UserEvent::BridgeCommand { pane, command } => {
+                if let Some(state) = self
+                    .windows
+                    .values_mut()
+                    .find(|state| state.bridges.contains_key(&pane))
+                {
+                    state.user_event(UserEvent::BridgeCommand { pane, command });
                 }
             }
         }
@@ -834,6 +848,9 @@ impl State {
             }
             UserEvent::BridgeClosed(pane) => {
                 self.bridges.remove(&pane);
+            }
+            UserEvent::BridgeCommand { pane, command } => {
+                self.handle_bridge_command(pane, command);
             }
             UserEvent::Instance(command) => match command {
                 InstanceCommand::Activate => self.activate_window(),
@@ -2076,6 +2093,11 @@ impl State {
         }
     }
 
+    /// Apply a push command from an extension bridge. Only a bridge that
+    /// completed its handshake reaches here; unknown commands are ignored
+    /// until the agent-mode items (2.2+) add their handlers.
+    fn handle_bridge_command(&mut self, _pane: PaneId, _command: bridge::BridgeCommand) {}
+
     fn handle_bridge(
         &mut self,
         pane: PaneId,
@@ -2774,7 +2796,13 @@ impl State {
             let on_closed = move || {
                 let _ = closed_proxy.send_event(UserEvent::BridgeClosed(pane));
             };
-            match bridge::Bridge::start(endpoint, &manifest, &surface, on_request, on_closed) {
+            let command_proxy = self.proxy.clone();
+            let on_command = move |command: bridge::BridgeCommand| {
+                let _ = command_proxy.send_event(UserEvent::BridgeCommand { pane, command });
+            };
+            match bridge::Bridge::start_with_commands(
+                endpoint, &manifest, &surface, on_request, on_command, on_closed,
+            ) {
                 Ok(handle) => {
                     self.bridges.insert(pane, handle);
                 }

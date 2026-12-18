@@ -98,6 +98,35 @@ pub fn parse_request(line: &str) -> Result<BridgeRequest, String> {
     Ok(BridgeRequest { id, method, params })
 }
 
+/// One parsed bridge command pushed by an extension (no `id`, no reply).
+#[derive(Debug, Clone, PartialEq)]
+pub struct BridgeCommand {
+    pub command: String,
+    pub params: Value,
+}
+
+/// Parse one command line: `{"command":"...","params":{...}}`.
+pub fn parse_command(line: &str) -> Result<BridgeCommand, String> {
+    let value = Value::parse(line).map_err(|err| format!("bad command: {err}"))?;
+    if value.as_object().is_none() {
+        return Err("bad command: not an object".to_owned());
+    }
+    let command = value
+        .get("command")
+        .and_then(Value::as_str)
+        .ok_or_else(|| "bad command: missing command".to_owned())?
+        .to_owned();
+    let params = match value.get("params") {
+        None | Some(Value::Null) => Value::Object(Vec::new()),
+        Some(Value::Object(_)) => value
+            .get("params")
+            .cloned()
+            .unwrap_or(Value::Object(Vec::new())),
+        Some(_) => return Err("bad command: params must be an object".to_owned()),
+    };
+    Ok(BridgeCommand { command, params })
+}
+
 /// `{"id":N,"result":...}`.
 pub fn reply_value(id: u64, result: Value) -> Value {
     Value::Object(vec![
@@ -234,6 +263,20 @@ impl Bridge {
         on_request: impl Fn(BridgeRequest, mpsc::Sender<Value>) + Send + Sync + 'static,
         on_closed: impl Fn() + Send + Sync + 'static,
     ) -> Result<Bridge, String> {
+        Self::start_with_commands(endpoint, manifest, surface, on_request, |_| {}, on_closed)
+    }
+
+    /// Like [`Bridge::start`], with a handler for commands the extension
+    /// pushes on its own (`{"command":...}`, no reply). The handler only
+    /// runs after a `hello` reply succeeded on this pipe.
+    pub fn start_with_commands(
+        endpoint: Endpoint,
+        manifest: &Manifest,
+        surface: &Surface,
+        on_request: impl Fn(BridgeRequest, mpsc::Sender<Value>) + Send + Sync + 'static,
+        on_command: impl Fn(BridgeCommand) + Send + Sync + 'static,
+        on_closed: impl Fn() + Send + Sync + 'static,
+    ) -> Result<Bridge, String> {
         let name = wide(&endpoint.pipe);
         // SAFETY: `name` is a valid NUL-terminated string and the sizes are
         // plain numbers.
@@ -271,8 +314,9 @@ impl Bridge {
             let pipe = pipe.clone();
             let close = close.clone();
             let on_request = Arc::new(on_request);
+            let on_command = Arc::new(on_command);
             let on_closed = Arc::new(on_closed);
-            thread::spawn(move || serve(pipe, close, on_request, on_closed));
+            thread::spawn(move || serve(pipe, close, on_request, on_command, on_closed));
         }
         Ok(Bridge {
             pipe: Some(pipe),
@@ -440,8 +484,12 @@ fn serve(
     pipe: Arc<Pipe>,
     close: Arc<AtomicBool>,
     on_request: Arc<dyn Fn(BridgeRequest, mpsc::Sender<Value>) + Send + Sync>,
+    on_command: Arc<dyn Fn(BridgeCommand) + Send + Sync>,
     on_closed: Arc<dyn Fn() + Send + Sync>,
 ) {
+    // The reader sees the outcome of the `hello` reply it writes itself: a
+    // line with `result` marks the pipe authenticated for commands.
+    let mut authenticated = false;
     // SAFETY: the handle was just created by `CreateNamedPipeW`.
     let connected = unsafe { ConnectNamedPipe(pipe.handle, None) }.is_ok()
         // SAFETY: reports the last call's error.
@@ -469,6 +517,14 @@ fn serve(
                     if text.is_empty() {
                         continue;
                     }
+                    if let Ok(command) = parse_command(text) {
+                        // Commands carry no reply; unauthenticated or
+                        // malformed ones are dropped silently.
+                        if authenticated {
+                            on_command(command);
+                        }
+                        continue;
+                    }
                     match parse_request(text) {
                         Ok(request) => {
                             let (reply_tx, reply_rx) = mpsc::channel();
@@ -476,6 +532,15 @@ fn serve(
                             let Ok(value) = reply_rx.recv() else {
                                 break 'read;
                             };
+                            // A successful `hello` answers an object result;
+                            // only then do commands from this pipe count.
+                            if value.as_object().is_some_and(|fields| {
+                                fields.iter().any(|(key, result)| {
+                                    key == "result" && result.as_object().is_some()
+                                })
+                            }) {
+                                authenticated = true;
+                            }
                             pipe.write_line(&value);
                             if close.load(Ordering::Relaxed) {
                                 break 'read;
@@ -714,5 +779,121 @@ mod tests {
         assert!(bridge.wants("pane_closed"));
         assert!(!bridge.wants("focus_changed"));
         assert!(bridge.set_subscriptions(vec!["bogus".to_owned()]).is_err());
+    }
+
+    #[test]
+    fn commands_parse_without_an_id() {
+        let command = parse_command(r#"{"command":"agent.frame","params":{"ansi":"hi"}}"#).unwrap();
+        assert_eq!(command.command, "agent.frame");
+        assert_eq!(
+            command.params.get("ansi").and_then(Value::as_str),
+            Some("hi")
+        );
+        let command = parse_command(r#"{"command":"agent.exit"}"#).unwrap();
+        assert_eq!(command.command, "agent.exit");
+        assert_eq!(command.params, Value::Object(Vec::new()));
+        assert!(parse_command("not json").is_err());
+        assert!(parse_command(r#"{"id":1,"method":"notify"}"#).is_err());
+        assert!(parse_command(r#"{"command":7}"#).is_err());
+        assert!(parse_command(r#"{"command":"agent.exit","params":[]}"#).is_err());
+    }
+
+    fn echo_bridge() -> (Manifest, Surface) {
+        let manifest = tking_core::parse_manifest(
+            r#"{
+                "id": "echo",
+                "name": "Echo",
+                "version": "0.1.0",
+                "api": 2,
+                "min_tking": "0.10.0",
+                "permissions": [],
+                "surfaces": [{"id": "echo", "title": "Echo", "program": "echo.ps1"}]
+            }"#,
+        )
+        .unwrap();
+        let surface = manifest.surface(None).unwrap().clone();
+        (manifest, surface)
+    }
+
+    #[test]
+    fn commands_reach_the_handler_only_after_hello() {
+        use std::io::Write;
+        use std::time::Duration;
+
+        let (manifest, surface) = echo_bridge();
+        let endpoint = Endpoint::new();
+        let (commands_tx, commands) = mpsc::channel();
+        let (requests_tx, request) = mpsc::channel();
+        let bridge = Bridge::start_with_commands(
+            endpoint.clone(),
+            &manifest,
+            &surface,
+            move |request, reply| {
+                let _ = requests_tx.send(request.id);
+                // Mirror the real hello handler: object result, other
+                // methods a bool.
+                let result = if request.method == "hello" {
+                    Value::Object(Vec::new())
+                } else {
+                    Value::Bool(true)
+                };
+                let _ = reply.send(reply_value(request.id, result));
+            },
+            move |command| {
+                let _ = commands_tx.send(command);
+            },
+            || {},
+        )
+        .unwrap();
+        let mut client = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&endpoint.pipe)
+            .unwrap();
+        let mut reader = client.try_clone().unwrap();
+        let mut line = String::new();
+        let mut read_line = |reader: &mut std::fs::File| {
+            line.clear();
+            let mut byte = [0u8; 1];
+            use std::io::Read;
+            loop {
+                let n = reader.read(&mut byte).unwrap();
+                if n == 0 || byte[0] == b'\n' {
+                    break;
+                }
+                line.push(byte[0] as char);
+            }
+            line.clone()
+        };
+
+        // Before hello a command is dropped and gets no reply.
+        client.write_all(b"{\"command\":\"agent.exit\"}\n").unwrap();
+        assert!(commands.recv_timeout(Duration::from_millis(150)).is_err());
+
+        let hello = format!(
+            "{{\"id\":1,\"method\":\"hello\",\"params\":{{\"token\":\"{}\",\"api\":2}}}}\n",
+            endpoint.token
+        );
+        client.write_all(hello.as_bytes()).unwrap();
+        assert!(read_line(&mut reader).starts_with(r#"{"id":1,"result":"#));
+
+        client
+            .write_all(b"{\"command\":\"agent.frame\",\"params\":{\"ansi\":\"x\"}}\n")
+            .unwrap();
+        let command = commands.recv_timeout(Duration::from_secs(2)).unwrap();
+        assert_eq!(command.command, "agent.frame");
+        assert_eq!(
+            command.params.get("ansi").and_then(Value::as_str),
+            Some("x")
+        );
+
+        // A request after the command still gets its reply.
+        client
+            .write_all(b"{\"id\":2,\"method\":\"notify\",\"params\":{\"message\":\"m\"}}\n")
+            .unwrap();
+        assert_eq!(read_line(&mut reader), r#"{"id":2,"result":true}"#);
+        assert_eq!(request.recv_timeout(Duration::from_secs(2)).unwrap(), 1);
+        drop(client);
+        drop(bridge);
     }
 }
