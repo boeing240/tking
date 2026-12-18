@@ -2566,3 +2566,28 @@ symbol parity, публичный API, минимальная видимость
 `.omo/evidence/p3-18b-code-review.md`. CI run 50307618283 success
 (`9ff7cc1`). Дальше P3-18c (`lib.rs` → `agent.rs` +
 `agent/`).
+
+Agent 0.9.0-dev — P3-18c `src/lib.rs` → `src/agent.rs` + `src/agent/`
+(2026-12-18, tking-agent `6fe5191`, не выпущен): `src/lib.rs` (6439 строк)
+разбит на корень (27 строк: 21 `pub mod` + `pub use agent::{…}`) и модуль
+`src/agent`: `agent.rs` (400 строк: `Agent`, `Options`, `debug_log`,
+`root_with_cwd`, `resolve_root`, `new`, `reload_if_changed`,
+`switch_provider`, `persist_default_selection`, `switch_model`,
+`model_choices`, `build_status`, `build_status_right`, `update_status`,
+`attach_context`, `process_bridge_events`, `shutdown`) и подмодули
+`agent/{chat,compact,hooks,prompt,task,turn}.rs` (747 / 335 / 276 / 90 /
+182 / 914), тесты — `agent/tests.rs` (343) + `agent/tests/{sessions,chat,
+turn,compact,tasks,hooks,config,prompt}.rs` (323 / 292 / 497 / 518 / 1109 /
+157 / 330 / 53). Публичные пути `agent::*` сохранены `pub use` (16 имён)
+и `pub mod`; приватные хелперы соседей открыты `pub(super)` точечно (56, без
+`pub(crate)`). Логика не менялась: сверка токенов с `HEAD:src/lib.rs` —
+95/95 не-тестовых и 84/84 тестовых элементов идентичны (отличия только
+`pub(super)`, `crate::config::` в тестах и переносы rustfmt);
+`cargo fmt --all --check`, `cargo clippy --all-targets -- -D warnings`,
+`cargo test` (299 lib + 2 bin passed, 0 failed). Ревью самостоятельно
+(пользователь попросил не запускать ревьюера), findings нет: исправлены
+пустая строка после `#[cfg(test)] mod tests;` и пустые строки между
+константами; evidence `.omo/evidence/p3-18c-self-review.md` (плюс отчёт
+`omo-native-code-reviewer` APPROVE/WATCH без findings,
+`.omo/evidence/p3-18c-code-review.md`). CI run 50312204366 success
+(`6fe5191`). План `module-split.md` закрыт.

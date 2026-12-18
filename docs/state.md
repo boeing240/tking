@@ -9,12 +9,11 @@ Agent 0.9.0 released (`v0.9.0`); tking 0.12.0 released.
 
 ## Now
 
-- Plan `agent-0.8.md` closed: R1–S3, U1–U3, T1 in 0.7.3; pinned input
-  in 0.8.0; T2 (`3579b12`) and T3 (`f0cb789`) released in 0.9.0
-  (`aa1f56a`, `v0.9.0`).
-- P3-18 (`tking-agent/docs/plans/module-split.md`): P3-18a `src/tui.rs` →
-  `src/tui/` and P3-18b `src/tools.rs` → `src/tools/` done; next P3-18c
-  `src/lib.rs` → `src/agent.rs` + `src/agent/`.
+- Plan `agent-0.8.md` closed: T1 in 0.7.3, pinned input in 0.8.0, T2
+  (`3579b12`) and T3 (`f0cb789`) in 0.9.0 (`aa1f56a`, `v0.9.0`).
+- Plan `module-split.md` closed: P3-18a `tui.rs` → `tui/`, P3-18b
+  `tools.rs` → `tools/`, P3-18c `lib.rs` → `agent.rs` + `agent/`
+  (`6fe5191`). Next: T2 M1 (`subagent::run` params as a type) or a new ask.
 
 ## Milestones
 
@@ -158,9 +157,11 @@ Through `0.12.0` (ADR 0026); agent `0.9.0` (`v0.9.0`). ADRs 0004–0026,
   overlay/modal shrink scrolls the region up (cursor kept); `resize()` clears
   and repaints the tail from `transcript_styled`; `Event::Resize` handled
   inside a turn; ConPTY keeps row wrap flags.
-- `tui` split (`tui/{theme,keys,text,panel,transcript,modal,input,tests}.rs`,
-  root only `mod`/`pub use`); one wrapping engine `CellLayout` in `text.rs`;
-  `clamp_transcript_to_region` in `panel.rs` (pager restore skips it at top 0).
+- `tui` split (`tui/{theme,keys,text,panel,transcript,modal,input,tests}.rs`);
+  one wrapping engine `CellLayout` in `text.rs`; `clamp_transcript_to_region`
+  in `panel.rs` (pager restore skips it at top 0).
+- `agent` split (`agent/{chat,compact,hooks,prompt,task,turn}.rs`);
+  `pub(super)` only.
 - Enter sends, Tab accepts completion; the phase row replaces the input while
   a turn runs and the model row stays under it; shell timeout `Err`
   `timed out after N ms`, drawn `✗ timed out … · time`.
