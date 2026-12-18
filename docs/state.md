@@ -17,7 +17,10 @@ Agent 0.9.0 released (`v0.9.0`); tking 0.12.0 released.
   `workspace.open {fullscreen:true}` / `workspace.zoom`) → tking 0.13.0;
   2A agent-mode в той же панели (`Ctrl+Shift+A`, ANSI в VT, push в
   bridge) → tking 0.14.0; компаньон в `tking-agent`. **1.1 done**
-  (`API_VERSION = 2`, тесты/пример/индекс обновлены). **Next: 1.2.**
+  (`API_VERSION = 2`, тесты/пример/индекс обновлены). **1.2 done**
+  (`workspace.open {fullscreen:true}` → зум-фокус, ответ `{pane,
+  fullscreen}`, `close_surface` снимает зум при закрытии zoomed-панели,
+  тест `closing_the_zoomed_pane_restores_the_layout`). **Next: 1.3.**
   Вне 2A добавлен пункт **2.9** (сабагент-ревьюер не падает по
   `max_steps`, `tking-agent`).
 

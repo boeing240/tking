@@ -2619,3 +2619,14 @@ Plan `agent-mode.md` 1.1 — bridge API 2 (2026-12-18): `API_VERSION = 2`
 echo api 2), пример `examples/extensions/echo` (manifest + `hello` api = 2
 в `echo.ps1`), `extensions/index.json` (api 2) и `extensions/README.md`.
 `cargo test -p tking-core -p tking-app` зелёный (155 core + 49 app + интеграции).
+
+Plan `agent-mode.md` 1.2 — `workspace.open { fullscreen: true }` (2026-12-18):
+`bridge_workspace_open` (`crates/app/src/app.rs`) разбирает `fullscreen`
+(не bool → ошибка); при `true` новая панель не floating, получает фокус,
+`toggle_zoom()` если ещё не zoomed, `apply_layout()`; ответ `{pane,
+fullscreen}`; при незапуске панели закрывает её и снимает layout.
+`Workspace::close_surface` (`crates/core/src/layout.rs`) снимает `zoomed`,
+когда закрыта zoomed-панель активной вкладки и осталась одна панель (раньше
+zoom переезжал на соседа); `goto_tab` уже сбрасывал zoom. Тест
+`layout::tests::closing_the_zoomed_pane_restores_the_layout`.
+`cargo test -p tking-core -p tking-app` зелёный (156 core + 49 app).

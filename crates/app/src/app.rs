@@ -2447,11 +2447,17 @@ impl State {
             (None, None) => SurfaceRef::Shell,
             (None, Some(_)) => return Err("`surface` needs `extension`".to_owned()),
         };
+        let fullscreen = match params.get("fullscreen") {
+            None | Some(Value::Null) => false,
+            Some(value) => value
+                .as_bool()
+                .ok_or_else(|| "`fullscreen` must be a boolean".to_owned())?,
+        };
         let previous = self.workspace.focused_pane();
         let Some(pane) = self.workspace.new_split(SplitAxis::Horizontal) else {
             return Err("cannot split the focused pane".to_owned());
         };
-        if kind.extension_id().is_some() {
+        if kind.extension_id().is_some() && !fullscreen {
             self.workspace.set_floating(pane, true);
         }
         self.kinds.insert(pane, kind);
@@ -2459,10 +2465,20 @@ impl State {
             self.restore_cwds.insert(pane, cwd.display().to_string());
         }
         self.pending_links.insert(pane, previous);
+        if fullscreen {
+            self.workspace.focus_pane(pane);
+            if !self.workspace.zoomed() {
+                self.workspace.toggle_zoom();
+            }
+        }
         self.apply_layout();
         if !self.surfaces.contains_key(&pane) {
             self.kinds.remove(&pane);
             self.pending_links.remove(&pane);
+            if fullscreen {
+                self.workspace.close_surface(pane);
+            }
+            self.apply_layout();
             return Err("cannot start the new pane".to_owned());
         }
         if let Some(entry) = self.bridges.get_mut(&extension_pane) {
@@ -2471,10 +2487,13 @@ impl State {
         self.update_title();
         self.sync_taskbar();
         self.refresh();
-        Ok(Value::Object(vec![(
-            "pane".to_owned(),
-            Value::Number(pane.0 as f64),
-        )]))
+        Ok(Value::Object(vec![
+            ("pane".to_owned(), Value::Number(pane.0 as f64)),
+            (
+                "fullscreen".to_owned(),
+                Value::Bool(self.workspace.zoomed()),
+            ),
+        ]))
     }
 
     fn bridge_workspace_focus(&mut self, params: &Value) -> Result<Value, String> {

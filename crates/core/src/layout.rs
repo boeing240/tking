@@ -754,7 +754,12 @@ impl Workspace {
         let position = order.iter().position(|id| *id == pane).unwrap_or(0);
         let remaining: Vec<PaneId> = order.into_iter().filter(|id| *id != pane).collect();
         let was_focused = self.tabs[index].focused == pane;
+        let was_zoomed = self.zoomed;
         let closed = self.tabs[index].layout.close(pane);
+        if was_zoomed && index == self.active && remaining.len() == 1 {
+            // The zoomed pane is gone: there is nothing left to zoom onto.
+            self.zoomed = false;
+        }
         if !closed {
             self.tabs.remove(index);
             self.last_active = None;
@@ -1308,6 +1313,35 @@ mod tests {
         assert!(workspace.toggle_zoom());
         assert!(workspace.goto_tab(1));
         assert!(!workspace.zoomed());
+    }
+
+    #[test]
+    fn closing_the_zoomed_pane_restores_the_layout() {
+        let (mut workspace, first) = Workspace::new();
+        let _second = workspace.new_split(SplitAxis::Horizontal).expect("split");
+        assert_eq!(workspace.visible_rects(AREA, MIN_W, MIN_H).len(), 2);
+        assert!(workspace.toggle_zoom());
+        let before = workspace.visible_rects(AREA, MIN_W, MIN_H);
+        assert_eq!(before.len(), 1);
+        let zoomed_pane = before[0].0;
+        assert_ne!(zoomed_pane, first);
+        workspace.close_surface(zoomed_pane);
+        assert!(!workspace.zoomed());
+        assert_eq!(
+            workspace.visible_rects(AREA, MIN_W, MIN_H),
+            vec![(first, AREA)]
+        );
+
+        // Closing the zoomed pane when a pane remains unzooms rather than
+        // zooming onto the neighbour.
+        let third = workspace.new_split(SplitAxis::Horizontal).expect("split");
+        assert!(workspace.toggle_zoom());
+        workspace.close_surface(third);
+        assert!(!workspace.zoomed());
+        assert_eq!(
+            workspace.visible_rects(AREA, MIN_W, MIN_H),
+            vec![(first, AREA)]
+        );
     }
 
     #[test]
