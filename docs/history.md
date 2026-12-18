@@ -2526,3 +2526,24 @@ clean locally (297 lib + 2 bin). CI run 50287735673 and release run
 `be97d8165a79b8570d3b3fd58dcb962610f3ee219380994fcce45145df713664` matches
 `SHA256SUMS`, extracted `agent.exe --version` prints `agent 0.9.0` and
 `manifest.json` has version 0.9.0; `extensions/index.json` points at 0.9.0.
+
+Agent 0.9.0-dev — P3-18a `src/tui.rs` → `src/tui/` (2026-12-18, tking-agent
+pending commit, не выпущен): `src/tui.rs` (4955 строк) разбит на
+`src/tui/{theme,keys,text,panel,transcript,modal,input,tests}.rs`; корень
+оставляет `mod`, `pub use` всех бывших публичных имён и `#[cfg(test)] mod
+tests`. L8: общий пошаговый движок `CellLayout` в `text.rs` (SGR/OSC/ESC,
+табы до 8-колоночных стопов, широкие символы, `pending_wrap`) для
+`wrap_styled` и `emit_transcript`; `wrap_line` удалён (санитизированные
+строки идут через `wrap_styled`). L9: `clamp_transcript_to_region` в
+`panel.rs` для `render_panel`/`write_transcript`/`restore_panel`
+(восстановление после пагера клэмпит только при `top > 0`, как до
+разбиения). Поведение TUI не менялось: `cargo fmt --all --check`,
+`cargo clippy --all-targets -- -D warnings`, `cargo test` (299 lib + 2 bin:
+297 прежних без изменений + 2 новых на L8 — escape/tab в `wrap_styled` и
+`emit_transcript`); живой ConPTY QA (Bun terminal + tking `Session`
+replay): ввод/backspace, completion overlay, `/help`, resize 60×12 → 40×8 →
+60×16, pager (PgUp/q), `/model` chooser, выход. Ревью
+`omo-native-code-reviewer`: APPROVE/WATCH (M1 `restore_panel` при
+`top == 0` исправлен; M2 тесты L8 добавлены; L1 лишние `pub(super)` убраны;
+L2 `LayoutOp::Fill` слит с `Cell(' ')`); evidence
+`.omo/evidence/p3-18a-code-review.md`. Дальше P3-18b (`tools.rs`).

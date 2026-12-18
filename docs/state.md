@@ -11,7 +11,10 @@ Agent 0.9.0 released (`v0.9.0`); tking 0.12.0 released.
 
 - Plan `agent-0.8.md` closed: R1–S3, U1–U3, T1 in 0.7.3; pinned input
   in 0.8.0; T2 (`3579b12`) and T3 (`f0cb789`) released in 0.9.0
-  (`aa1f56a`, `v0.9.0`). Next: P3-18 module split or a new backlog plan.
+  (`aa1f56a`, `v0.9.0`).
+- P3-18 (`tking-agent/docs/plans/module-split.md`): P3-18a `src/tui.rs` →
+  `src/tui/` done; next P3-18b `src/tools.rs` → `src/tools/`, then P3-18c
+  `src/lib.rs` → `src/agent.rs` + `src/agent/`.
 
 ## Milestones
 
@@ -155,27 +158,18 @@ Through `0.12.0` (ADR 0026); agent `0.9.0` (`v0.9.0`). ADRs 0004–0026,
   overlay/modal shrink scrolls the region up (cursor kept); `resize()` clears
   and repaints the tail from `transcript_styled`; `Event::Resize` handled
   inside a turn; ConPTY keeps row wrap flags.
+- `tui` split (`tui/{theme,keys,text,panel,transcript,modal,input,tests}.rs`,
+  root only `mod`/`pub use`); one wrapping engine `CellLayout` in `text.rs`;
+  `clamp_transcript_to_region` in `panel.rs` (pager restore skips it at top 0).
 - Enter sends, Tab accepts completion; the phase row replaces the input while
   a turn runs and the model row stays under it; shell timeout `Err`
   `timed out after N ms`, drawn `✗ timed out … · time`.
-- Hooks: `cmd /S /C` via `raw_arg`; `tools::decode_output`, `kill_tree`;
-  `commands\<name>.md` → `/name args`, `$ARGUMENTS`, `[a-z0-9_-]`.
-- Todo: `done: true` → `Done`; `phases`/`items` replace, `updates` patch by
-  text; badge `todo done/total: phase · current`; not persisted.
-- Profiles: `default_provider` may name profile or provider (profile wins);
-  `/model` saves it; compaction `compact_profile` → `smol` → current; task
-  `profile` xor `provider`.
 - Task categories (`categories`): preset `provider`/`profile` (xor),
   `max_steps` (0 error, >32 clamp), `skills` in the subagent prompt;
   explicit args win; `preloaded` survives `set_root`.
-- Usage: per-model `Usage.models`; `Usage.live` = footer estimate;
-  `/compact` = `compact(force=true)`.
 - Plan chooser `Accept`/`Edit`/`Cancel`; Edit sets `Tui::input_hint`;
   Cancel/Esc keeps plan mode. Resume: exact id (`Session::exists`); query
   matches normalized text/id; `/fork` copies messages.
-- `webfetch`: 5-hop redirect loop re-checks each URL (DNS; local/private IPs
-  refused unless `allow_local`); permission `web`; HTML→markdown-lite in
-  `src/web.rs`.
 - MCP/LSP: list calls follow `nextCursor` (≤20 pages, 16k cap); prompt
   `arguments` strings only; `lsp_document_symbols`; `lsp_rename` (edits
   canonicalized/merged in root, rollback on write failure, server docs
