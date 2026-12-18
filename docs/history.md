@@ -2563,5 +2563,6 @@ tking-agent `9ff7cc1`, не выпущен): `src/tools.rs` (3084 строки) 
 Ревью `omo-native-code-reviewer` (deepseek-v4.1-flash-1214): APPROVE,
 findings нет (line-multiset сверка `HEAD:src/tools.rs` с новыми файлами,
 symbol parity, публичный API, минимальная видимость); evidence
-`.omo/evidence/p3-18b-code-review.md`. Дальше P3-18c (`lib.rs` → `agent.rs` +
+`.omo/evidence/p3-18b-code-review.md`. CI run 50307618283 success
+(`9ff7cc1`). Дальше P3-18c (`lib.rs` → `agent.rs` +
 `agent/`).
