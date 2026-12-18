@@ -2630,3 +2630,17 @@ fullscreen}`; при незапуске панели закрывает её и 
 zoom переезжал на соседа); `goto_tab` уже сбрасывал zoom. Тест
 `layout::tests::closing_the_zoomed_pane_restores_the_layout`.
 `cargo test -p tking-core -p tking-app` зелёный (156 core + 49 app).
+
+Plan `agent-mode.md` 1.3 — `workspace.zoom { pane?, on }` (2026-12-18):
+`core/src/extension.rs` — `allows("workspace.zoom")` = `Permission::Workspace`,
+`known_method`, тест permission table. `app/src/app.rs` — dispatch →
+`bridge_workspace_zoom`: `pane` по умолчанию своя extension-панель (без
+`bridge_target`: чужая панель не даёт зазумить себя), `no pane N` для
+несуществующей, `on` не bool → ошибка, без `on` — переключение; панель
+активной вкладки получает фокус (`focus_pane`), `toggle_zoom()` только при
+расхождении с `on`, тогда же `apply_layout()`; ответ `{pane, zoomed}`.
+Zoom на другой вкладке — общий флаг (`goto_tab` его уже сбрасывает;
+`workspace.open {fullscreen:true}` ставит фокус на новую панель, так что
+чужой фокус не остаётся). Тестов на `State` нет (нужно окно): проверка —
+`cargo test -p tking-core -p tking-app` зелёный (156 core + 49 app +
+интеграции) и `cargo clippy --workspace --all-targets`.

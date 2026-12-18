@@ -193,10 +193,10 @@ against the manifest permissions. A reader thread frames lines and posts
 `UserEvent::Bridge` to the UI thread (the owner of `Session`), which answers
 and sends the reply back; a writer thread sends queued events. Methods:
 `context.pane`, `pane.type`, `pane.run`, `pane.keys`, `workspace.list`,
-`workspace.open`, `workspace.focus`, `workspace.close`, `dialog.confirm`,
-`dialog.message`, `notify`, `events.subscribe` (`command_finished`,
-`focus_changed`, `pane_closed`, `theme_changed`). `workspace.close` only
-closes panes the extension opened.
+`workspace.open`, `workspace.focus`, `workspace.close`, `workspace.zoom`,
+`dialog.confirm`, `dialog.message`, `notify`, `events.subscribe`
+(`command_finished`, `focus_changed`, `pane_closed`, `theme_changed`).
+`workspace.close` only closes panes the extension opened.
 
 The agent (`boeing240/tking-agent`) is a separate Rust crate installed as
 an extension: inline TUI, OpenAI/Anthropic SSE providers over WinHTTP, tools,

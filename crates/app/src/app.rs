@@ -2171,6 +2171,7 @@ impl State {
             "workspace.open" => self.bridge_workspace_open(pane, &request.params),
             "workspace.focus" => self.bridge_workspace_focus(&request.params),
             "workspace.close" => self.bridge_workspace_close(pane, &request.params),
+            "workspace.zoom" => self.bridge_workspace_zoom(pane, &request.params),
             "dialog.confirm" => self.bridge_dialog_confirm(&request.params),
             "dialog.message" => self.bridge_dialog_message(&request.params),
             "dialog.choose" => self.bridge_dialog_choose(&request.params),
@@ -2545,6 +2546,37 @@ impl State {
             "pane".to_owned(),
             Value::Number(id.0 as f64),
         )]))
+    }
+
+    fn bridge_workspace_zoom(
+        &mut self,
+        extension_pane: PaneId,
+        params: &Value,
+    ) -> Result<Value, String> {
+        let id = bridge::params_pane(params)?.unwrap_or(extension_pane);
+        if !self.surfaces.contains_key(&id) {
+            return Err(format!("no pane {}", id.0));
+        }
+        if self.workspace.active_tab().layout.contains(id) {
+            self.workspace.focus_pane(id);
+        }
+        let target = match params.get("on") {
+            None | Some(Value::Null) => !self.workspace.zoomed(),
+            Some(value) => value
+                .as_bool()
+                .ok_or_else(|| "`on` must be a boolean".to_owned())?,
+        };
+        if target != self.workspace.zoomed() {
+            self.workspace.toggle_zoom();
+            self.apply_layout();
+        }
+        self.update_title();
+        self.sync_taskbar();
+        self.refresh();
+        Ok(Value::Object(vec![
+            ("pane".to_owned(), Value::Number(id.0 as f64)),
+            ("zoomed".to_owned(), Value::Bool(self.workspace.zoomed())),
+        ]))
     }
 
     fn bridge_dialog_confirm(&mut self, params: &Value) -> Result<Value, String> {

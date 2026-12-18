@@ -367,9 +367,8 @@ pub fn allows(method: &str, permissions: &[Permission]) -> bool {
         "hello" | "events.subscribe" => true,
         "context.pane" => permissions.contains(&Permission::TerminalRead),
         "pane.type" | "pane.run" | "pane.keys" => permissions.contains(&Permission::TerminalInput),
-        "workspace.list" | "workspace.open" | "workspace.focus" | "workspace.close" => {
-            permissions.contains(&Permission::Workspace)
-        }
+        "workspace.list" | "workspace.open" | "workspace.focus" | "workspace.close"
+        | "workspace.zoom" => permissions.contains(&Permission::Workspace),
         "dialog.confirm" | "dialog.message" | "dialog.choose" => {
             permissions.contains(&Permission::Dialogs)
         }
@@ -392,6 +391,7 @@ pub fn known_method(method: &str) -> bool {
             | "workspace.open"
             | "workspace.focus"
             | "workspace.close"
+            | "workspace.zoom"
             | "dialog.confirm"
             | "dialog.message"
             | "dialog.choose"
@@ -763,6 +763,7 @@ mod tests {
             "workspace.open",
             "workspace.focus",
             "workspace.close",
+            "workspace.zoom",
         ] {
             assert!(allows(method, &[Permission::Workspace]), "{method}");
             assert!(!allows(method, &[]), "{method}");
@@ -776,6 +777,7 @@ mod tests {
         assert!(!allows("unknown.method", &all));
         assert!(!known_method("unknown.method"));
         assert!(known_method("context.pane"));
+        assert!(known_method("workspace.zoom"));
     }
 
     #[test]
