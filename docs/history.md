@@ -2411,3 +2411,20 @@ dropping the next cmd line); token rework; round 2: APPROVE (no blockers;
 MEDIUM fixes applied: run() pending output, shell_signal description,
 prompt-change re-arm, chunked reader drain; LOW: empty-token guard, start()
 token helper, render missing signal).
+
+Agent 0.7.3 — hotfix removes the 24-step turn cap and reports the real turn
+outcome (2026-12-18, tking-agent `1abec4b`, tag `v0.7.3`): a long agent turn
+stopped at step 24 with a fixed "Paused after 24 steps" notification and no
+way to continue. `MAX_TURN_STEPS` is gone: `Config.max_turn_steps` is an
+optional cap (unset/0 = unlimited, hot-reloadable), `TurnOutcome`
+(`Finished`/`Cancelled`/`StepLimit(n)`) drives `turn_notification` and
+`notify_turn_finished`, so the bridge notification says "Turn finished",
+"Turn cancelled", "Turn failed: <error>" or "Paused after N steps" with the
+elapsed time. Main also carried the unreleased 0.8.0 work (R2, S1–S3, U1–U3,
+T1: auto-compact, session metadata/picker/CLI flags, transcript pager, safe
+paste, `/compact` + live cost, `shell_input`/`shell_signal`). `cargo test`
+271 pass, fmt/clippy clean. CI run 50245435324 and release run 50245441758
+success; `agent-0.7.3.zip` sha256
+`e1b9f5f23610a74c6babb271fe15bb6c9bed7413cf91b535176bfc0de09aa2b6` matches
+`SHA256SUMS`, extracted `agent.exe --version` prints `agent 0.7.3` and
+`manifest.json` has version 0.7.3; `extensions/index.json` points at 0.7.3.
