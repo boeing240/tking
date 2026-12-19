@@ -2190,10 +2190,34 @@ impl State {
         }
     }
 
-    /// Apply a push command from an extension bridge. Only a bridge that
-    /// completed its handshake reaches here; unknown commands are ignored
-    /// until the agent-mode items (2.2+) add their handlers.
-    fn handle_bridge_command(&mut self, _pane: PaneId, _command: bridge::BridgeCommand) {}
+    /// Apply a push command from an agent-mode bridge: `agent.frame` feeds
+    /// the ANSI frame into the pane's VT, `agent.exit` leaves agent-mode.
+    /// Anything else (including bad params) is logged and ignored.
+    fn handle_bridge_command(&mut self, pane: PaneId, command: bridge::BridgeCommand) {
+        match crate::agent_input::parse_command(&command) {
+            Some(crate::agent_input::AgentCommand::Frame(ansi)) => self.agent_frame(pane, &ansi),
+            Some(crate::agent_input::AgentCommand::Exit(_)) => {
+                if self.agent_panes.contains_key(&pane) {
+                    self.leave_agent_mode(pane);
+                }
+            }
+            None => eprintln!("tking: bridge {}: unknown command", command.command),
+        }
+    }
+
+    /// Feed one ANSI frame from the agent into the pane's VT. Only an
+    /// agent-mode pane accepts frames, and the frame goes to the pane itself:
+    /// the agent owns the pane's bridge.
+    fn agent_frame(&mut self, pane: PaneId, ansi: &str) {
+        if !self.agent_panes.contains_key(&pane) {
+            return;
+        }
+        let Some(surface) = self.surfaces.get_mut(&pane) else {
+            return;
+        };
+        surface.session.feed(ansi.as_bytes());
+        let _ = surface.session.refresh();
+    }
 
     fn toggle_agent_mode(&mut self) {
         if self.role == Role::Quick {
@@ -4716,10 +4740,53 @@ mod agent_tests {
                     );
                     assert!(key.contains(r#""text":"a""#), "{key}");
                     assert!(key.contains(r#""unshifted":"a""#), "{key}");
-                    drop(client);
+                    // The agent pushes frames back on the same pipe: the
+                    // bridge parses each line and hands it to the handler.
+                    let frame = r#"{"command":"agent.frame","params":{"ansi":"\u001b[2J\u001b[1;1Hagent frame"}}"#;
+                    let stray = r#"{"command":"agent.frame","params":{"ansi":"\u001b[2Jstray"}}"#;
+                    let exit = r#"{"command":"agent.exit","params":{"code":0}}"#;
+                    state.handle_bridge_command(pane, bridge::parse_command(frame).unwrap());
+                    let rows = state
+                        .surfaces
+                        .get_mut(&pane)
+                        .unwrap()
+                        .session
+                        .text()
+                        .unwrap();
+                    assert_eq!(rows[0].trim_end(), "agent frame", "{rows:?}");
+                    // Leaving agent-mode restores the shell's screen, and a
+                    // frame for a pane outside agent-mode is ignored.
                     state.toggle_agent_mode();
                     assert!(!state.agent_panes.contains_key(&pane));
+                    let rows = state
+                        .surfaces
+                        .get_mut(&pane)
+                        .unwrap()
+                        .session
+                        .text()
+                        .unwrap();
+                    assert!(
+                        rows.iter()
+                            .all(|row| !row.contains("stray") && !row.contains("agent frame")),
+                        "{rows:?}"
+                    );
+                    state.handle_bridge_command(pane, bridge::parse_command(stray).unwrap());
+                    let rows = state
+                        .surfaces
+                        .get_mut(&pane)
+                        .unwrap()
+                        .session
+                        .text()
+                        .unwrap();
+                    assert!(rows.iter().all(|row| !row.contains("stray")), "{rows:?}");
+                    // agent.exit leaves agent-mode from inside it.
+                    state.toggle_agent_mode();
+                    assert!(state.agent_panes.contains_key(&pane));
+                    assert!(state.bridges.contains_key(&pane));
+                    state.handle_bridge_command(pane, bridge::parse_command(exit).unwrap());
+                    assert!(!state.agent_panes.contains_key(&pane));
                     assert!(!state.bridges.contains_key(&pane));
+                    drop(client);
                     state.shutdown();
                 }));
                 self.result = Some(match check {

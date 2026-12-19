@@ -1,7 +1,7 @@
 # State
 
 > Current position; evidence `docs/history.md`. Keep under 10 KB.
-> Last updated: 2026-12-18 (2.2 → 2.3)
+> Last updated: 2026-12-18 (2.3 → 2.4)
 
 ## Goal
 
@@ -12,7 +12,8 @@ Agent 0.10.0 released (`v0.10.0`); tking 0.13.0 released (`v0.13.0`).
 - `agent-0.8.md`, `module-split.md` closed (`0.9.0`).
 - `docs/plans/agent-mode.md`: 1B → 0.13.0; 2A agent-mode в той же панели
   (`Ctrl+Shift+A`, ANSI в VT, push) → 0.14.0; компаньон `tking-agent`.
-  **1.1–1.5, 2.1–2.3 done**; **Next: 2.4** (`agent.frame`). Вне 2A: **2.9**.
+  **1.1–1.5, 2.1–2.4 done**; **Next: 2.5** (`--agent-mode` в agent.exe,
+  компаньон). Вне 2A: **2.9**.
 
 ## Milestones
 
@@ -110,6 +111,9 @@ Agent 0.10.0 released (`v0.10.0`); tking 0.13.0 released (`v0.13.0`).
   key — `{key: GhosttyKey as i32, mods, text, action 0/1/2, unshifted}`;
   маршрут `State::route_key`, `ime_commit`/`paste_from_clipboard` → `paste`,
   `apply_layout` → `resize`; только при `agent_target` (running).
+  Обратно (`agent_input::parse_command` → `State::handle_bridge_command`):
+  `agent.frame {ansi}` → `agent_frame` (feed в VT панели + refresh, только
+  при `agent_panes.contains_key`), `agent.exit {code?}` → `leave_agent_mode`.
   Alt-screen `ESC[?1049h`/`l` в `Session::feed`; agent-mode убивает
   shell-PTY и запускает `agent.exe --agent-mode` без PTY; `agent_tests`
   (`#[ignore]`): `EventLoop::with_any_thread(true)`; toggle стартует реальный

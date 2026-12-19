@@ -1,5 +1,7 @@
-//! `agent.input` push commands: keys, paste and resize for an agent-mode
-//! pane. Pure encoding so the routing can be tested without a window.
+//! `agent.input` push commands (keys, paste, resize for an agent-mode pane)
+//! and the decoding of the commands an agent pushes back (`agent.frame`,
+//! `agent.exit`). Pure encoding so the routing can be tested without a
+//! window.
 
 use tking_core::{GhosttyKey, KeyAction, KeyInput, Value};
 
@@ -84,6 +86,35 @@ fn key_from_wire(code: i32) -> Option<GhosttyKey> {
         return None;
     }
     Some(unsafe { std::mem::transmute::<i32, GhosttyKey>(code) })
+}
+
+/// One command pushed by an agent-mode agent to tking.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AgentCommand {
+    /// `agent.frame {ansi}`: one ANSI frame for the pane's VT.
+    Frame(String),
+    /// `agent.exit {code?}`: the agent leaves agent-mode; `code` is for
+    /// diagnostics only.
+    Exit(Option<i32>),
+}
+
+/// Decode one push command from an agent-mode bridge; `None` for a command
+/// tking does not handle or one with bad params (logged, never fatal).
+pub fn parse_command(command: &crate::bridge::BridgeCommand) -> Option<AgentCommand> {
+    match command.command.as_str() {
+        "agent.frame" => {
+            let ansi = command.params.get("ansi").and_then(Value::as_str)?;
+            Some(AgentCommand::Frame(ansi.to_owned()))
+        }
+        "agent.exit" => {
+            let code = match command.params.get("code") {
+                None | Some(Value::Null) => None,
+                Some(value) => Some(i32::try_from(value.as_i64()?).ok()?),
+            };
+            Some(AgentCommand::Exit(code))
+        }
+        _ => None,
+    }
 }
 
 #[cfg(test)]
@@ -189,5 +220,45 @@ mod tests {
         );
         assert_eq!(parsed.params.get("cols").and_then(Value::as_i64), Some(120));
         assert_eq!(parsed.params.get("rows").and_then(Value::as_i64), Some(40));
+    }
+
+    #[test]
+    fn agent_frame_decodes_the_ansi_payload() {
+        let line = r#"{"command":"agent.frame","params":{"ansi":"\u001b[1;1Hhi\r\n"}}"#;
+        let command = crate::bridge::parse_command(line).unwrap();
+        assert_eq!(
+            parse_command(&command),
+            Some(AgentCommand::Frame("\x1b[1;1Hhi\r\n".to_owned()))
+        );
+    }
+
+    #[test]
+    fn agent_exit_takes_an_optional_code() {
+        for (line, expected) in [
+            (
+                r#"{"command":"agent.exit"}"#,
+                Some(AgentCommand::Exit(None)),
+            ),
+            (
+                r#"{"command":"agent.exit","params":{"code":null}}"#,
+                Some(AgentCommand::Exit(None)),
+            ),
+            (
+                r#"{"command":"agent.exit","params":{"code":3}}"#,
+                Some(AgentCommand::Exit(Some(3))),
+            ),
+            (r#"{"command":"agent.exit","params":{"code":"x"}}"#, None),
+            (r#"{"command":"agent.exit","params":{"code":1.5}}"#, None),
+            (
+                r#"{"command":"agent.exit","params":{"code":99999999999}}"#,
+                None,
+            ),
+            (r#"{"command":"agent.frame","params":{}}"#, None),
+            (r#"{"command":"agent.frame","params":{"ansi":7}}"#, None),
+            (r#"{"command":"agent.unknown","params":{}}"#, None),
+        ] {
+            let command = crate::bridge::parse_command(line).unwrap();
+            assert_eq!(parse_command(&command), expected, "{line}");
+        }
     }
 }
