@@ -267,6 +267,7 @@ pane and back.
 | `ctrl+alt+left/right/up/down` | focus a split |
 | `alt+shift+left/right/up/down` | resize a split |
 | `ctrl+shift+enter` | toggle split zoom |
+| `ctrl+shift+a` | toggle agent mode in the focused pane |
 | `ctrl+tab` / `ctrl+shift+tab` | next / previous tab |
 | `ctrl+shift+right` / `ctrl+shift+left` | next / previous tab |
 | `ctrl+shift+up` / `ctrl+shift+down` | previous / next prompt |
@@ -367,6 +368,16 @@ mutating tools. Configure providers, permissions, MCP and LSP servers in
 `%APPDATA%\tking-agent\config.json` and store API keys in Windows Credential
 Manager with `agent --set-key openai` (or `TKING_AGENT_KEY_<PROVIDER>`). The
 agent is optional and never installed automatically.
+
+Press `ctrl+shift+a` in a plain shell pane to switch that same pane to
+**agent mode**: tking keeps the shell behind the alternate screen and starts
+`agent.exe --agent-mode` as the pane's bridge child. The agent draws its TUI
+as `agent.frame {ansi}` commands fed into the pane's VT and receives keys,
+paste and resizes as `agent.input` commands (`key` carries the numeric
+Ghostty key code, modifier bits, layout text, action and unshifted char).
+Pressing `ctrl+shift+a` again, the agent's `agent.exit` or a closed pipe kills
+the agent, leaves the alternate screen and hands the pane back to the shell
+with its screen and input; closing the pane or tab kills the agent too.
 
 ## Layout
 

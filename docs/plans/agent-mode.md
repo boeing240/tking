@@ -1,6 +1,6 @@
 # tking: agent fullscreen (1B) и agent-mode в панели (2A)
 
-Date: 2026-12-19. Status: **in progress** (1B done, released 0.13.0; 2A 2.1–2.6 done).
+Date: 2026-12-19. Status: **in progress** (1B done, released 0.13.0; 2A 2.1–2.7 done).
 Repo: план для `tking` (`crates/core`, `crates/app`); компаньон —
 `tking-agent/docs/plans/agent-mode.md` (команды протокола).
 Источник: запрос «агент на весь экран, а не только в правой части
@@ -182,7 +182,17 @@ alt-screen, его вывод в VT отбрасывается (`UserEvent::Outp
 
 **2.7 Протокол + README.** `docs/plans/agent-mode.md` в tking-agent —
 команды/схема; README обоих репозиториев; ADR 0027 (API 2 + agent-mode)
-в tking.
+в tking. — done.
+
+Сделано (2026-12-19): `tking-agent/docs/plans/agent-mode.md` — раздел
+«Протокол agent-mode»: транспорт (named pipe, JSON-строки), `hello {token,
+api: 2}`, методы bridge, таблица команд с направлениями, схема
+`agent.input` (Ghostty-коды/моды/действия, `wire_code`), закрытие pipe с
+обеих сторон; A2-блок обновлён под итоговый `Frontend`. README tking:
+`ctrl+shift+a` в таблице клавиш и абзац про agent-mode в «Agent
+extension»; README tking-agent: ссылка на протокол. ADR
+`docs/decisions/0027-bridge-api-2-agent-mode.md` (API 2, push-команды,
+состояние/вход/выход agent-mode, один I/O-поток на pipe, следствия).
 
 **2.8 Релизы.** tking `0.14.0` (`v0.14.0`), tking-agent `0.11.0`
 (`v0.11.0`), `extensions/index.json` (agent 0.11.0, api 2, min_tking 0.14.0).

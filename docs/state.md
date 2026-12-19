@@ -1,23 +1,22 @@
 # State
 
 > Current position; evidence `docs/history.md`. Keep under 10 KB.
-> Last updated: 2026-12-19 (2.6 done → 2.7)
+> Last updated: 2026-12-19 (2.7 done → 2.8)
 
 ## Goal
 
 Agent-mode 2A в той же панели (`docs/plans/agent-mode.md`): релиз tking
-0.14.0 + agent 0.11.0. ADRs 0004–0026, `ROADMAP.md`.
+0.14.0 + agent 0.11.0. ADRs 0004–0027, `ROADMAP.md`.
 
 ## Now
 
-- `docs/plans/agent-mode.md`: **1.1–1.5, 2.1–2.6 done**. Next: **2.7**
-  (протокол+README+ADR 0027), 2.8 (релизы, `extensions/index.json`),
-  вне 2A: **2.9**.
-- 2.6: выход из agent-mode — `toggle`/`agent.exit`/`BridgeClosed` →
-  `leave_agent_mode` (kill+wait child, `Bridge::close`, `LEAVE_ALT_SCREEN`);
-  шелл живёт за alt-screen (`UserEvent::Output` для `agent_panes`
-  отбрасывается), его экран и ввод возвращаются; `agent_tests`:
-  hand_driven (shell marker, краш, stale, close) + живой фазы 3–4 — 3/3 ok.
+- `docs/plans/agent-mode.md`: **1.1–1.5, 2.1–2.7 done**. Next: **2.8**
+  (релизы tking 0.14.0 / agent 0.11.0, `extensions/index.json`), вне 2A:
+  **2.9**.
+- 2.7: протокол — `tking-agent/docs/plans/agent-mode.md` (транспорт,
+  `hello`, методы, команды, схема `agent.input`, закрытие pipe), README
+  обоих репо (`ctrl+shift+a`, agent-mode), ADR 0027
+  (`docs/decisions/0027-bridge-api-2-agent-mode.md`).
   Не коммитить: `tking-agent/docs_alias/`, `tking/.tmp-agent/`, `tking/.omo/`.
 
 ## Pitfalls
