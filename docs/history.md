@@ -2814,4 +2814,28 @@ crossterm). Переделано в `tking-agent`: `Bridge` остаётся у 
 `the_cancel_source_leaves_other_inputs_to_the_frontend`, литеральные
 Ghostty-коды); `encode_key` — `#[cfg(test)]`. Проверено:
 `cargo test --workspace` 319 + 2, clippy/fmt/`--release` зелёные.
-Следующий: 2.6.
+
+Plan `agent-mode.md` 2.6 — выход из agent-mode, шелл живёт за alt-screen
+(2026-12-19): выход уже был в `leave_agent_mode`/`end_agent_mode` (2.2):
+kill+wait child, `Bridge::close`, `LEAVE_ALT_SCREEN`, ввод → `session.key`;
+`toggle_agent_mode` и `agent.exit` ведут туда же, `close_surface_handle` —
+в `end_agent_mode`. Живой тест `agent_tests` упал на проверке «экран
+шелла на месте»: `leave_agent_mode` звал `spawn_surface`, а тот создаёт
+новый `Session` (`Session::new`) — экран шелла (и сам шелл) терялся.
+Переделано по плану («шелл живёт, его экран сохраняется в alt-screen
+VT»): `enter_agent_mode` больше не убивает shell-PTY и не сбрасывает
+`exited`; `UserEvent::Output` для панели в `agent_panes` отбрасывается
+(вывод шелла не лезет на экран агента); `leave_agent_mode` кормит
+`LEAVE_ALT_SCREEN` и оставляет живой шелл (`pty.is_some() && !exited`),
+новый шелл — только если старый успел выйти. Закрыт разрыв: агент умер
+без `agent.exit` (краш/kill/pipe пропал) — `UserEvent::BridgeClosed`
+снимает закрытый bridge и вызывает `leave_agent_mode` для панели в
+agent-mode (раньше экран замирал, ввод терялся); stale-уведомление от
+заменённого bridge игнорируется (`Bridge::is_closed()`). Тесты
+`agent_tests`: `hand_driven` — «shell marker» на экране шелла до входа
+возвращается после выхода, `BridgeClosed` (краш), stale, `close_surface_handle`
+в agent-mode; живой `agent_mode_lifecycle_on_a_real_window` — фазы 3–4:
+повторный `Ctrl+Shift+A` с живым `agent.exe` → агент убит, bridge закрыт,
+шелл и его экран вернулись. Проверено: fmt/clippy чистые,
+`cargo test -p tking-core -p tking-app --lib` 59 + 157 ok, живой QA 3/3
+(`live_x3.ps1`). Следующий: 2.7.

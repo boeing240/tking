@@ -1,32 +1,25 @@
 # State
 
 > Current position; evidence `docs/history.md`. Keep under 10 KB.
-> Last updated: 2026-12-19 (2.5 done → 2.6)
+> Last updated: 2026-12-19 (2.6 done → 2.7)
 
 ## Goal
 
-Agent 0.10.0 released (`v0.10.0`); tking 0.13.0 released (`v0.13.0`).
+Agent-mode 2A в той же панели (`docs/plans/agent-mode.md`): релиз tking
+0.14.0 + agent 0.11.0. ADRs 0004–0026, `ROADMAP.md`.
 
 ## Now
 
-- `agent-0.8.md`, `module-split.md` closed (`0.9.0`).
-- `docs/plans/agent-mode.md`: 1B → 0.13.0; 2A agent-mode в той же панели
-  (`Ctrl+Shift+A`, ANSI в VT, push) → 0.14.0; компаньон `tking-agent`.
-  **1.1–1.5, 2.1–2.5 done**. Next: **2.6** выход из режима; затем 2.7
-  (протокол+README+ADR 0027), 2.8 (релизы tking 0.14.0 / agent 0.11.0,
-  `extensions/index.json`). Вне 2A: **2.9**.
-- 2.5: `tking-agent` (рабочая копия, A2): `src/frontend.rs` `Frontend`
-  (`StdFrontend`/`BridgeFrontend`), `--agent-mode`/`TKING_AGENT_MODE=1`,
-  `/exit`→`agent.exit`+`Bridge::flush`; tking: `bridge.rs::serve` одним
-  I/O-потоком (`PeekNamedPipe`+2 мс), `BridgeClosed` только при
-  `Bridge::is_closed()`; живой QA — `agent_tests::
-  agent_mode_lifecycle_on_a_real_window` (`%TEMP%\tking-agent-qa`,
-  `.tmp-agent\*.ps1`) 3/3 ok.
+- `docs/plans/agent-mode.md`: **1.1–1.5, 2.1–2.6 done**. Next: **2.7**
+  (протокол+README+ADR 0027), 2.8 (релизы, `extensions/index.json`),
+  вне 2A: **2.9**.
+- 2.6: выход из agent-mode — `toggle`/`agent.exit`/`BridgeClosed` →
+  `leave_agent_mode` (kill+wait child, `Bridge::close`, `LEAVE_ALT_SCREEN`);
+  шелл живёт за alt-screen (`UserEvent::Output` для `agent_panes`
+  отбрасывается), его экран и ввод возвращаются; `agent_tests`:
+  hand_driven (shell marker, краш, stale, close) + живой фазы 3–4 — 3/3 ok.
   Не коммитить: `tking-agent/docs_alias/`, `tking/.tmp-agent/`, `tking/.omo/`.
 
-## Milestones
-
-0.13.0 (1B), agent `0.10.0`; ADRs 0004–0026, `ROADMAP.md`, `history.md`.
 ## Pitfalls
 
 ### Window and desktop
@@ -48,9 +41,9 @@ Agent 0.10.0 released (`v0.10.0`); tking 0.13.0 released (`v0.13.0`).
 - `HashMap<PaneId, Surface>`: frames from `iter_mut()` filtered by visible
   rects; keys/wheel/selection go to the focused pane; press focuses it.
   `close_surface` closes pane, tab, window; a live child asks the close
-  dialog, an exited one keeps its pane `(exited)`. `Surface.pty` is `None` in
-  agent mode. Glyph atlas is shared: overflow clears and rebuilds the frame
-  or UVs go stale.
+  dialog, an exited one keeps its pane `(exited)`. `Surface.pty` stays in
+  agent mode (shell alive behind alt-screen, its `Output` dropped). Glyph
+  atlas is shared: overflow clears and rebuilds the frame or UVs go stale.
 - Scenes paint base solids, base glyphs, then overlays (`begin_overlay` for
   find bar/scrollbar). `Search` lives on the UI thread; convert
   `GhosttySelection` to viewport at once; `search_set` never under a render
@@ -106,11 +99,13 @@ Agent 0.10.0 released (`v0.10.0`); tking 0.13.0 released (`v0.13.0`).
   — `{key: GhosttyKey as i32, mods, text, action 0/1/2, unshifted}`; маршрут
   `State::route_key`, `ime_commit`/`paste_from_clipboard` → `paste`,
   `apply_layout` → `resize`; только при `agent_target` (running). Обратно
-  (`agent_input::parse_command` → `State::handle_bridge_command`):
+  (`parse_command` → `handle_bridge_command`):
   `agent.frame {ansi}` → `agent_frame` (feed в VT + refresh, только при
   `agent_panes.contains_key`), `agent.exit {code?}` → `leave_agent_mode`.
-  Alt-screen `ESC[?1049h`/`l` в `Session::feed`; вход убивает shell-PTY и
-  запускает `agent.exe --agent-mode` без PTY.
+  Alt-screen `ESC[?1049h`/`l` в `Session::feed`; вход не убивает shell-PTY
+  (он живёт за alt-screen, `Output` при `agent_panes` отбрасывается),
+  запускает `agent.exe --agent-mode` без PTY; выход (`BridgeClosed` тоже —
+  агент умер) возвращает экран и ввод шеллу.
 - Named pipes: один синхронный handle не переносит одновременные `ReadFile`
   и `WriteFile` (`ERROR_PIPE_CLOSING`/232, ввод не доходит). Обе стороны —
   один I/O-поток: `PeekNamedPipe` (2 мс) → `ReadFile` только если данные

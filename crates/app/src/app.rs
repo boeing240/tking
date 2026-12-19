@@ -867,6 +867,12 @@ impl State {
     fn user_event(&mut self, event: UserEvent) {
         match event {
             UserEvent::Output(pane, bytes) => {
+                // The shell keeps running behind the alternate screen while
+                // the agent owns the pane: its output must not land on the
+                // agent's screen.
+                if self.agent_panes.contains_key(&pane) {
+                    return;
+                }
                 let mut events = Vec::new();
                 if let Some(surface) = self.surfaces.get_mut(&pane) {
                     surface.session.feed(&bytes);
@@ -916,6 +922,12 @@ impl State {
                     .is_some_and(|bridge| bridge.is_closed())
                 {
                     self.bridges.remove(&pane);
+                    // The agent died while the pane was still in agent mode
+                    // (crash, killed, pipe gone): hand the pane back to a
+                    // shell instead of a frozen screen that swallows keys.
+                    if self.agent_panes.contains_key(&pane) {
+                        self.leave_agent_mode(pane);
+                    }
                 }
             }
             UserEvent::BridgeCommand { pane, command } => {
@@ -2243,9 +2255,9 @@ impl State {
         self.refresh();
     }
 
-    /// Hand the pane over to the agent: the shell's pty goes away, the agent
-    /// drives the pane's VT through the pane's bridge, and the shell's screen
-    /// waits on the alternate screen until the agent leaves.
+    /// Hand the pane over to the agent: the agent drives the pane's VT
+    /// through the pane's bridge, and the shell keeps running behind the
+    /// alternate screen until the agent leaves.
     fn enter_agent_mode(&mut self, pane: PaneId) {
         let Some(surface) = self.surfaces.get_mut(&pane) else {
             return;
@@ -2265,10 +2277,6 @@ impl State {
         let Some(surface) = self.surfaces.get_mut(&pane) else {
             return;
         };
-        if let Some(mut pty) = surface.pty.take() {
-            let _ = pty.kill();
-        }
-        surface.exited = false;
         surface.progress = None;
         surface.session.feed(ENTER_ALT_SCREEN);
         let running = self.agent_children.contains_key(&pane);
@@ -2346,14 +2354,18 @@ impl State {
         }
     }
 
-    /// Leave agent mode: the agent dies, the shell's screen comes back and a
-    /// fresh shell starts in the pane.
+    /// Leave agent mode: the agent dies, the shell's screen comes back and
+    /// the shell that waited behind the alternate screen takes input again.
+    /// A shell that exited meanwhile is replaced by a fresh one.
     fn leave_agent_mode(&mut self, pane: PaneId) {
         self.end_agent_mode(pane);
         let Some(surface) = self.surfaces.get_mut(&pane) else {
             return;
         };
         surface.session.feed(LEAVE_ALT_SCREEN);
+        if surface.pty.is_some() && !surface.exited {
+            return;
+        }
         if let Ok((cols, rows)) = surface.session.size() {
             if let Err(err) = self.spawn_surface(pane, cols, rows) {
                 eprintln!("tking: {err}");
@@ -4663,6 +4675,34 @@ mod agent_tests {
             .unwrap_or_else(|| "panic".to_owned())
     }
 
+    /// After the agent leaves: nothing tracked, the bridge is gone, a shell
+    /// runs in the pane and the agent's screen is not shown.
+    fn left_agent_mode(state: &mut State, pane: PaneId) -> Result<(), String> {
+        let visible = rows(state, pane);
+        let mut problems = Vec::new();
+        if state.agent_children.contains_key(&pane) {
+            problems.push("agent child still tracked".to_owned());
+        }
+        if state.bridges.contains_key(&pane) {
+            problems.push("bridge still open".to_owned());
+        }
+        if state
+            .surfaces
+            .get(&pane)
+            .is_none_or(|surface| surface.pty.is_none())
+        {
+            problems.push("shell was not restarted".to_owned());
+        }
+        if visible.iter().any(|row| row.contains("mode: exec")) {
+            problems.push(format!("agent screen still visible: {visible:?}"));
+        }
+        if problems.is_empty() {
+            Ok(())
+        } else {
+            Err(problems.join("; "))
+        }
+    }
+
     /// Agent mode on a real window: first the state and bridge driven by hand
     /// (no agent process), then the real `agent.exe --agent-mode` installed
     /// in the profile (the QA profile env): its frames reach the pane's VT,
@@ -4697,6 +4737,14 @@ mod agent_tests {
                     state.spawn_agent = false;
                     let pane = state.workspace.focused_pane();
                     assert!(state.surfaces.contains_key(&pane));
+                    // The shell's screen before agent mode: it must be back
+                    // when the agent leaves.
+                    state
+                        .surfaces
+                        .get_mut(&pane)
+                        .unwrap()
+                        .session
+                        .feed(b"shell marker\r\n");
                     state.toggle_agent_mode();
                     assert!(state.agent_panes.contains_key(&pane));
                     assert!(state.bridges.contains_key(&pane));
@@ -4804,6 +4852,10 @@ mod agent_tests {
                             .all(|row| !row.contains("stray") && !row.contains("agent frame")),
                         "{rows:?}"
                     );
+                    assert!(
+                        rows.iter().any(|row| row.contains("shell marker")),
+                        "the shell's screen is back: {rows:?}"
+                    );
                     state.handle_bridge_command(pane, bridge::parse_command(stray).unwrap());
                     let rows = state
                         .surfaces
@@ -4820,7 +4872,38 @@ mod agent_tests {
                     state.handle_bridge_command(pane, bridge::parse_command(exit).unwrap());
                     assert!(!state.agent_panes.contains_key(&pane));
                     assert!(!state.bridges.contains_key(&pane));
+                    assert!(state.surfaces.get(&pane).is_some_and(|s| s.pty.is_some()));
                     drop(client);
+                    // The agent dies without agent.exit (crash, killed, pipe
+                    // gone): the bridge's closed notification hands the pane
+                    // back to a shell.
+                    state.toggle_agent_mode();
+                    assert!(state.agent_panes.contains_key(&pane));
+                    let closed = state.bridges.remove(&pane).unwrap();
+                    closed.close();
+                    assert!(closed.is_closed());
+                    state.bridges.insert(pane, closed);
+                    state.user_event(UserEvent::BridgeClosed(pane));
+                    assert!(!state.agent_panes.contains_key(&pane), "agent-mode left");
+                    assert!(!state.bridges.contains_key(&pane), "bridge forgotten");
+                    assert!(state.surfaces.get(&pane).is_some_and(|s| s.pty.is_some()));
+                    // A stale notification from a bridge this pane already
+                    // replaced must not touch the fresh one.
+                    state.toggle_agent_mode();
+                    assert!(state.agent_panes.contains_key(&pane));
+                    assert!(state.bridges.contains_key(&pane));
+                    state.user_event(UserEvent::BridgeClosed(pane));
+                    assert!(state.agent_panes.contains_key(&pane), "fresh agent kept");
+                    assert!(state.bridges.contains_key(&pane), "fresh bridge kept");
+                    state.toggle_agent_mode();
+                    assert!(!state.agent_panes.contains_key(&pane));
+                    // Closing the pane stops the agent and closes its bridge.
+                    state.toggle_agent_mode();
+                    assert!(state.agent_panes.contains_key(&pane));
+                    state.close_surface_handle(pane);
+                    assert!(!state.agent_panes.contains_key(&pane));
+                    assert!(!state.agent_children.contains_key(&pane));
+                    assert!(!state.bridges.contains_key(&pane));
                     state.shutdown();
                 }));
                 check.map_err(panic_message)
@@ -4896,28 +4979,28 @@ mod agent_tests {
                         }
                     }
                     2 if !state.agent_panes.contains_key(&pane) => {
+                        if let Err(problem) = left_agent_mode(state, pane) {
+                            return Some(Err(problem));
+                        }
+                        // Ctrl+Shift+A again with a live agent: toggling off
+                        // must stop the agent and bring the shell back.
+                        state.toggle_agent_mode();
+                        if !state.agent_panes.contains_key(&pane) {
+                            return Some(Err("the agent did not start again".to_owned()));
+                        }
+                        self.phase = 3;
+                    }
+                    3 => {
                         let visible = rows(state, pane);
-                        let mut problems = Vec::new();
-                        if state.agent_children.contains_key(&pane) {
-                            problems.push("agent child still tracked".to_owned());
-                        }
-                        if state.bridges.contains_key(&pane) {
-                            problems.push("bridge still open".to_owned());
-                        }
-                        if state
-                            .surfaces
-                            .get(&pane)
-                            .is_none_or(|surface| surface.pty.is_none())
-                        {
-                            problems.push("shell was not restarted".to_owned());
-                        }
                         if visible.iter().any(|row| row.contains("mode: exec")) {
-                            problems.push(format!("agent screen still visible: {visible:?}"));
+                            state.toggle_agent_mode();
+                            self.phase = 4;
                         }
-                        return Some(if problems.is_empty() {
-                            Ok(())
-                        } else {
-                            Err(problems.join("; "))
+                    }
+                    4 if !state.agent_panes.contains_key(&pane) => {
+                        return Some(match left_agent_mode(state, pane) {
+                            Ok(()) => Ok(()),
+                            Err(problem) => Err(problem),
                         });
                     }
                     _ => {}

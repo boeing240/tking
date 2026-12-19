@@ -1,6 +1,6 @@
 # tking: agent fullscreen (1B) и agent-mode в панели (2A)
 
-Date: 2026-12-19. Status: **in progress** (1B done, released 0.13.0; 2A 2.1–2.5 done).
+Date: 2026-12-19. Status: **in progress** (1B done, released 0.13.0; 2A 2.1–2.6 done).
 Repo: план для `tking` (`crates/core`, `crates/app`); компаньон —
 `tking-agent/docs/plans/agent-mode.md` (команды протокола).
 Источник: запрос «агент на весь экран, а не только в правой части
@@ -160,6 +160,25 @@ fmt/clippy зелёные; живой QA — тест выше.
 агента: убить child, `feed("\x1b[?1049l\x1b[?25h")`, вернуть ввод шеллу.
 Закрытие панели/таба → `Bridge::close`, агент умирает по pipe.
 *Проверка:* живой QA (шелл не тронут, его экран на месте).
+
+Сделано (2026-12-19): выход — `leave_agent_mode`/`end_agent_mode`: kill+wait
+child, `Bridge::close`, `feed(LEAVE_ALT_SCREEN)`, ввод снова идёт в шелл;
+`toggle_agent_mode` и `agent.exit` ведут туда же, `close_surface_handle` —
+в `end_agent_mode`. Шелл больше не убивается при входе: он живёт за
+alt-screen, его вывод в VT отбрасывается (`UserEvent::Output` при
+`agent_panes`), на выходе `ESC[?1049l` возвращает его экран и ввод (раньше
+`leave_agent_mode` звал `spawn_surface`, который создавал новый `Session`
+и терял экран; новый шелл — только если старый успел выйти). Закрыт
+разрыв: агент умер без `agent.exit` (краш, kill, pipe пропал) —
+`UserEvent::BridgeClosed` снимает закрытый bridge и вызывает
+`leave_agent_mode` для панели в agent-mode (раньше экран замирал, ввод
+терялся); устаревшее уведомление от заменённого bridge по-прежнему
+игнорируется (`Bridge::is_closed()`). `agent_tests::hand_driven`
+проверяет, что «shell marker» на экране шелла до входа возвращается
+после выхода, `BridgeClosed` (краш), stale-уведомление и
+`close_surface_handle` в agent-mode; живой тест — фазы 3–4: повторный
+`Ctrl+Shift+A` с живым `agent.exe` → агент убит, bridge закрыт, шелл и
+его экран вернулись.
 
 **2.7 Протокол + README.** `docs/plans/agent-mode.md` в tking-agent —
 команды/схема; README обоих репозиториев; ADR 0027 (API 2 + agent-mode)
