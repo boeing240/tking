@@ -1,6 +1,6 @@
 # tking: agent fullscreen (1B) и agent-mode в панели (2A)
 
-Date: 2026-12-19. Status: **done** (1B released 0.13.0; 2A 2.1–2.8 done, tking 0.14.0 / agent 0.11.0; вне 2A открыт 2.9).
+Date: 2026-12-19. Status: **done** (1B released 0.13.0; 2A 2.1–2.8 done, tking 0.14.0 / agent 0.11.0; 2.9 done, agent 0.11.1).
 Repo: план для `tking` (`crates/core`, `crates/app`); компаньон —
 `tking-agent/docs/plans/agent-mode.md` (команды протокола).
 Источник: запрос «агент на весь экран, а не только в правой части
@@ -209,6 +209,25 @@ extension»; README tking-agent: ссылка на протокол. ADR
 вызов с `max_steps` 10 не даёт пустой ответ.
 *Проверка:* `cargo test` в `tking-agent` + запуск ревью-сабагента через
 `task` (без `max_steps`) на тестовом diff → ответ с findings/«no findings».
+
+Сделано (2026-12-19): в `tking-agent` `src/subagent.rs::partial_report` —
+при исчерпании `max_steps` модель получает запрос без инструментов на
+частичный отчёт (стримится с префиксом `[subagent reached the N-step
+limit; partial report]`); при ошибке/пустом ответе — fallback на последнюю
+заметку прогресса или последние вызовы инструментов (до 8); отмена —
+`Err("cancelled")`; фоновый агент стримит отчёт через `progress`.
+`src/agent/task.rs::is_review_category` — категория с частью
+`review`/`reviewer` в имени (`review`, `code-review`, `code-reviewer`,
+`reviewer`) без явного `max_steps` получает дефолт 32; явный аргумент
+`task`/категории главнее. `prompt.rs`/`specs.rs`/README — guidance
+`max_steps: 32` для ревью и частичный отчёт. Тесты:
+`cargo test --workspace` 325 + 2 (partial report на max_steps 10, fallback,
+отмена в partial-запросе, фон, дефолт ревью-категории, end-to-end `task`
+без `max_steps` на локальном SSE-сервере); ревью `omo-native-code-reviewer`
+— APPROVE, findings нет (`.omo/evidence/agent-mode-2.9-code-review.md`).
+Релиз `v0.11.1` (коммит `d7ad19c`): `agent-0.11.1.zip` sha256
+`4cec0c61851c68ecbd65edb270d0ed70adead8ec1d09138276726d637dfdfe40`,
+`extensions/index.json` → 0.11.1.
 
 ## Порядок
 

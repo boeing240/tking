@@ -2860,3 +2860,26 @@ workflow собрал `agent-0.11.0.zip` (843146 байт, sha256
 сверен с `SHA256SUMS`, внутри `agent.exe` + `manifest.json` 0.11.0 / api 2
 / min_tking 0.14.0. `extensions/index.json` обновлён на agent 0.11.0
 (api 2, min_tking 0.14.0). M19 (ROADMAP) закрыт. Вне 2A остался 2.9.
+
+Plan `agent-mode.md` 2.9 — сабагент-ревьюер и `max_steps` (2026-12-19):
+`tking-agent` `src/subagent.rs::partial_report` — при исчерпании
+`max_steps` шлётся запрос без инструментов на частичный отчёт (ответ с
+префиксом `[subagent reached the N-step limit; partial report]`), при
+ошибке/пустом ответе — fallback на последнюю заметку прогресса или
+последние вызовы инструментов (до 8); отмена — `Err("cancelled")`;
+фоновый агент стримит отчёт через `progress`. `src/agent/task.rs`:
+ревью-категория (часть `review`/`reviewer` в имени: `review`,
+`code-review`, `code-reviewer`, `reviewer`) без явного `max_steps`
+получает дефолт 32; явный аргумент `task`/категории главнее; прочие — 8.
+`prompt.rs`/`specs.rs`/README — `max_steps: 32` для ревью и частичный
+отчёт. Тесты: `cargo test --workspace` 325 + 2 (partial report на
+`max_steps` 10, fallback, отмена в partial-запросе, фон, дефолт
+ревью-категории, end-to-end `task` без `max_steps` на локальном
+SSE-сервере); fmt/clippy зелёные; ревью `omo-native-code-reviewer` —
+APPROVE, findings нет (`.omo/evidence/agent-mode-2.9-code-review.md`).
+Релиз `tking-agent` `v0.11.1` (коммит `d7ad19c`): CI фикс-коммита
+`b73fc53` success, release-workflow success; `agent-0.11.1.zip` (843948
+байт, sha256 `4cec0c61851c68ecbd65edb270d0ed70adead8ec1d09138276726d637dfdfe40`)
+скачан и сверен с `SHA256SUMS`, внутри `agent.exe` + `manifest.json`
+0.11.1 / api 2 / min_tking 0.14.0; `extensions/index.json` → 0.11.1.
+План `agent-mode.md` закрыт полностью (1.1–1.5, 2.1–2.9).

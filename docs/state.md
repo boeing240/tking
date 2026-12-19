@@ -1,18 +1,18 @@
 # State
 
 > Current position; evidence `docs/history.md`. Keep under 10 KB.
-> Last updated: 2026-12-19 (2.8 done → 2.9)
+> Last updated: 2026-12-19 (2.9 done — план agent-mode закрыт)
 
 ## Goal
 
 Agent-mode 2A в той же панели (`docs/plans/agent-mode.md`): tking 0.14.0 +
-agent 0.11.0 выпущены. ADRs 0004–0027, `ROADMAP.md`.
+agent 0.11.1 выпущены. ADRs 0004–0027, `ROADMAP.md`.
 
 ## Now
 
-- `docs/plans/agent-mode.md`: **1.1–1.5, 2.1–2.8 done** (релизы tking
-  `v0.14.0`, agent `v0.11.0`, каталог 0.11.0). Next: **2.9** (вне 2A,
-  `tking-agent`): сабагент-ревьюер и `max_steps`.
+- `docs/plans/agent-mode.md`: **1.1–1.5, 2.1–2.9 done** (tking `v0.14.0`,
+  agent `v0.11.0`/`v0.11.1`, каталог 0.11.1). Открытых пунктов плана нет;
+  следующий шаг — выбрать из `ROADMAP.md`/backlog.
 - Не коммитить: `tking-agent/docs_alias/`, `tking/.tmp-agent/`,
   `tking/.omo/`.
 
@@ -147,7 +147,8 @@ agent 0.11.0 выпущены. ADRs 0004–0027, `ROADMAP.md`.
   turn, model row under it.
 - Task categories (`categories`): preset `provider`/`profile` (xor),
   `max_steps` (0 error, >32 clamp), `skills` in the subagent prompt;
-  explicit args win.
+  explicit args win; review-named categories default 32. Subagent step
+  limit → `partial_report` (no-tools wrap-up; fallback last_text/last_tools).
 - Plan chooser `Accept`/`Edit`/`Cancel`; Edit sets `Tui::input_hint`; Cancel
   keeps plan mode. Resume: exact id (`Session::exists`); query matches
   normalized text/id; `/fork` copies messages. MCP/LSP: list calls follow
