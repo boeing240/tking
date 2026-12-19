@@ -12,8 +12,33 @@ Agent 0.10.0 released (`v0.10.0`); tking 0.13.0 released (`v0.13.0`).
 - `agent-0.8.md`, `module-split.md` closed (`0.9.0`).
 - `docs/plans/agent-mode.md`: 1B → 0.13.0; 2A agent-mode в той же панели
   (`Ctrl+Shift+A`, ANSI в VT, push) → 0.14.0; компаньон `tking-agent`.
-  **1.1–1.5, 2.1–2.4 done**; **Next: 2.5** (`--agent-mode` в agent.exe,
-  компаньон). Вне 2A: **2.9**.
+  **1.1–1.5, 2.1–2.4 done**; **2.5 done in `tking-agent` (uncommitted,
+  live QA blocked)**. Next: finish 2.5 QA → docs → commit; then **2.6**.
+  Вне 2A: **2.9**.
+- **2.5 / A2 (tking-agent, `C:\Users\jouyj\code\tking-agent`, рабочая
+  копия, НЕ закоммичено, 14 файлов + новый `src/frontend.rs`)**:
+  `Frontend` trait (`is_raw/enter/leave/write/size/poll/read_line/
+  take_events/sync`), `StdFrontend`, `BridgeFrontend` (`agent.frame` буфер
+  на кадр, `agent.input` из `bridge.poll_commands`, `agent.exit` на leave,
+  закрытый pipe → Ctrl+D), wire key = `agent_input::key_command`; `bridge.rs`
+  split writer/reader + `send_command`/`poll_commands`/`is_closed`;
+  `tui`/`modal`/`transcript`/`cancel`/`turn`/`compact` на `poll_input`+
+  `note_input`; `/exit`,`/quit`; `--agent-mode` / `TKING_AGENT_MODE=1`,
+  `run_agent_mode`. Проверено: build, 310+2 тестов, clippy, fmt зелёные
+  (env `TKING_THEME_*` очищать). Правки — через `.tmp-agent\*.rs` +
+  `sync.ps1` (CRLF), затем `cargo fmt`.
+  **Blocker QA**: QA-окно `tking-qa.exe` (`%TEMP%\tking-agent-qa\`,
+  `launch.ps1`, `post.ps1`, `stage_qa.ps1`, `make_qa_exe.ps1`) показывает
+  shell, но synthetic/posted Ctrl+Shift+A и `keybd_event` не доходят до
+  winit bindings (`GetKeyboardState`), `agent.exe --agent-mode` не
+  стартует; строки лога «agent-mode bridge frontend» не было. Игнор-тест
+  `agent_tests::` стартует QA `agent.exe --agent-mode` (bridge
+  отбрасывается — ожидаемо). Пути: тест в tking с `agent_env`, указывающим
+  на QA-профиль, либо SendInput при реальном foreground и отпущенном
+  user-tking. После QA: docs (`tking-agent/docs/plans/agent-mode.md` A2,
+  README `--agent-mode`, этот план 2.5 done, state/history) и коммит/пуш
+  обоих репо. Лишнее в рабочей копии: `tking-agent/docs_alias/`,
+  `tking/.tmp-agent/`, `tking/.omo/` — не коммитить.
 
 ## Milestones
 
