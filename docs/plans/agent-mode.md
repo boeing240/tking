@@ -1,6 +1,6 @@
 # tking: agent fullscreen (1B) и agent-mode в панели (2A)
 
-Date: 2026-12-19. Status: **in progress** (1B done, released 0.13.0; 2A 2.1–2.7 done).
+Date: 2026-12-19. Status: **done** (1B released 0.13.0; 2A 2.1–2.8 done, tking 0.14.0 / agent 0.11.0; вне 2A открыт 2.9).
 Repo: план для `tking` (`crates/core`, `crates/app`); компаньон —
 `tking-agent/docs/plans/agent-mode.md` (команды протокола).
 Источник: запрос «агент на весь экран, а не только в правой части
@@ -196,6 +196,7 @@ extension»; README tking-agent: ссылка на протокол. ADR
 
 **2.8 Релизы.** tking `0.14.0` (`v0.14.0`), tking-agent `0.11.0`
 (`v0.11.0`), `extensions/index.json` (agent 0.11.0, api 2, min_tking 0.14.0).
+— done (2026-12-19): ассеты обоих релизов опубликованы, sha256 сверены.
 
 **2.9 Сабагент-ревьюер не падает по `max_steps` (вне 2A, `tking-agent`).**
 В сессии 1.1 `task`/`task_send` без явного `max_steps` останавливался на

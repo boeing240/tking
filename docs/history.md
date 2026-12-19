@@ -2839,3 +2839,24 @@ agent-mode (раньше экран замирал, ввод терялся); st
 шелл и его экран вернулись. Проверено: fmt/clippy чистые,
 `cargo test -p tking-core -p tking-app --lib` 59 + 157 ok, живой QA 3/3
 (`live_x3.ps1`). Следующий: 2.7.
+
+Plan `agent-mode.md` 2.7 — протокол и README (2026-12-19):
+`tking-agent/docs/plans/agent-mode.md` — раздел «Протокол agent-mode»
+(транспорт named pipe, `hello {token, api: 2}`, методы bridge, таблица
+push-команд `agent.input`/`agent.frame`/`agent.exit`, схема `agent.input`
+— Ghostty-коды/моды/действия/`unshifted`, закрытие pipe с обеих сторон);
+README tking (`ctrl+shift+a` в таблице клавиш + абзац про agent-mode) и
+README tking-agent (ссылка на протокол); ADR
+`docs/decisions/0027-bridge-api-2-agent-mode.md` (API 2, push-команды,
+состояние/вход/выход agent-mode, один I/O-поток на pipe). Коммит `beb3e05`.
+
+Plan `agent-mode.md` 2.8 — релизы tking 0.14.0 / agent 0.11.0
+(2026-12-19): `tking-agent` `v0.11.0` (коммит `f4fdf36`): release
+workflow собрал `agent-0.11.0.zip` (843146 байт, sha256
+`d6757465c9b24f845ecb56d3d52accd73f29805f2fc69be07b2008d025c1172b`) и
+`SHA256SUMS`; `tking` `v0.14.0` (коммит `18345d5`):
+`tking-0.14.0-x86_64-pc-windows-gnu.zip` (2937989 байт),
+`tking-setup-0.14.0.exe` (7359488 байт), `SHA256SUMS`; zip скачан, sha256
+сверен с `SHA256SUMS`, внутри `agent.exe` + `manifest.json` 0.11.0 / api 2
+/ min_tking 0.14.0. `extensions/index.json` обновлён на agent 0.11.0
+(api 2, min_tking 0.14.0). M19 (ROADMAP) закрыт. Вне 2A остался 2.9.

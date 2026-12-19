@@ -1,23 +1,20 @@
 # State
 
 > Current position; evidence `docs/history.md`. Keep under 10 KB.
-> Last updated: 2026-12-19 (2.7 done → 2.8)
+> Last updated: 2026-12-19 (2.8 done → 2.9)
 
 ## Goal
 
-Agent-mode 2A в той же панели (`docs/plans/agent-mode.md`): релиз tking
-0.14.0 + agent 0.11.0. ADRs 0004–0027, `ROADMAP.md`.
+Agent-mode 2A в той же панели (`docs/plans/agent-mode.md`): tking 0.14.0 +
+agent 0.11.0 выпущены. ADRs 0004–0027, `ROADMAP.md`.
 
 ## Now
 
-- `docs/plans/agent-mode.md`: **1.1–1.5, 2.1–2.7 done**. Next: **2.8**
-  (релизы tking 0.14.0 / agent 0.11.0, `extensions/index.json`), вне 2A:
-  **2.9**.
-- 2.7: протокол — `tking-agent/docs/plans/agent-mode.md` (транспорт,
-  `hello`, методы, команды, схема `agent.input`, закрытие pipe), README
-  обоих репо (`ctrl+shift+a`, agent-mode), ADR 0027
-  (`docs/decisions/0027-bridge-api-2-agent-mode.md`).
-  Не коммитить: `tking-agent/docs_alias/`, `tking/.tmp-agent/`, `tking/.omo/`.
+- `docs/plans/agent-mode.md`: **1.1–1.5, 2.1–2.8 done** (релизы tking
+  `v0.14.0`, agent `v0.11.0`, каталог 0.11.0). Next: **2.9** (вне 2A,
+  `tking-agent`): сабагент-ревьюер и `max_steps`.
+- Не коммитить: `tking-agent/docs_alias/`, `tking/.tmp-agent/`,
+  `tking/.omo/`.
 
 ## Pitfalls
 
