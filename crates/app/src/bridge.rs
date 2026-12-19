@@ -1,14 +1,19 @@
 //! The host bridge for extension surfaces.
 //!
 //! Every extension surface gets a private named pipe carrying line-delimited
-//! JSON. The reader thread parses requests and hands them to the UI thread
-//! through a reply channel; the UI thread answers with the result or an error
-//! and sends events through a writer channel.
+//! JSON. One thread owns the pipe: it polls for requests and hands them to
+//! the UI thread through a reply channel, and writes the replies and the
+//! events the UI thread queues for the extension. A synchronous Windows named
+//! pipe cannot have a `WriteFile` and a `ReadFile` pending on the same handle
+//! at once (the write blocks or fails with `ERROR_PIPE_CLOSING`), so the
+//! thread reads only when `PeekNamedPipe` reports data waiting.
 
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, mpsc};
+use std::sync::mpsc::TryRecvError;
+use std::sync::{Arc, mpsc};
 use std::thread;
+use std::time::Duration;
 
 use sha2::{Digest, Sha256};
 use tking_core::PaneId;
@@ -19,6 +24,7 @@ use windows::Win32::Storage::FileSystem::{PIPE_ACCESS_DUPLEX, ReadFile, WriteFil
 use windows::Win32::System::IO::CancelIoEx;
 use windows::Win32::System::Pipes::{
     ConnectNamedPipe, CreateNamedPipeW, PIPE_READMODE_BYTE, PIPE_TYPE_BYTE, PIPE_WAIT,
+    PeekNamedPipe,
 };
 use windows::core::PCWSTR;
 
@@ -255,7 +261,7 @@ pub struct Bridge {
 }
 
 impl Bridge {
-    /// Create the pipe and start its reader and writer threads.
+    /// Create the pipe and start its I/O thread.
     pub fn start(
         endpoint: Endpoint,
         manifest: &Manifest,
@@ -297,26 +303,17 @@ impl Bridge {
         }
         let pipe = Arc::new(Pipe {
             handle,
-            write_lock: Mutex::new(()),
             closed: AtomicBool::new(false),
         });
         let close = Arc::new(AtomicBool::new(false));
         let (events, receiver) = mpsc::channel::<Value>();
         {
             let pipe = pipe.clone();
-            thread::spawn(move || {
-                while let Ok(value) = receiver.recv() {
-                    pipe.write_line(&value);
-                }
-            });
-        }
-        {
-            let pipe = pipe.clone();
             let close = close.clone();
             let on_request = Arc::new(on_request);
             let on_command = Arc::new(on_command);
             let on_closed = Arc::new(on_closed);
-            thread::spawn(move || serve(pipe, close, on_request, on_command, on_closed));
+            thread::spawn(move || serve(pipe, close, on_request, on_command, on_closed, receiver));
         }
         Ok(Bridge {
             pipe: Some(pipe),
@@ -427,6 +424,12 @@ impl Bridge {
             pipe.close();
         }
     }
+
+    /// Whether this bridge has stopped serving (its reader exited or
+    /// [`Bridge::close`] ran).
+    pub fn is_closed(&self) -> bool {
+        self.close.load(Ordering::Relaxed)
+    }
 }
 
 impl Drop for Bridge {
@@ -437,25 +440,24 @@ impl Drop for Bridge {
 
 struct Pipe {
     handle: HANDLE,
-    write_lock: Mutex<()>,
     closed: AtomicBool,
 }
 
-// SAFETY: the handle is owned by this wrapper and only used with pipe calls;
-// writes are serialized by `write_lock`.
+// SAFETY: the handle is owned by this wrapper and only used by the bridge's
+// single I/O thread.
 unsafe impl Send for Pipe {}
 unsafe impl Sync for Pipe {}
 
 impl Pipe {
-    fn write_line(&self, value: &Value) {
+    /// Write one line; `false` once the pipe cannot take it.
+    fn write_line(&self, value: &Value) -> bool {
         let mut line = value.to_string();
         line.push('\n');
-        let _guard = self.write_lock.lock();
         let mut written = 0u32;
         // SAFETY: the pipe handle is open and the buffer outlives the call.
-        unsafe {
-            let _ = WriteFile(self.handle, Some(line.as_bytes()), Some(&mut written), None);
-        }
+        let outcome =
+            unsafe { WriteFile(self.handle, Some(line.as_bytes()), Some(&mut written), None) };
+        outcome.is_ok() && written as usize == line.len()
     }
 }
 
@@ -493,6 +495,7 @@ fn serve(
     on_request: Arc<dyn Fn(BridgeRequest, mpsc::Sender<Value>) + Send + Sync>,
     on_command: Arc<dyn Fn(BridgeCommand) + Send + Sync>,
     on_closed: Arc<dyn Fn() + Send + Sync>,
+    events: mpsc::Receiver<Value>,
 ) {
     // The reader sees the outcome of the `hello` reply it writes itself: a
     // line with `result` marks the pipe authenticated for commands.
@@ -512,8 +515,32 @@ fn serve(
         if close.load(Ordering::Relaxed) {
             break;
         }
+        // Events and push commands queued by the UI thread go out first.
+        loop {
+            match events.try_recv() {
+                Ok(value) => {
+                    if !pipe.write_line(&value) {
+                        break 'read;
+                    }
+                }
+                Err(TryRecvError::Empty) => break,
+                Err(TryRecvError::Disconnected) => break 'read,
+            }
+        }
+        // Read only what is already waiting: a pending `ReadFile` would
+        // block the next write on this handle.
+        let mut available = 0u32;
+        // SAFETY: the handle is open for as long as `pipe` is alive.
+        if unsafe { PeekNamedPipe(pipe.handle, None, 0, None, Some(&mut available), None) }.is_err()
+        {
+            break;
+        }
+        if available == 0 {
+            thread::sleep(Duration::from_millis(2));
+            continue;
+        }
         let mut read = 0u32;
-        // SAFETY: the buffer is valid and the pipe is connected.
+        // SAFETY: the buffer is valid and the pipe has bytes waiting.
         match unsafe { ReadFile(pipe.handle, Some(&mut buffer), Some(&mut read), None) } {
             Ok(()) if read > 0 => {
                 pending.extend_from_slice(&buffer[..read as usize]);
@@ -548,13 +575,14 @@ fn serve(
                             }) {
                                 authenticated = true;
                             }
-                            pipe.write_line(&value);
-                            if close.load(Ordering::Relaxed) {
+                            if !pipe.write_line(&value) || close.load(Ordering::Relaxed) {
                                 break 'read;
                             }
                         }
                         Err(_) => {
-                            pipe.write_line(&error_value(None, "bad request"));
+                            if !pipe.write_line(&error_value(None, "bad request")) {
+                                break 'read;
+                            }
                         }
                     }
                 }
@@ -567,6 +595,34 @@ fn serve(
     }
     close.store(true, Ordering::Relaxed);
     on_closed();
+}
+
+/// Reads one line from a pipe client before `timeout` passes: `PeekNamedPipe`
+/// keeps the deadline real instead of blocking in `read` forever.
+#[cfg(test)]
+pub(crate) fn read_line_within(file: &mut std::fs::File, timeout: Duration) -> String {
+    use std::io::Read;
+    use std::os::windows::io::AsRawHandle;
+    let handle = HANDLE(file.as_raw_handle());
+    let deadline = std::time::Instant::now() + timeout;
+    let mut line = Vec::new();
+    let mut byte = [0u8; 1];
+    while std::time::Instant::now() < deadline {
+        let mut available = 0u32;
+        // SAFETY: the handle stays open for the whole call.
+        if unsafe { PeekNamedPipe(handle, None, 0, None, Some(&mut available), None) }.is_err() {
+            break;
+        }
+        if available == 0 {
+            thread::sleep(Duration::from_millis(5));
+            continue;
+        }
+        if file.read(&mut byte).unwrap_or(0) == 0 || byte[0] == b'\n' {
+            break;
+        }
+        line.push(byte[0]);
+    }
+    String::from_utf8_lossy(&line).to_string()
 }
 
 fn wide(text: &str) -> Vec<u16> {
@@ -942,6 +998,50 @@ mod tests {
             text.trim_end(),
             r#"{"command":"agent.input","params":{"kind":"resize","cols":80,"rows":24}}"#
         );
+        drop(client);
+        drop(bridge);
+    }
+
+    /// Push commands and events reach an extension whose pipe is idle (the
+    /// I/O thread is polling, not parked in a read).
+    #[test]
+    fn push_commands_reach_an_idle_extension() {
+        use std::io::Write;
+        let (manifest, surface) = echo_bridge();
+        let endpoint = Endpoint::new();
+        let bridge = Bridge::start_with_commands(
+            endpoint.clone(),
+            &manifest,
+            &surface,
+            |request, reply| {
+                let _ = reply.send(reply_value(request.id, Value::Bool(true)));
+            },
+            |_| {},
+            || {},
+        )
+        .unwrap();
+        let mut client = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&endpoint.pipe)
+            .unwrap();
+        let hello = format!(
+            "{{\"id\":1,\"method\":\"hello\",\"params\":{{\"token\":\"{}\",\"api\":2}}}}",
+            endpoint.token
+        );
+        writeln!(client, "{hello}").unwrap();
+        let reply = read_line_within(&mut client, Duration::from_secs(2));
+        assert!(reply.contains("result"), "{reply}");
+        // Let the I/O thread go back to polling an empty pipe.
+        std::thread::sleep(Duration::from_millis(100));
+        bridge.send_command(crate::agent_input::resize_command(80, 24));
+        let text = read_line_within(&mut client, Duration::from_secs(2));
+        assert!(text.contains("agent.input"), "{text:?}");
+        // An event written while the pipe is idle arrives too.
+        std::thread::sleep(Duration::from_millis(100));
+        bridge.send_event("theme_changed", Value::Object(Vec::new()));
+        let text = read_line_within(&mut client, Duration::from_secs(2));
+        assert!(text.contains("theme_changed"), "{text:?}");
         drop(client);
         drop(bridge);
     }

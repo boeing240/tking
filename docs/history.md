@@ -2745,3 +2745,73 @@ tking-core -p tking-app --lib` (56+157) и `-- --ignored agent_tests::`
 зелёные (на машине установлен agent.exe 0.9.0: toggle его реально стартует,
 поэтому тест не требует `running=false`), `cargo fmt --all --check`,
 `cargo clippy -p tking-app -p tking-core --all-targets` чистые. Следующий: 2.4.
+
+Plan `agent-mode.md` 2.5 — `--agent-mode` в `agent.exe` + живой QA
+(2026-12-19): компаньон (`tking-agent`, рабочая копия, 16 файлов + новый
+`src/frontend.rs`): trait `Frontend { is_raw, enter, leave, write, size,
+  poll(wait), read_line, take_events, sync }`, `StdFrontend` (crossterm/
+stdout) и `BridgeFrontend` (`agent.frame` буфер кадра на `sync`,
+`agent.input` `key`/`paste`/`resize` из `bridge.poll_commands`,
+`agent.exit` на `leave` + `Bridge::flush(1s)`, закрытый pipe → Ctrl+D,
+события bridge → `take_events`); `tui`/`modal`/`transcript`/`cancel`/`turn`/
+`compact` на `poll_input`+`note_input`; `/exit`,`/quit`; `--agent-mode` /
+`TKING_AGENT_MODE=1` → `run_agent_mode` (без raw mode/crossterm);
+`bridge.rs`: один I/O-поток (`jobs.try_recv` → запись → `PeekNamedPipe`
+2 мс → `ReadFile` только при данных) + `flush` barrier-job (ack после
+записи предыдущих); `Cargo.toml` windows feature `Win32_System_Pipes`;
+`cargo test --workspace` 311+2, fmt/clippy/`--release` зелёные.
+Живой QA в tking вскрыл дедлок синхронного named pipe: writer-поток
+(`Bridge::start` events.recv → WriteFile) и reader-поток (`serve` в
+`ReadFile`) делили один handle — при живом агенте `WriteFile` падал
+`ERROR_PIPE_CLOSING` (232) / ввод панели не доходил (`agent-mode input`
+не появлялся в логе агента, `cannot open bridge ... os error 2` после
+пересоздания). Фикс `crates/app/src/bridge.rs::serve`: writer-поток удалён,
+один поток: `events.try_recv()` → `pipe.write_line` (теперь `bool`) →
+`PeekNamedPipe` → `ReadFile`; тест
+`bridge::tests::push_commands_reach_an_idle_extension`. Второй баг,
+вскрытый слиянием тестов: `UserEvent::BridgeClosed(PaneId)` снимал
+bridge по pane безусловно — старое уведомление от заменённого bridge
+(toggle off→on, тот же `PaneId(1)`) убивало свежий (`ConnectNamedPipe`
+рвался с 995/`ERROR_OPERATION_ABORTED`, агент получал os error 2); фикс:
+`Bridge::is_closed()` + проверка в обработчике. `app.rs::agent_tests`: два
+игнор-теста слиты в `agent_mode_lifecycle_on_a_real_window` (winit — один
+`EventLoop` на процесс: ручной сценарий + живой `agent.exe --agent-mode`
+из QA-профиля `%TEMP%\tking-agent-qa`: кадр `mode: exec` в VT, `/exit` +
+Enter → `agent.exit`, child/bridge сняты, shell перезапущен, экран агента
+исчез). Проверено: `cargo test -p tking-core -p tking-app --lib` 59+157,
+fmt/clippy чистые; живой QA 3/3 (`live_x3.ps1`). Скрипты QA —
+`.tmp-agent/{stage_qa,run_live_qa,live_x3}.ps1`; не коммитить
+`tking-agent/docs_alias/`, `tking/.tmp-agent/`, `tking/.omo/`.
+
+Ревью 2.5 (2026-12-19): `omo-native-code-reviewer` по `tking` — APPROVE
+(блокеров нет; MEDIUM — блокирующее чтение в тестах без дедлайна: починено
+`bridge::read_line_within` через `PeekNamedPipe`; убран лишний `write_lock`
+и старый doc «reader and writer threads»). По `tking-agent` — блокеры:
+1) `run_agent_mode` забирал `agent.bridge` во `BridgeFrontend`, и
+`process_bridge_events` с остальными `agent.bridge`-путями (`/panes`,
+контекст, `report_fullscreen`) оставались без bridge; 2) закрытый pipe
+возвращал Ctrl+D, а TUI выходит только по Ctrl+C → busy loop; 3) Esc/Ctrl+C
+из панели не отменяли заблокированный ход (`cancel::poll()` читал
+crossterm). Переделано в `tking-agent`: `Bridge` остаётся у `Agent`,
+фронтенд получает `BridgeLink` (jobs/closed/next_id, `request`,
+`send_command`, `flush`, `context_pane`) и общий `Inbox` (`agent.input`
+отдельно, `Condvar`); `Frontend::is_closed()` → выход из цикла
+`run_agent_mode` и `cancel::set()`; `cancel::set_source` +
+`frontend::cancel_source` читают Esc/Ctrl+C из `Inbox`; `BridgeFrontend::poll`
+сначала отдаёт разобранные входы, не-input команды остаются в `Inbox`
+(`take_events`). Повторное ревью нашло HIGH: латч отмены
+(`CANCELLED`) жил до следующего хода — Esc отменённого хода ронял
+следующий пикер/модалку (они теперь выходят по `frontend.is_closed()`) и
+запрос к bridge (`BridgeLink::request`). Починено: `run_turn` сбрасывает
+латч после `run_turn_inner`; `cancel_source` возвращает не-отменяющие
+входы в `Inbox` (`push_front_inputs`), чтобы набранное во время
+блокирующего инструмента не терялось; `cancel::is_cancel_input`
+(release-клавиша не отмена); `set_source` до `BridgeFrontend::new`. Тесты:
+реальный pipe (`the_io_thread_serves_requests_events_commands_and_flushes`,
+`a_closed_pipe_marks_the_bridge_closed_and_fails_pending_requests`,
+`a_closed_pipe_stops_the_agent_mode_frontend`), `Inbox`, `frontend`
+(inbox→вход, очередь без ожидания, не-input команды, `cancel_source`,
+`the_cancel_source_leaves_other_inputs_to_the_frontend`, литеральные
+Ghostty-коды); `encode_key` — `#[cfg(test)]`. Проверено:
+`cargo test --workspace` 319 + 2, clippy/fmt/`--release` зелёные.
+Следующий: 2.6.

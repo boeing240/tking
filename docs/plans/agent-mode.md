@@ -1,6 +1,6 @@
 # tking: agent fullscreen (1B) и agent-mode в панели (2A)
 
-Date: 2026-12-18. Status: **in progress** (1B done, released 0.13.0; 2A 2.1–2.4 done).
+Date: 2026-12-19. Status: **in progress** (1B done, released 0.13.0; 2A 2.1–2.5 done).
 Repo: план для `tking` (`crates/core`, `crates/app`); компаньон —
 `tking-agent/docs/plans/agent-mode.md` (команды протокола).
 Источник: запрос «агент на весь экран, а не только в правой части
@@ -133,9 +133,28 @@ pane в agent-mode — вместо `session.key(...)` слать `agent.input {
 agent-mode: `scroll_pane` оставить VT-нативным (`session.scroll`).
 *Проверка:* тест: `agent.frame` с ANSI → строки в `session.text()`.
 
-**2.5 Режим `--agent-mode` в `agent.exe`** (компаньон, A2). `Frontend`
-trait: crossterm-реал и bridge-реал (`agent.frame`/`agent.input`).
+**2.5 Режим `--agent-mode` в `agent.exe`** (компаньон, A2) — done.
+`Frontend` trait: crossterm-реал и bridge-реал (`agent.frame`/`agent.input`).
 *Проверка:* agent unit-тесты с fake Bridge; живой QA.
+
+Сделано (2026-12-19): компаньон — в `tking-agent` (ветка/рабочая копия,
+релиз 0.11.0 — 2.8), см. `tking-agent/docs/plans/agent-mode.md` A2.
+В tking по ходу живого QA починены две вещи в bridge:
+- `crates/app/src/bridge.rs::serve` — один I/O-поток на pipe: события/команды
+  пишутся через `events.try_recv()`, чтение — только когда
+  `PeekNamedPipe` показывает данные (2 мс пауза). Раньше writer-поток и
+  reader-поток делили один синхронный handle: `WriteFile` при висящем
+  `ReadFile` падал с `ERROR_PIPE_CLOSING` (error 232) — ввод панели не
+  доходил до живого агента.
+- `UserEvent::BridgeClosed` снимает bridge только если `Bridge::is_closed()`:
+  старое уведомление от заменённого bridge (toggle off→on) убивало новый.
+- `crates/app/src/app.rs::agent_tests`: два игнор-теста слиты в один
+  `agent_mode_lifecycle_on_a_real_window` (winit — один `EventLoop` на
+  процесс): ручной сценарий + живой `agent.exe --agent-mode` из
+  QA-профиля (`%TEMP%\tking-agent-qa`): кадр `mode: exec` в VT, `/exit`+
+  Enter → `agent.exit`, шелл вернулся. 3/3 прохода (`live_x3.ps1`).
+*Проверка:* `cargo test -p tking-core -p tking-app --lib` 59+157 ok,
+fmt/clippy зелёные; живой QA — тест выше.
 
 **2.6 Выход из режима.** Повторный `Ctrl+Shift+A` или `agent.exit` от
 агента: убить child, `feed("\x1b[?1049l\x1b[?25h")`, вернуть ввод шеллу.

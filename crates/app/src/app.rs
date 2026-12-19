@@ -908,7 +908,15 @@ impl State {
                 self.handle_bridge(pane, request, reply);
             }
             UserEvent::BridgeClosed(pane) => {
-                self.bridges.remove(&pane);
+                // A closed notification from a bridge this pane has already
+                // replaced must not take the fresh one down.
+                if self
+                    .bridges
+                    .get(&pane)
+                    .is_some_and(|bridge| bridge.is_closed())
+                {
+                    self.bridges.remove(&pane);
+                }
             }
             UserEvent::BridgeCommand { pane, command } => {
                 self.handle_bridge_command(pane, command);
@@ -4618,27 +4626,75 @@ fn monitor_work_area(left: i32, top: i32, right: i32, bottom: i32) -> Option<Wor
 mod agent_tests {
     use super::*;
 
-    /// Toggle agent mode on a real window with a real shell. Resumed runs
-    /// inside `run_app`, so the checks happen there and leave the result for
-    /// the test to assert.
+    use winit::application::ApplicationHandler;
+    use winit::event::WindowEvent;
+    use winit::event_loop::{ActiveEventLoop, ControlFlow};
+    use winit::window::WindowId;
+
+    fn rows(state: &mut State, pane: PaneId) -> Vec<String> {
+        state
+            .surfaces
+            .get_mut(&pane)
+            .and_then(|surface| surface.session.text().ok())
+            .unwrap_or_default()
+    }
+
+    fn debug_log() -> String {
+        std::env::var_os("TKING_AGENT_DEBUG")
+            .and_then(|path| std::fs::read_to_string(path).ok())
+            .unwrap_or_default()
+    }
+
+    fn key(code: tking_core::GhosttyKey, ch: char) -> KeyInput {
+        KeyInput {
+            key: code,
+            mods: 0,
+            action: tking_core::KeyAction::Press,
+            text: ch.to_string(),
+            unshifted: (!ch.is_control()).then_some(ch),
+        }
+    }
+
+    fn panic_message(payload: Box<dyn std::any::Any + Send>) -> String {
+        payload
+            .downcast_ref::<String>()
+            .cloned()
+            .or_else(|| payload.downcast_ref::<&str>().map(|s| (*s).to_owned()))
+            .unwrap_or_else(|| "panic".to_owned())
+    }
+
+    /// Agent mode on a real window: first the state and bridge driven by hand
+    /// (no agent process), then the real `agent.exe --agent-mode` installed
+    /// in the profile (the QA profile env): its frames reach the pane's VT,
+    /// keys typed in the pane reach the agent, and `/exit` brings the shell
+    /// back. Resumed runs inside `run_app`, so the checks happen there and
+    /// leave the result for the test to assert.
     #[test]
     #[ignore = "owns the process event loop; run --ignored agent_tests::"]
-    fn toggling_agent_mode_switches_the_alternate_screen_and_restores_the_shell() {
-        use winit::application::ApplicationHandler;
-        use winit::event::WindowEvent;
-        use winit::event_loop::ActiveEventLoop;
-        use winit::window::WindowId;
-
+    fn agent_mode_lifecycle_on_a_real_window() {
         struct Harness {
             proxy: EventLoopProxy<UserEvent>,
+            state: Option<State>,
+            phase: u8,
+            deadline: Option<Instant>,
             result: Option<Result<(), String>>,
         }
-        impl ApplicationHandler<UserEvent> for Harness {
-            fn resumed(&mut self, event_loop: &ActiveEventLoop) {
+        impl Harness {
+            fn finish(&mut self, event_loop: &ActiveEventLoop, result: Result<(), String>) {
+                if let Some(state) = self.state.as_mut() {
+                    state.shutdown();
+                }
+                self.result = Some(result);
+                event_loop.exit();
+            }
+
+            fn hand_driven(&self, event_loop: &ActiveEventLoop) -> Result<(), String> {
                 let check = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                     let cli = Cli::default();
                     let mut state =
                         State::new(event_loop, self.proxy.clone(), cli, Role::Main).unwrap();
+                    // No real agent here: this test drives the bridge by hand.
+                    state.spawn_agent = false;
                     let pane = state.workspace.focused_pane();
                     assert!(state.surfaces.contains_key(&pane));
                     state.toggle_agent_mode();
@@ -4653,14 +4709,10 @@ mod agent_tests {
                         .unwrap();
                     assert!(rows.iter().all(|row| row.trim().is_empty()), "{rows:?}");
                     // A pane without a live agent keeps its keys in the VT.
-                    // (When agent.exe is installed on this machine, toggling
-                    // starts it, so `running` is true and keys go to it.)
-                    let target = state.agent_target(pane);
-                    if target.is_none() {
-                        let line = crate::agent_input::resize_command(80, 24);
-                        state.agent_input(pane, line);
-                        assert!(state.agent_target(pane).is_none());
-                    }
+                    assert!(state.agent_target(pane).is_none());
+                    let line = crate::agent_input::resize_command(80, 24);
+                    state.agent_input(pane, line);
+                    assert!(state.agent_target(pane).is_none());
                     // With a live agent on the pane's bridge, keys are pushed
                     // to the agent and the pane's VT stays untouched.
                     let endpoint = bridge::Endpoint::new();
@@ -4680,9 +4732,7 @@ mod agent_tests {
                         reply_tx,
                     );
                     assert!(reply_rx.try_recv().is_ok());
-                    // An already running agent (started by the first toggle,
-                    // when agent.exe is installed) keeps its child; the test
-                    // owns only the bridge.
+                    // A running agent on the pane's bridge takes the keys.
                     state.agent_panes.get_mut(&pane).unwrap().running = true;
                     let mut client = std::fs::OpenOptions::new()
                         .read(true)
@@ -4710,29 +4760,13 @@ mod agent_tests {
                         .unwrap();
                     assert!(rows.iter().all(|row| row.trim().is_empty()), "{rows:?}");
                     // A real client on the pipe receives resize, then key.
-                    let mut pending = Vec::new();
-                    let mut byte = [0u8; 1];
-                    let deadline = Instant::now() + Duration::from_secs(3);
-                    while Instant::now() < deadline {
-                        let read = client.read(&mut byte).unwrap();
-                        if read == 1 {
-                            pending.push(byte[0]);
-                            if byte[0] == b'\n'
-                                && pending.iter().filter(|&&b| b == b'\n').count() == 2
-                            {
-                                break;
-                            }
-                        }
-                    }
-                    let lines = String::from_utf8_lossy(&pending).to_string();
-                    let mut lines = lines.lines();
-                    let resize = lines.next().unwrap_or_default();
+                    let resize = bridge::read_line_within(&mut client, Duration::from_secs(3));
                     assert!(resize.contains(r#""command":"agent.input""#), "{resize}");
                     assert!(
                         resize.contains(r#""kind":"resize","cols":80,"rows":24"#),
                         "{resize}"
                     );
-                    let key = lines.next().unwrap_or_default();
+                    let key = bridge::read_line_within(&mut client, Duration::from_secs(3));
                     assert!(key.contains(r#""kind":"key""#), "{key}");
                     assert!(
                         key.contains(&format!(r#""key":{}"#, tking_core::GhosttyKey::G as i32)),
@@ -4789,15 +4823,123 @@ mod agent_tests {
                     drop(client);
                     state.shutdown();
                 }));
-                self.result = Some(match check {
-                    Ok(()) => Ok(()),
-                    Err(payload) => Err(payload
-                        .downcast_ref::<String>()
-                        .cloned()
-                        .or_else(|| payload.downcast_ref::<&str>().map(|s| (*s).to_owned()))
-                        .unwrap_or_else(|| "panic".to_owned())),
-                });
-                event_loop.exit();
+                check.map_err(panic_message)
+            }
+
+            /// Start the real `agent.exe --agent-mode` installed in the
+            /// profile on the focused pane's bridge.
+            fn start_live(&mut self, event_loop: &ActiveEventLoop) -> Result<(), String> {
+                let proxy = self.proxy.clone();
+                let check = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    let cli = Cli::default();
+                    let mut state = State::new(event_loop, proxy, cli, Role::Main).unwrap();
+                    let pane = state.workspace.focused_pane();
+                    state.toggle_agent_mode();
+                    assert!(state.agent_panes.contains_key(&pane));
+                    assert!(
+                        state.agent_target(pane).is_some(),
+                        "the installed agent.exe did not start"
+                    );
+                    state
+                }));
+                match check {
+                    Ok(state) => {
+                        self.state = Some(state);
+                        Ok(())
+                    }
+                    Err(payload) => Err(panic_message(payload)),
+                }
+            }
+
+            fn advance(&mut self, state: &mut State) -> Option<Result<(), String>> {
+                let deadline = self.deadline?;
+                let pane = state.workspace.focused_pane();
+                if Instant::now() > deadline {
+                    let visible = rows(state, pane);
+                    return Some(Err(format!(
+                        "timed out in phase {}: rows={visible:?} log={:?}",
+                        self.phase,
+                        debug_log()
+                    )));
+                }
+                match self.phase {
+                    0 => {
+                        let visible = rows(state, pane);
+                        if visible.iter().any(|row| row.contains("mode: exec")) {
+                            let log = debug_log();
+                            if !log.contains("agent-mode bridge frontend") {
+                                return Some(Err(format!(
+                                    "agent log has no agent-mode line: {log}"
+                                )));
+                            }
+                            for (code, ch) in [
+                                (tking_core::GhosttyKey::Slash, '/'),
+                                (tking_core::GhosttyKey::E, 'e'),
+                                (tking_core::GhosttyKey::X, 'x'),
+                                (tking_core::GhosttyKey::I, 'i'),
+                                (tking_core::GhosttyKey::T, 't'),
+                            ] {
+                                if !state.route_key(key(code, ch)) {
+                                    return Some(Err(format!("{ch} not routed")));
+                                }
+                            }
+                            self.phase = 1;
+                        }
+                    }
+                    1 => {
+                        let visible = rows(state, pane);
+                        if visible.iter().any(|row| row.contains("/exit")) {
+                            if !state.route_key(key(tking_core::GhosttyKey::Enter, '\r')) {
+                                return Some(Err("Enter not routed".to_owned()));
+                            }
+                            self.phase = 2;
+                        }
+                    }
+                    2 if !state.agent_panes.contains_key(&pane) => {
+                        let visible = rows(state, pane);
+                        let mut problems = Vec::new();
+                        if state.agent_children.contains_key(&pane) {
+                            problems.push("agent child still tracked".to_owned());
+                        }
+                        if state.bridges.contains_key(&pane) {
+                            problems.push("bridge still open".to_owned());
+                        }
+                        if state
+                            .surfaces
+                            .get(&pane)
+                            .is_none_or(|surface| surface.pty.is_none())
+                        {
+                            problems.push("shell was not restarted".to_owned());
+                        }
+                        if visible.iter().any(|row| row.contains("mode: exec")) {
+                            problems.push(format!("agent screen still visible: {visible:?}"));
+                        }
+                        return Some(if problems.is_empty() {
+                            Ok(())
+                        } else {
+                            Err(problems.join("; "))
+                        });
+                    }
+                    _ => {}
+                }
+                None
+            }
+        }
+        impl ApplicationHandler<UserEvent> for Harness {
+            fn resumed(&mut self, event_loop: &ActiveEventLoop) {
+                self.deadline = Some(Instant::now() + Duration::from_secs(20));
+                if let Err(message) = self.hand_driven(event_loop) {
+                    self.finish(event_loop, Err(message));
+                    return;
+                }
+                if let Err(message) = self.start_live(event_loop) {
+                    self.finish(event_loop, Err(message));
+                }
+            }
+            fn user_event(&mut self, _event_loop: &ActiveEventLoop, event: UserEvent) {
+                if let Some(state) = self.state.as_mut() {
+                    state.user_event(event);
+                }
             }
             fn window_event(
                 &mut self,
@@ -4806,11 +4948,22 @@ mod agent_tests {
                 _event: WindowEvent,
             ) {
             }
-            fn user_event(&mut self, _event_loop: &ActiveEventLoop, _event: UserEvent) {}
             fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
                 if self.result.is_some() {
-                    event_loop.exit();
+                    return;
                 }
+                let Some(mut state) = self.state.take() else {
+                    return;
+                };
+                let outcome = self.advance(&mut state);
+                self.state = Some(state);
+                if let Some(result) = outcome {
+                    self.finish(event_loop, result);
+                    return;
+                }
+                event_loop.set_control_flow(ControlFlow::WaitUntil(
+                    Instant::now() + Duration::from_millis(50),
+                ));
             }
         }
         use winit::platform::windows::EventLoopBuilderExtWindows;
@@ -4822,6 +4975,9 @@ mod agent_tests {
         let proxy = event_loop.create_proxy();
         let mut harness = Harness {
             proxy,
+            state: None,
+            phase: 0,
+            deadline: None,
             result: None,
         };
         event_loop.run_app(&mut harness).expect("run");
