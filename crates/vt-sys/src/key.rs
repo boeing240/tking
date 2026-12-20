@@ -89,6 +89,18 @@ impl KeyEvent {
         )
     }
 
+    /// Set the modifiers the layout consumed to produce the event's text
+    /// (e.g. Shift for `Shift+Slash` typing `,` on a Russian layout). The
+    /// encoder subtracts them from the effective modifiers, so the text is
+    /// sent as typed instead of a Kitty `CSI u` sequence with Shift still on.
+    pub fn set_consumed_mods(&mut self, mods: GhosttyMods) -> Result<()> {
+        check(
+            // SAFETY: valid handle.
+            unsafe { ghostty_key_event_set_consumed_mods(self.handle, mods) },
+            "ghostty_key_event_set_consumed_mods",
+        )
+    }
+
     /// Set the key's character with every modifier removed (e.g. `'d'` for
     /// Ctrl+D, Shift+D and Caps Lock+D). The Kitty protocol reports modified
     /// keys that carry no text by this codepoint, so it must be set for keys

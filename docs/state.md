@@ -11,9 +11,9 @@
 
 - `docs/plans/agent-mode.md`: **1.1–1.5, 2.1–2.9 done** (tking `v0.14.0`,
   agent `v0.11.0`/`v0.11.1`, каталог 0.11.1).
-- `docs/plans/review-0.14.md`: п. 1–5 done (скрытый ввод, паника первой
-  панели, агент до подключения, автоперезагрузка, полоса прокрутки).
-  Далее п. 6 (запятая в omo).
+- `docs/plans/review-0.14.md`: п. 1–6 done (скрытый ввод, паника первой
+  панели, агент до подключения, автоперезагрузка, полоса прокрутки,
+  запятая в omo). Далее п. 7 (пауза при закрытии вкладки).
 - Не коммитить: `tking-agent/docs_alias/`, `tking/.tmp-agent/`,
   `tking/.omo/`.
 
@@ -50,8 +50,12 @@
 
 ### Input and vt
 
-- `KeyInput.unshifted` = `key_without_modifiers()`; without it the Kitty
-  encoder drops a modified key with no text (Ctrl+D). Numpad Enter is
+- `KeyInput.unshifted` = `key_without_modifiers()`; без него Kitty
+  encoder drops a modified key with no text (Ctrl+D). Shift, съеденный
+  раскладкой ради текста (`,` на RU Slash, `А`, `!`), идёт в
+  `KeyInput.consumed_mods` (`app/src/input.rs::consumed_mods`) →
+  `ghostty_key_event_set_consumed_mods`; без него Ghostty шлёт `CSI u`
+  вместо utf8, а `mods` хранит исходные модификаторы. Numpad Enter is
   `KeyCode::Enter` (`input::numpad_code`) → `\x1b[57414u` (`kpenter`); plain
   Enter stays `\r`. Empty cells have no text, so style runs break there.
   Selection highlight swaps **resolved** colors (both `None` → nothing).
@@ -96,35 +100,30 @@
 - agent-mode: `agent.input` (`agent_input::{key,paste,resize}_command`): key
   `{key, mods, text, action, unshifted}`; `State::route_key`,
   `ime_commit`/`paste_from_clipboard` → `paste`, `apply_layout` → `resize`;
-  только при `agent_target` (Running).
-  `AgentPane.status`: Starting до hello — ввод глотается, `Output` отброшен;
-  `about_to_wait` → `poll_agent_starts` (дедлайн 10 s) снимает режим с
-  ошибкой; hello → Running. Обратно (`parse_command` →
-  `handle_bridge_command`): `agent.frame {ansi}` → `agent_frame` (feed в VT +
-  refresh, только при `agent_panes.contains_key`), `agent.exit {code?}` →
-  `leave_agent_mode`. Alt-screen `ESC[?1049h`/`l` в `Session::feed`; вход не
-  убивает shell-PTY (`Output` отбрасывается), запускает `agent.exe
-  --agent-mode` без PTY; `BridgeClosed`/`agent.exit` возвращают шелл.
-- Named pipes: один синхронный handle не переносит одновременные `ReadFile`
-  и `WriteFile` (`ERROR_PIPE_CLOSING`/232, ввод не доходит). Обе стороны —
-  один I/O-поток: `PeekNamedPipe` (2 мс) → `ReadFile` только если данные
-  есть, запись — между опросами (tking `serve` + `events.try_recv`,
-  tking-agent `io_loop` + `jobs.try_recv`). `Pipe::close` — флаг +
-  `CancelIoEx`, `CloseHandle` в `Pipe::drop`. `BridgeClosed` снимает bridge
-  только если `Bridge::is_closed()` (старое уведомление не убивает новый).
-  `WinHttpReadData` блокирует до заполнения буфера: 512 → ~0.3 s батчи;
-  SSE decode UTF-8 per line; shell output whole (UTF-8, else OEM CP).
+  только при `agent_target` (Running). `AgentPane.status`: Starting до hello —
+  ввод глотается, `Output` отброшен; `about_to_wait` → `poll_agent_starts`
+  (дедлайн 10 s) снимает режим; hello → Running. `agent.frame {ansi}` →
+  `agent_frame` (feed в VT + refresh, только при `agent_panes`), `agent.exit`
+  → `leave_agent_mode`. Alt-screen `ESC[?1049h`/`l` в `Session::feed`; вход не
+  убивает shell-PTY (`Output` отброшен), запускает `agent.exe --agent-mode`
+  без PTY; выход возвращает шелл.
+- Named pipes: один handle не переносит одновременные `ReadFile`/`WriteFile`
+  (`ERROR_PIPE_CLOSING`/232). Обе стороны — один I/O-поток: `PeekNamedPipe`
+  (2 мс) → `ReadFile` если есть данные, запись между опросами (`serve` +
+  `events.try_recv`, `io_loop` + `jobs.try_recv`). `Pipe::close` — флаг +
+  `CancelIoEx`, `CloseHandle` в `drop`. `BridgeClosed` снимает bridge только
+  если `Bridge::is_closed()`. `WinHttpReadData` блокирует до заполнения
+  буфера: 512 → ~0.3 s батчи; SSE decode UTF-8 per line; shell output whole
+  (UTF-8, else OEM CP).
 - Scrollbar: `ui::frame::scrollbar_visible` — одно условие для отрисовки и
   мыши; скрытая полоса не берёт мышь, `scroll_drag` чистят `apply_layout`/
   `cursor_moved`.
 - Extension env: `vars_os()` has hidden per-drive entries (`=C:` etc.);
   `merge_env` drops `=` keys.
 - Agent persistent shell: `cmd /Q /D /V:ON /K "chcp 866>nul"` +
-  `CREATE_NO_WINDOW`; CP866 in, UTF-8 else CP866 out; `prompt
-  __TK_P_<pid>_<seq>__& ...`, `reconcile()` consumes a finished token;
-  `shell_input` → `status: idle|running|exited`; interrupt/kill kill-tree
-  (Toolhelp32/`taskkill /F /T`). CI clippy (rust 1.100) newer than local:
-  check pushed CI before tagging.
+  `CREATE_NO_WINDOW`; CP866 in, UTF-8 else CP866 out; `shell_input` →
+  `status: idle|running|exited`; interrupt/kill kill-tree. CI clippy
+  (rust 1.100) newer than local: check pushed CI before tagging.
 - Esc/Ctrl+C latch in `cancel`. crossterm sends Press+Release: ignore
   `KeyEventKind::Release`; `ctrl+shift+a` opens the agent; `tui::ctrl_letter`
   maps ЙЦУКЕН to QWERTY (Ctrl+F=`Char('а')`). No `Event::Paste` on Windows:
@@ -134,10 +133,10 @@
 
 ### Agent
 
-- Agent-mode live QA — игнор-тест `agent_tests` с QA-профилем
-  `%TEMP%\tking-agent-qa` (`stage_qa.ps1`: `agent.exe`+manifest,
-  `TKING_AGENT_DEBUG` пишет лог). Agent TUI: `Bun.spawn(agent.exe, { terminal })` (ConPTY) →
-  `Session` + `resize()` → `line_cells()`.
+- Agent-mode live QA — игнор-тест `agent_tests`, QA-профиль
+  `%TEMP%\tking-agent-qa` (`stage_qa.ps1`, `TKING_AGENT_DEBUG` лог);
+  Agent TUI: `Bun.spawn(agent.exe, { terminal })` (ConPTY) → `Session` +
+  `resize()` → `line_cells()`.
 - Pinned panel (overlay, input/phase row, model row) in DECSTBM
   `ESC[1;{h-B}r`, one `ESC[?2026h`…`l` diff frame, `ESC[2K` per changed row;
   overlay/modal shrink scrolls the region up; `resize()` clears and repaints

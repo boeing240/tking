@@ -3028,3 +3028,33 @@ passed / 1 ignored, core 158), живой QA `run_live_qa.ps1` — 1 passed
 нет; MEDIUM — тест зеркалил одноразовый `kept_scroll_drag`, helper удалён,
 очистка инлайном в `apply_layout`, тест убран; LOW — seam `scrollbar_hit_at`
 и тест сцены как guard, параметры 7 оставлены).
+
+### 2026-12-20 — запятая в omo при русской раскладке (п. 6)
+
+Симптом: Shift + точка (физическая Slash) в поле ввода omo не вставляет
+запятую. Причина: `KeyInput` нёс `mods`, `text`, `unshifted`, но не
+`consumed_mods`; `Session::encode_key` передавал в Ghostty только `mods`.
+В Ghostty `effectiveMods = mods.unset(consumed_mods)`, а plain-text путь
+Kitty требует пустых `binding_mods`; Shift+Slash с текстом `,` и
+`unshifted = '.'` уходил в `CSI u` (`\x1b[46;2u` в Kitty 1,
+`\x1b[46:44:47;2u` в Kitty 7), который omo не печатает как текст. Фикс:
+`vt-sys` — `ghostty_key_event_set_consumed_mods`
+и `KeyEvent::set_consumed_mods`; `KeyInput.consumed_mods`; `encode_key`
+ставит его после `set_mods`; `app/src/input.rs::consumed_mods(mods, text,
+unshifted)` возвращает `SHIFT`, только если Shift нажат, текст непуст и
+отличается от `unshifted`, иначе 0; исходные `mods` сохранены. Тесты:
+`core/tests/kitty_keys.rs` — `shifted_printable_text_is_typed_as_text` (RU
+`,`/`А`/`Ф`, EN `A`/`!` в legacy и Kitty 1/5/7; до фикса Kitty 1 давал
+`\x1b[46;2u`), `report_all_still_reports_shifted_keys_as_sequences` (Kitty 31:
+`\x1b[46:44:47;2;44u` и др.), `modifiers_keep_their_meaning` (Shift+Enter,
+Ctrl+Shift+D, AltGr); `app/src/input.rs` — три unit-теста `consumed_mods`.
+Проверки: fmt, clippy `-D warnings`, `cargo test --workspace` (app 67
+passed / 1 ignored, core 159, kitty_keys 6, ui scene 32). Живой ConPTY:
+временный тест через `WinPtySystem` + `Session` с Kitty 7-пробой PowerShell
+получил `HEX=2C`; реальный omo 5.1.167 (Kitty 7) через ConPTY показал
+`ф,а` в сетке. Физическая клавиатура в окне не проверялась (временные
+тесты и пробный скрипт удалены). Ревью `omo-native-code-reviewer`: APPROVE
+WITH COMMENTS (WATCH, блокеров нет; закрыто: реальные RU-ключи в тестах
+(`F` для `а`, `A` для `ф`), fixture Space заменён на `a`, точные
+последовательности в истории; открыто: физическая клавиатура не проверена,
+agent-mode wire не несёт `consumed_mods` — отдельный пункт).

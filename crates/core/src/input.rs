@@ -11,6 +11,12 @@ pub struct KeyInput {
     pub mods: GhosttyMods,
     /// Press, release or auto-repeat.
     pub action: KeyAction,
+    /// Modifiers the layout consumed to produce `text`, e.g. Shift for
+    /// `Shift+Slash` typing `,` on a Russian layout. Empty when `text` is
+    /// empty. The encoder subtracts them from the effective modifiers, so a
+    /// shifted character goes out as text instead of a Kitty `CSI u` key;
+    /// `mods` keeps the original modifiers for bindings and reporting.
+    pub consumed_mods: GhosttyMods,
     /// Text the key produces in the current layout, before Ctrl/Alt
     /// transformation (e.g. `"a"` for Ctrl+A, `"ф"` on a Russian layout).
     /// Empty for control characters and for keys that produce no text.

@@ -131,6 +131,7 @@ mod tests {
             key: GhosttyKey::A,
             mods: GHOSTTY_MODS_CTRL,
             action: KeyAction::Press,
+            consumed_mods: 0,
             text: "a".to_owned(),
             unshifted: Some('a'),
         };
@@ -164,6 +165,7 @@ mod tests {
                 key: GhosttyKey::Enter,
                 mods,
                 action,
+                consumed_mods: 0,
                 text: String::new(),
                 unshifted: None,
             };

@@ -563,6 +563,7 @@ impl Session {
             key,
             mods: 0,
             action: tking_vt_sys::KeyAction::Press,
+            consumed_mods: 0,
             text: String::new(),
             unshifted: None,
         })
@@ -825,6 +826,7 @@ impl Session {
         event.set_action(input.action)?;
         event.set_key(input.key)?;
         event.set_mods(input.mods)?;
+        event.set_consumed_mods(input.consumed_mods)?;
         event.set_text(&input.text)?;
         if let Some(codepoint) = input.unshifted {
             event.set_unshifted_codepoint(codepoint)?;
@@ -1312,6 +1314,7 @@ mod tests {
             key,
             mods,
             action: tking_vt_sys::KeyAction::Press,
+            consumed_mods: 0,
             text: text.to_owned(),
             unshifted: None,
         }

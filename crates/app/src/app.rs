@@ -4954,6 +4954,7 @@ mod agent_tests {
             key: code,
             mods: 0,
             action: tking_core::KeyAction::Press,
+            consumed_mods: 0,
             text: ch.to_string(),
             unshifted: (!ch.is_control()).then_some(ch),
         }
@@ -5101,6 +5102,7 @@ mod agent_tests {
                         key: tking_core::GhosttyKey::G,
                         mods: 0,
                         action: tking_core::KeyAction::Press,
+                        consumed_mods: 0,
                         text: "a".to_owned(),
                         unshifted: Some('a'),
                     };

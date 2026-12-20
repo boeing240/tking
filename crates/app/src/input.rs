@@ -24,15 +24,36 @@ pub fn modifiers(state: ModifiersState) -> GhosttyMods {
 }
 
 pub fn key_input(event: &KeyEvent, mods: ModifiersState) -> KeyInput {
+    let mods = modifiers(mods);
+    let text = text(event);
+    let unshifted = unshifted(event);
     KeyInput {
         key: pressed_code(event)
             .map(ghostty_key)
             .unwrap_or(GhosttyKey::Unidentified),
-        mods: modifiers(mods),
+        mods,
         action: action(event),
-        text: text(event),
-        unshifted: unshifted(event),
+        consumed_mods: consumed_mods(mods, &text, unshifted),
+        text,
+        unshifted,
     }
+}
+
+/// Modifiers the layout consumed to produce `text`. Shift is consumed when
+/// the text differs from the key's unshifted character: `Shift+Slash` on a
+/// Russian layout types `,` from `.`, `Shift+A` types `А` from `а`. Ghostty
+/// subtracts consumed modifiers from the effective ones, so the character
+/// goes out as typed instead of a Kitty `CSI u` key with Shift still held.
+/// Ctrl and Alt are left alone: winit strips Ctrl from `text` already, and
+/// AltGr is not reported as Ctrl/Alt on layouts that have it.
+fn consumed_mods(mods: GhosttyMods, text: &str, unshifted: Option<char>) -> GhosttyMods {
+    if mods & GHOSTTY_MODS_SHIFT == 0 || text.is_empty() {
+        return 0;
+    }
+    if unshifted.is_some_and(|c| text == c.to_string()) {
+        return 0;
+    }
+    GHOSTTY_MODS_SHIFT
 }
 
 /// The key's character with every modifier removed (`'d'` for Ctrl+D and for
@@ -407,6 +428,46 @@ pub fn ghostty_key(code: KeyCode) -> GhosttyKey {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shift_is_consumed_when_it_changes_the_typed_character() {
+        assert_eq!(
+            consumed_mods(GHOSTTY_MODS_SHIFT, ",", Some('.')),
+            GHOSTTY_MODS_SHIFT
+        );
+        assert_eq!(
+            consumed_mods(GHOSTTY_MODS_SHIFT, "А", Some('а')),
+            GHOSTTY_MODS_SHIFT
+        );
+        assert_eq!(
+            consumed_mods(GHOSTTY_MODS_SHIFT, "A", Some('a')),
+            GHOSTTY_MODS_SHIFT
+        );
+        assert_eq!(
+            consumed_mods(GHOSTTY_MODS_SHIFT, "!", Some('1')),
+            GHOSTTY_MODS_SHIFT
+        );
+        assert_eq!(
+            consumed_mods(GHOSTTY_MODS_SHIFT, ":", Some(';')),
+            GHOSTTY_MODS_SHIFT
+        );
+    }
+
+    #[test]
+    fn shift_stays_unconsumed_without_text_or_a_changed_character() {
+        assert_eq!(consumed_mods(GHOSTTY_MODS_SHIFT, "", None), 0);
+        assert_eq!(consumed_mods(GHOSTTY_MODS_SHIFT, "a", Some('a')), 0);
+        assert_eq!(consumed_mods(GHOSTTY_MODS_CTRL, "d", Some('d')), 0);
+        assert_eq!(consumed_mods(0, "a", Some('a')), 0);
+    }
+
+    #[test]
+    fn ctrl_shift_consumes_only_shift() {
+        assert_eq!(
+            consumed_mods(GHOSTTY_MODS_CTRL | GHOSTTY_MODS_SHIFT, "D", Some('d')),
+            GHOSTTY_MODS_SHIFT
+        );
+    }
 
     #[test]
     fn numpad_enter_reports_enter() {

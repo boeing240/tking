@@ -1541,6 +1541,10 @@ unsafe extern "C" {
     ) -> GhosttyResult;
     pub fn ghostty_key_event_set_key(event: GhosttyKeyEvent, key: GhosttyKey) -> GhosttyResult;
     pub fn ghostty_key_event_set_mods(event: GhosttyKeyEvent, mods: GhosttyMods) -> GhosttyResult;
+    pub fn ghostty_key_event_set_consumed_mods(
+        event: GhosttyKeyEvent,
+        mods: GhosttyMods,
+    ) -> GhosttyResult;
     pub fn ghostty_key_event_set_utf8(event: GhosttyKeyEvent, utf8: GhosttyString)
     -> GhosttyResult;
     pub fn ghostty_key_event_set_unshifted_codepoint(
