@@ -1,18 +1,18 @@
 # State
 
 > Current position; evidence `docs/history.md`. Keep under 10 KB.
-> Last updated: 2026-12-19 (2.9 done — план agent-mode закрыт)
+> Last updated: 2026-12-20 (ревью 0.14.0)
 
 ## Goal
 
-Agent-mode 2A в той же панели (`docs/plans/agent-mode.md`): tking 0.14.0 +
-agent 0.11.1 выпущены. ADRs 0004–0027, `ROADMAP.md`.
+Стабилизация tking 0.14.0. ADRs 0004–0027, `ROADMAP.md`.
 
 ## Now
 
 - `docs/plans/agent-mode.md`: **1.1–1.5, 2.1–2.9 done** (tking `v0.14.0`,
-  agent `v0.11.0`/`v0.11.1`, каталог 0.11.1). Открытых пунктов плана нет;
-  следующий шаг — выбрать из `ROADMAP.md`/backlog.
+  agent `v0.11.0`/`v0.11.1`, каталог 0.11.1).
+- `docs/plans/review-0.14.md` на согласовании. После одобрения — только
+  п. 1 (скрытый ввод при ошибке запуска агента). GUI не проверен.
 - Не коммитить: `tking-agent/docs_alias/`, `tking/.tmp-agent/`,
   `tking/.omo/`.
 

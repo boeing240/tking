@@ -2883,3 +2883,12 @@ APPROVE, findings нет (`.omo/evidence/agent-mode-2.9-code-review.md`).
 скачан и сверен с `SHA256SUMS`, внутри `agent.exe` + `manifest.json`
 0.11.1 / api 2 / min_tking 0.14.0; `extensions/index.json` → 0.11.1.
 План `agent-mode.md` закрыт полностью (1.1–1.5, 2.1–2.9).
+
+## 2026-12-20 — ревью tking 0.14.0
+
+База f04a0fa. Статический разбор панелей, ввода, запуска агента и
+перезагрузки конфигурации — пять пунктов в docs/plans/review-0.14.md.
+GUI-сценарии не запускали. В песочнице четыре теста app/tests/update.rs
+получили 0x80072EFD. Вне неё с убранным TKING_SHELL_INTEGRATION
+cargo test --workspace --locked --quiet --no-fail-fast завершился с кодом 0,
+включая все четыре теста обновлений. Игнорируемые тесты не запускались.
