@@ -11,9 +11,8 @@
 
 - `docs/plans/agent-mode.md`: **1.1–1.5, 2.1–2.9 done** (tking `v0.14.0`,
   agent `v0.11.0`/`v0.11.1`, каталог 0.11.1).
-- `docs/plans/review-0.14.md`: п. 1 (скрытый ввод при отказе агента) и
-  п. 2 (паника при отказе первой панели) done. Далее п. 3 (агент
-  завершился до подключения).
+- `docs/plans/review-0.14.md`: п. 1–3 done (скрытый ввод, паника первой
+  панели, агент до подключения). Далее п. 4 (автоперезагрузка настроек).
 - Не коммитить: `tking-agent/docs_alias/`, `tking/.tmp-agent/`,
   `tking/.omo/`.
 
@@ -95,14 +94,17 @@
 - agent-mode: `agent.input` (`agent_input::{key,paste,resize}_command`): key
   — `{key: GhosttyKey as i32, mods, text, action 0/1/2, unshifted}`; маршрут
   `State::route_key`, `ime_commit`/`paste_from_clipboard` → `paste`,
-  `apply_layout` → `resize`; только при `agent_target` (running). Обратно
-  (`parse_command` → `handle_bridge_command`):
-  `agent.frame {ansi}` → `agent_frame` (feed в VT + refresh, только при
-  `agent_panes.contains_key`), `agent.exit {code?}` → `leave_agent_mode`.
-  Alt-screen `ESC[?1049h`/`l` в `Session::feed`; вход не убивает shell-PTY
-  (живёт за alt-screen, `Output` при `agent_panes` отбрасывается),
-  запускает `agent.exe --agent-mode` без PTY; выход (`BridgeClosed` тоже —
-  агент умер) возвращает экран и ввод шеллу.
+  `apply_layout` → `resize`; только при `agent_target` (Running, после hello).
+  `AgentPane.status`: Starting до hello — ввод глотается, `Output` отброшен;
+  `about_to_wait` → `poll_agent_starts` (`try_wait` + дедлайн
+  `AGENT_CONNECT_TIMEOUT` 10 s) снимает режим с ошибкой; hello в
+  `handle_bridge` → Running. Обратно (`parse_command` →
+  `handle_bridge_command`): `agent.frame {ansi}` → `agent_frame` (feed в VT +
+  refresh, только при `agent_panes.contains_key`), `agent.exit {code?}` →
+  `leave_agent_mode`. Alt-screen `ESC[?1049h`/`l` в `Session::feed`; вход не
+  убивает shell-PTY (живёт за alt-screen, `Output` при `agent_panes`
+  отбрасывается), запускает `agent.exe --agent-mode` без PTY;
+  `BridgeClosed`/`agent.exit` возвращают экран и ввод шеллу.
 - Named pipes: один синхронный handle не переносит одновременные `ReadFile`
   и `WriteFile` (`ERROR_PIPE_CLOSING`/232, ввод не доходит). Обе стороны —
   один I/O-поток: `PeekNamedPipe` (2 мс) → `ReadFile` только если данные
@@ -129,12 +131,11 @@
 
 ### Agent
 
-- Agent-mode live QA — игнор-тест tking `agent_tests` с QA-профилем
-  `%TEMP%\tking-agent-qa` (`stage_qa.ps1` кладёт `agent.exe`+manifest,
-  `TKING_AGENT_DEBUG` пишет лог). Окно `tking-gui` для ручного QA — копия с
-  переименованным мьютексом (`Local\boeing240-tking` → `…tkinG`), иначе
-  активирует окно пользователя. Agent TUI live QA: `Bun.spawn(agent.exe,
-  { terminal })` (ConPTY) → tking `Session` + `resize()` → `line_cells()`.
+- Agent-mode live QA — игнор-тест `agent_tests` с QA-профилем
+  `%TEMP%\tking-agent-qa` (`stage_qa.ps1`: `agent.exe`+manifest,
+  `TKING_AGENT_DEBUG` пишет лог). Ручной QA: копия `tking-gui` с мьютексом
+  `…tkinG`. Agent TUI: `Bun.spawn(agent.exe, { terminal })` (ConPTY) →
+  `Session` + `resize()` → `line_cells()`.
 - Pinned panel (overlay, input/phase row, model row) in DECSTBM
   `ESC[1;{h-B}r`, one `ESC[?2026h`…`l` diff frame, `ESC[2K` per changed row;
   overlay/modal shrink scrolls the region up; `resize()` clears and repaints
@@ -162,8 +163,7 @@
 - CI (GNU+MinGW) can't run locally: first run is a push. Assets immutable per
   tag. Public repo: anonymous; 404 = no release.
 - Оконные тесты — `-- --ignored agent_tests::` (один `EventLoop` на
-  процесс): `agent_spawn`/`agent_errors` вместо диалога; `enter_agent_mode`
-  проверяет установку, bridge и spawn до `ENTER_ALT_SCREEN`; `Bridge` хранит
-  `Endpoint`. Пустой workspace: `visible_rects` пуст, `apply_layout` выходит
-  без пересчёта, `State.launch_error` → `State::new` Err; отказ панели в
-  сплите чистит `kinds`/`pending_links`/`restore_cwds`.
+  процесс): `agent_spawn`/`agent_errors` вместо диалога; `Bridge` хранит
+  `Endpoint`; `agent_connect_timeout` сокращает ожидание hello. Пустой
+  workspace: `visible_rects` пуст, `apply_layout` выходит; `State.launch_error`
+  → `State::new` Err.

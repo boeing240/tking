@@ -43,6 +43,11 @@ const INITIAL_ROWS: u16 = 24;
 const BLINK_INTERVAL: Duration = Duration::from_millis(500);
 /// How often the config files and the system theme are re-checked.
 const CONFIG_POLL: Duration = Duration::from_secs(1);
+/// How long an agent may take to connect and say hello before its pane goes
+/// back to the shell.
+const AGENT_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+/// How often a starting agent's process is checked for an early exit.
+const AGENT_START_POLL: Duration = Duration::from_millis(100);
 /// The most suggestions shown in the popup at once.
 const MAX_SUGGESTIONS: usize = 8;
 const DEFAULT_SHELL: &str = "powershell.exe";
@@ -425,7 +430,19 @@ struct Surface {
 struct AgentPane {
     /// The pane whose bridge carries the agent's commands.
     bridge_pane: PaneId,
-    running: bool,
+    /// Whether the agent has connected and said hello yet.
+    status: AgentStatus,
+}
+
+/// Whether the agent of a pane has taken over yet.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum AgentStatus {
+    /// The process was spawned and its pane already shows the alternate
+    /// screen, but the agent has not connected and said hello yet. It gives
+    /// up waiting at `deadline`.
+    Starting { deadline: Instant },
+    /// The agent said hello: it owns the pane's input and frames.
+    Running,
 }
 
 /// The extension id and program of the bundled agent companion.
@@ -558,6 +575,9 @@ struct State {
     spawn_agent: bool,
     /// Starts the agent process; tests replace it to simulate a failed launch.
     agent_spawn: Option<AgentSpawn>,
+    /// How long a starting agent waits for hello; tests shorten it.
+    #[cfg(test)]
+    agent_connect_timeout: Option<Duration>,
     /// Agent-mode failures the user was told about; tests read them instead
     /// of a modal dialog.
     #[cfg(test)]
@@ -825,6 +845,8 @@ impl State {
             spawn_agent: true,
             agent_spawn: None,
             #[cfg(test)]
+            agent_connect_timeout: None,
+            #[cfg(test)]
             agent_errors: Vec::new(),
             launch_error: None,
             last_focus: None,
@@ -946,8 +968,12 @@ impl State {
                     // The agent died while the pane was still in agent mode
                     // (crash, killed, pipe gone): hand the pane back to a
                     // shell instead of a frozen screen that swallows keys.
-                    if self.agent_panes.contains_key(&pane) {
+                    if let Some(agent) = self.agent_panes.get(&pane) {
+                        let before_hello = matches!(agent.status, AgentStatus::Starting { .. });
                         self.leave_agent_mode(pane);
+                        if before_hello {
+                            self.agent_error("The agent closed its connection before connecting.");
+                        }
                     }
                 }
             }
@@ -1105,20 +1131,72 @@ impl State {
 
     fn about_to_wait(&mut self) -> Option<Instant> {
         self.poll_config();
+        self.poll_agent_starts();
+        let agent_wake = self.agent_start_wake();
         if self.search_pending {
             self.window.request_redraw();
             return Some(Instant::now() + Duration::from_millis(1));
         }
-        if !self.focused || !self.cursor_blinks() {
+        let mut wake = self.config_check_at;
+        if self.focused && self.cursor_blinks() {
+            let now = Instant::now();
+            if now >= self.blink_at {
+                self.blink_at = now + BLINK_INTERVAL;
+                self.show_cursor(!self.blink_visible);
+            }
+            wake = wake.min(self.blink_at);
+        } else {
             self.show_cursor(true);
-            return Some(self.config_check_at);
         }
+        if let Some(at) = agent_wake {
+            wake = wake.min(at);
+        }
+        Some(wake)
+    }
+
+    /// Notice an agent that exited before hello or took too long to connect:
+    /// the pane goes back to its visible shell with an error.
+    fn poll_agent_starts(&mut self) {
         let now = Instant::now();
-        if now >= self.blink_at {
-            self.blink_at = now + BLINK_INTERVAL;
-            self.show_cursor(!self.blink_visible);
+        let mut failed = Vec::new();
+        for (&pane, agent) in &self.agent_panes {
+            let AgentStatus::Starting { deadline } = agent.status else {
+                continue;
+            };
+            if now >= deadline {
+                failed.push((pane, "The agent did not connect in time.".to_owned()));
+                continue;
+            }
+            if let Some(child) = self.agent_children.get_mut(&pane) {
+                match child.child.try_wait() {
+                    Ok(Some(status)) => failed.push((
+                        pane,
+                        format!("The agent exited before connecting ({status})."),
+                    )),
+                    Ok(None) => {}
+                    Err(err) => {
+                        failed.push((pane, format!("The agent exited before connecting: {err}.")))
+                    }
+                }
+            }
         }
-        Some(self.blink_at.min(self.config_check_at))
+        for (pane, message) in failed {
+            self.leave_agent_mode(pane);
+            self.agent_error(&message);
+        }
+    }
+
+    /// When the loop must wake to check a starting agent's process again or
+    /// to time out its hello.
+    fn agent_start_wake(&self) -> Option<Instant> {
+        let poll = Instant::now() + AGENT_START_POLL;
+        self.agent_panes
+            .values()
+            .filter_map(|agent| match agent.status {
+                AgentStatus::Starting { deadline } => Some(deadline.min(poll)),
+                AgentStatus::Running => None,
+            })
+            .min()
     }
 
     /// Re-read the config files and the system theme once a second.
@@ -1290,8 +1368,10 @@ impl State {
     /// Returns whether the key was delivered.
     fn route_key(&mut self, input: KeyInput) -> bool {
         let pane = self.workspace.focused_pane();
-        if self.agent_target(pane).is_some() {
-            self.agent_input(pane, crate::agent_input::key_command(&input));
+        if self.agent_panes.contains_key(&pane) {
+            if self.agent_target(pane).is_some() {
+                self.agent_input(pane, crate::agent_input::key_command(&input));
+            }
             return true;
         }
         if let Some(surface) = self.surfaces.get_mut(&pane)
@@ -1307,7 +1387,7 @@ impl State {
     /// agent-mode, with a live agent on the other end.
     fn agent_target(&self, pane: PaneId) -> Option<PaneId> {
         let agent = self.agent_panes.get(&pane)?;
-        if !agent.running {
+        if agent.status != AgentStatus::Running {
             return None;
         }
         Some(agent.bridge_pane)
@@ -2286,10 +2366,9 @@ impl State {
         if surface.kind.extension_id().is_some() {
             return;
         }
-        let already_running = self.agent_children.contains_key(&pane);
         // Check the program before anything on screen changes: a pane whose
         // agent cannot start keeps its visible shell.
-        let program = if already_running || !self.spawn_agent {
+        let program = if !self.spawn_agent {
             None
         } else {
             let Some(item) = self
@@ -2354,12 +2433,13 @@ impl State {
         };
         surface.progress = None;
         surface.session.feed(ENTER_ALT_SCREEN);
-        let running = already_running || child.is_some();
         self.agent_panes.insert(
             pane,
             AgentPane {
                 bridge_pane: pane,
-                running,
+                status: AgentStatus::Starting {
+                    deadline: Instant::now() + self.agent_connect_timeout(),
+                },
             },
         );
         if let Some(child) = child {
@@ -2373,6 +2453,15 @@ impl State {
         self.agent_errors.push(message.to_owned());
         #[cfg(not(test))]
         dialog::message(self.hwnd, &self.config.theme, "tking agent", message);
+    }
+
+    /// How long a starting agent may take to connect and say hello.
+    fn agent_connect_timeout(&self) -> Duration {
+        #[cfg(test)]
+        if let Some(timeout) = self.agent_connect_timeout {
+            return timeout;
+        }
+        AGENT_CONNECT_TIMEOUT
     }
 
     /// Start the pane's bridge when it has none and return the endpoint its
@@ -2463,8 +2552,14 @@ impl State {
                 Some(entry) => entry.authenticate(&request.params),
                 None => return,
             };
+            let mut rejected = None;
             let value = match outcome {
                 Ok(()) => {
+                    if let Some(agent) = self.agent_panes.get_mut(&pane)
+                        && matches!(agent.status, AgentStatus::Starting { .. })
+                    {
+                        agent.status = AgentStatus::Running;
+                    }
                     let Some(entry) = self.bridges.get(&pane) else {
                         return;
                     };
@@ -2523,10 +2618,20 @@ impl State {
                             entry.close();
                         }
                     }
+                    rejected = Some(err);
                     reply
                 }
             };
             let _ = reply.send(value);
+            if let Some(err) = rejected
+                && self
+                    .agent_panes
+                    .get(&pane)
+                    .is_some_and(|agent| matches!(agent.status, AgentStatus::Starting { .. }))
+            {
+                self.leave_agent_mode(pane);
+                self.agent_error(&format!("The agent's hello was rejected: {err}."));
+            }
             return;
         }
         let authorized = match self.bridges.get(&pane) {
@@ -3457,9 +3562,11 @@ impl State {
             return;
         };
         let pane = self.workspace.focused_pane();
-        if self.agent_target(pane).is_some() {
-            // The agent applies its own paste rules (confirmation, blocks).
-            self.agent_input(pane, crate::agent_input::paste_command(&text));
+        if self.agent_panes.contains_key(&pane) {
+            if self.agent_target(pane).is_some() {
+                // The agent applies its own paste rules (confirmation, blocks).
+                self.agent_input(pane, crate::agent_input::paste_command(&text));
+            }
             return;
         }
         let Some(surface) = self.surfaces.get_mut(&pane) else {
@@ -3958,8 +4065,10 @@ impl State {
             return;
         }
         let pane = self.workspace.focused_pane();
-        if self.agent_target(pane).is_some() {
-            self.agent_input(pane, crate::agent_input::paste_command(text));
+        if self.agent_panes.contains_key(&pane) {
+            if self.agent_target(pane).is_some() {
+                self.agent_input(pane, crate::agent_input::paste_command(text));
+            }
             return;
         }
         if let Some(surface) = self.surfaces.get_mut(&pane)
@@ -4863,7 +4972,7 @@ mod agent_tests {
                         .text()
                         .unwrap();
                     assert!(rows.iter().all(|row| row.trim().is_empty()), "{rows:?}");
-                    // A pane without a live agent keeps its keys in the VT.
+                    // Before hello the agent is not ready: no target yet.
                     assert!(state.agent_target(pane).is_none());
                     let line = crate::agent_input::resize_command(80, 24);
                     state.agent_input(pane, line);
@@ -4886,8 +4995,8 @@ mod agent_tests {
                         reply_tx,
                     );
                     assert!(reply_rx.try_recv().is_ok());
-                    // A running agent on the pane's bridge takes the keys.
-                    state.agent_panes.get_mut(&pane).unwrap().running = true;
+                    // Hello marks the agent ready: it takes the keys now.
+                    assert!(state.agent_target(pane).is_some());
                     let mut client = std::fs::OpenOptions::new()
                         .read(true)
                         .write(true)
@@ -5153,7 +5262,7 @@ mod agent_tests {
                     }));
                     state.toggle_agent_mode();
                     assert!(state.agent_panes.contains_key(&pane), "agent mode entered");
-                    assert!(state.agent_target(pane).is_some(), "the agent takes input");
+                    assert!(state.agent_target(pane).is_none(), "not ready before hello");
                     assert!(state.bridges.contains_key(&pane), "bridge kept");
                     assert!(state.agent_children.contains_key(&pane), "child tracked");
                     let visible = rows(&mut state, pane);
@@ -5161,6 +5270,30 @@ mod agent_tests {
                         visible.iter().all(|row| row.trim().is_empty()),
                         "the agent screen: {visible:?}"
                     );
+                    let before = sink.lock().unwrap().len();
+                    assert!(state.route_key(key(tking_core::GhosttyKey::A, 'a')));
+                    assert_eq!(
+                        sink.lock().unwrap().len(),
+                        before,
+                        "the key waited for the agent, not the shell"
+                    );
+                    // Hello marks the agent ready: it takes the keys now.
+                    let endpoint = state.bridges.get(&pane).unwrap().endpoint().clone();
+                    let (reply_tx, reply_rx) = mpsc::channel();
+                    state.handle_bridge(
+                        pane,
+                        bridge::BridgeRequest {
+                            id: 1,
+                            method: "hello".to_owned(),
+                            params: Value::Object(vec![
+                                ("token".to_owned(), Value::String(endpoint.token.clone())),
+                                ("api".to_owned(), Value::Number(2.0)),
+                            ]),
+                        },
+                        reply_tx,
+                    );
+                    assert!(reply_rx.try_recv().is_ok());
+                    assert!(state.agent_target(pane).is_some(), "the agent takes input");
                     let before = sink.lock().unwrap().len();
                     assert!(state.route_key(key(tking_core::GhosttyKey::A, 'a')));
                     assert_eq!(
@@ -5238,6 +5371,304 @@ mod agent_tests {
                 check.map_err(panic_message)
             }
 
+            /// The agent is not ready when the process is spawned: it is
+            /// ready after hello. A child that exits before connecting must
+            /// hand the pane back to the visible shell with an error, and
+            /// input typed while starting must not reach the hidden shell.
+            fn agent_readiness(&self, event_loop: &ActiveEventLoop) -> Result<(), String> {
+                struct TempDir(std::path::PathBuf);
+                impl Drop for TempDir {
+                    fn drop(&mut self) {
+                        let _ = std::fs::remove_dir_all(&self.0);
+                    }
+                }
+                struct ClipboardRestore(Option<String>);
+                impl Drop for ClipboardRestore {
+                    fn drop(&mut self) {
+                        let text = self.0.as_deref().unwrap_or("");
+                        let _ = crate::clipboard::write_text(text);
+                    }
+                }
+                let check = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    let cli = Cli::default();
+                    let mut state =
+                        State::new(event_loop, self.proxy.clone(), cli, Role::Main).unwrap();
+                    let pane = state.workspace.focused_pane();
+                    struct Capture(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+                    impl std::io::Write for Capture {
+                        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+                            self.0.lock().unwrap().extend_from_slice(buf);
+                            Ok(buf.len())
+                        }
+                        fn flush(&mut self) -> std::io::Result<()> {
+                            Ok(())
+                        }
+                    }
+                    let sink = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+                    state
+                        .surfaces
+                        .get_mut(&pane)
+                        .unwrap()
+                        .session
+                        .attach_writer(Box::new(Capture(std::sync::Arc::clone(&sink))))
+                        .unwrap();
+                    state
+                        .surfaces
+                        .get_mut(&pane)
+                        .unwrap()
+                        .session
+                        .feed(b"shell marker\r\n");
+                    let dir = TempDir(
+                        std::env::temp_dir()
+                            .join(format!("tking-agent-ready-{}", std::process::id())),
+                    );
+                    std::fs::create_dir_all(&dir.0).unwrap();
+                    std::fs::write(dir.0.join(AGENT_EXE), b"stub").unwrap();
+                    state.installed.retain(|item| item.manifest.id != AGENT_ID);
+                    state.installed.push(extensions::Installed {
+                        manifest: agent_manifest(),
+                        dir: dir.0.clone(),
+                    });
+                    let _clipboard = ClipboardRestore(crate::clipboard::read_text());
+                    assert!(crate::clipboard::write_text("probe"), "clipboard busy");
+                    // 1. A child that exits before connecting leaves agent
+                    // mode: the shell is visible again and takes input.
+                    state.agent_spawn = Some(Box::new(|_| {
+                        std::process::Command::new("cmd")
+                            .args(["/C", "exit", "3"])
+                            .stdin(std::process::Stdio::null())
+                            .stdout(std::process::Stdio::null())
+                            .stderr(std::process::Stdio::null())
+                            .spawn()
+                    }));
+                    state.toggle_agent_mode();
+                    assert!(state.agent_panes.contains_key(&pane), "agent mode entered");
+                    assert!(state.agent_target(pane).is_none(), "not ready before hello");
+                    let visible = rows(&mut state, pane);
+                    assert!(
+                        visible.iter().all(|row| row.trim().is_empty()),
+                        "{visible:?}"
+                    );
+                    let before = sink.lock().unwrap().len();
+                    assert!(state.route_key(key(tking_core::GhosttyKey::A, 'a')));
+                    assert_eq!(
+                        sink.lock().unwrap().len(),
+                        before,
+                        "keys wait for the agent"
+                    );
+                    state.paste_from_clipboard();
+                    assert_eq!(
+                        sink.lock().unwrap().len(),
+                        before,
+                        "paste waits for the agent"
+                    );
+                    let until = Instant::now() + Duration::from_secs(3);
+                    while state.agent_panes.contains_key(&pane) && Instant::now() < until {
+                        let _ = state.about_to_wait();
+                        std::thread::sleep(Duration::from_millis(20));
+                    }
+                    assert!(
+                        !state.agent_panes.contains_key(&pane),
+                        "early exit leaves agent mode"
+                    );
+                    assert!(!state.bridges.contains_key(&pane), "bridge freed");
+                    assert!(state.agent_children.is_empty(), "child reaped");
+                    let errors = state.agent_errors.join("; ");
+                    assert!(
+                        errors.contains("exited before connecting"),
+                        "clear error: {errors:?}"
+                    );
+                    let visible = rows(&mut state, pane);
+                    assert!(
+                        visible.iter().any(|row| row.contains("shell marker")),
+                        "shell screen back: {visible:?}"
+                    );
+                    let before = sink.lock().unwrap().len();
+                    assert!(state.route_key(key(tking_core::GhosttyKey::B, 'b')));
+                    assert!(
+                        sink.lock().unwrap().len() > before,
+                        "input returns to the shell"
+                    );
+                    // 2. An agent that hangs before hello is given up after
+                    // the connect timeout: input waits, then the shell is
+                    // back with an error.
+                    state.agent_errors.clear();
+                    state.agent_connect_timeout = Some(Duration::from_millis(500));
+                    state.agent_spawn = Some(Box::new(|_| {
+                        std::process::Command::new("ping")
+                            .args(["-n", "30", "127.0.0.1"])
+                            .stdin(std::process::Stdio::null())
+                            .stdout(std::process::Stdio::null())
+                            .stderr(std::process::Stdio::null())
+                            .spawn()
+                    }));
+                    state.toggle_agent_mode();
+                    assert!(state.agent_panes.contains_key(&pane), "agent mode entered");
+                    assert!(state.agent_target(pane).is_none(), "not ready before hello");
+                    let before = sink.lock().unwrap().len();
+                    assert!(state.route_key(key(tking_core::GhosttyKey::C, 'c')));
+                    assert_eq!(
+                        sink.lock().unwrap().len(),
+                        before,
+                        "keys wait for the agent"
+                    );
+                    state.paste_from_clipboard();
+                    assert_eq!(
+                        sink.lock().unwrap().len(),
+                        before,
+                        "paste waits for the agent"
+                    );
+                    state.ime_commit("z");
+                    assert_eq!(
+                        sink.lock().unwrap().len(),
+                        before,
+                        "ime waits for the agent"
+                    );
+                    let wake = state.about_to_wait();
+                    let checked = Instant::now();
+                    if state.agent_panes.contains_key(&pane) {
+                        assert!(
+                            wake.is_some_and(|at| at <= checked + Duration::from_millis(150)),
+                            "the wait is bounded: {wake:?}"
+                        );
+                    }
+                    let until = Instant::now() + Duration::from_secs(3);
+                    while state.agent_panes.contains_key(&pane) && Instant::now() < until {
+                        let _ = state.about_to_wait();
+                        std::thread::sleep(Duration::from_millis(20));
+                    }
+                    assert!(
+                        !state.agent_panes.contains_key(&pane),
+                        "timeout leaves agent mode"
+                    );
+                    assert!(!state.bridges.contains_key(&pane), "bridge freed");
+                    assert!(!state.agent_children.contains_key(&pane), "child killed");
+                    let errors = state.agent_errors.join("; ");
+                    assert!(
+                        errors.contains("did not connect in time"),
+                        "clear error: {errors:?}"
+                    );
+                    let visible = rows(&mut state, pane);
+                    assert!(
+                        visible.iter().any(|row| row.contains("shell marker")),
+                        "shell screen back after timeout: {visible:?}"
+                    );
+                    let before = sink.lock().unwrap().len();
+                    assert!(state.route_key(key(tking_core::GhosttyKey::D, 'd')));
+                    assert!(
+                        sink.lock().unwrap().len() > before,
+                        "input returns after timeout"
+                    );
+                    // 3. A normal hello makes the agent ready; a late close
+                    // of an old channel is ignored and a fresh entry works.
+                    state.agent_errors.clear();
+                    state.agent_connect_timeout = Some(Duration::from_secs(5));
+                    state.toggle_agent_mode();
+                    assert!(
+                        state.agent_panes.contains_key(&pane),
+                        "agent mode entered again"
+                    );
+                    assert!(state.agent_target(pane).is_none(), "not ready before hello");
+                    state.user_event(UserEvent::BridgeClosed(pane));
+                    assert!(
+                        state.agent_panes.contains_key(&pane),
+                        "a late close is ignored"
+                    );
+                    assert!(state.bridges.contains_key(&pane), "the new bridge is kept");
+                    let endpoint = state.bridges.get(&pane).unwrap().endpoint().clone();
+                    let (reply_tx, reply_rx) = mpsc::channel();
+                    state.handle_bridge(
+                        pane,
+                        bridge::BridgeRequest {
+                            id: 1,
+                            method: "hello".to_owned(),
+                            params: Value::Object(vec![
+                                ("token".to_owned(), Value::String(endpoint.token.clone())),
+                                ("api".to_owned(), Value::Number(2.0)),
+                            ]),
+                        },
+                        reply_tx,
+                    );
+                    assert!(reply_rx.try_recv().is_ok());
+                    assert!(state.agent_target(pane).is_some(), "ready after hello");
+                    let before = sink.lock().unwrap().len();
+                    assert!(state.route_key(key(tking_core::GhosttyKey::E, 'e')));
+                    assert_eq!(
+                        sink.lock().unwrap().len(),
+                        before,
+                        "the key goes to the agent"
+                    );
+                    state.toggle_agent_mode();
+                    assert!(!state.agent_panes.contains_key(&pane));
+                    assert!(!state.bridges.contains_key(&pane));
+                    let visible = rows(&mut state, pane);
+                    assert!(
+                        visible.iter().any(|row| row.contains("shell marker")),
+                        "shell screen back after leaving: {visible:?}"
+                    );
+                    // 4. Entering again after leaving starts from scratch.
+                    state.toggle_agent_mode();
+                    assert!(state.agent_panes.contains_key(&pane), "re-entered");
+                    assert!(
+                        state.agent_target(pane).is_none(),
+                        "waiting for hello again"
+                    );
+                    state.toggle_agent_mode();
+                    assert!(!state.agent_panes.contains_key(&pane));
+                    // 5. A rejected hello frees the pane at once with the
+                    // bridge's reason instead of waiting for the timeout.
+                    state.agent_errors.clear();
+                    state.agent_connect_timeout = Some(Duration::from_secs(5));
+                    state.toggle_agent_mode();
+                    assert!(state.agent_panes.contains_key(&pane), "re-entered");
+                    let (reply_tx, reply_rx) = mpsc::channel();
+                    state.handle_bridge(
+                        pane,
+                        bridge::BridgeRequest {
+                            id: 1,
+                            method: "hello".to_owned(),
+                            params: Value::Object(vec![
+                                ("token".to_owned(), Value::String("wrong".to_owned())),
+                                ("api".to_owned(), Value::Number(2.0)),
+                            ]),
+                        },
+                        reply_tx,
+                    );
+                    assert!(reply_rx.try_recv().is_ok());
+                    assert!(
+                        !state.agent_panes.contains_key(&pane),
+                        "a rejected hello leaves agent mode"
+                    );
+                    assert!(!state.bridges.contains_key(&pane), "bridge freed");
+                    assert!(!state.agent_children.contains_key(&pane), "child killed");
+                    let errors = state.agent_errors.join("; ");
+                    assert!(errors.contains("bad token"), "clear error: {errors:?}");
+                    let visible = rows(&mut state, pane);
+                    assert!(
+                        visible.iter().any(|row| row.contains("shell marker")),
+                        "shell screen back after rejected hello: {visible:?}"
+                    );
+                    // 6. A bridge that closes before hello reports it instead
+                    // of returning silently.
+                    state.agent_errors.clear();
+                    state.toggle_agent_mode();
+                    assert!(state.agent_panes.contains_key(&pane), "re-entered");
+                    state.bridges.get(&pane).unwrap().close();
+                    state.user_event(UserEvent::BridgeClosed(pane));
+                    assert!(
+                        !state.agent_panes.contains_key(&pane),
+                        "a closed bridge leaves agent mode"
+                    );
+                    let errors = state.agent_errors.join("; ");
+                    assert!(
+                        errors.contains("before connecting"),
+                        "clear error: {errors:?}"
+                    );
+                    state.shutdown();
+                }));
+                check.map_err(panic_message)
+            }
+
             /// Start the real `agent.exe --agent-mode` installed in the
             /// profile on the focused pane's bridge.
             fn start_live(&mut self, event_loop: &ActiveEventLoop) -> Result<(), String> {
@@ -5249,9 +5680,15 @@ mod agent_tests {
                     state.toggle_agent_mode();
                     assert!(state.agent_panes.contains_key(&pane));
                     assert!(
-                        state.agent_target(pane).is_some(),
-                        "the installed agent.exe did not start"
+                        state.agent_target(pane).is_none(),
+                        "the agent is not ready before hello"
                     );
+                    state
+                        .surfaces
+                        .get_mut(&pane)
+                        .unwrap()
+                        .session
+                        .feed(b"shell marker\r\n");
                     state
                 }));
                 match check {
@@ -5278,6 +5715,9 @@ mod agent_tests {
                     0 => {
                         let visible = rows(state, pane);
                         if visible.iter().any(|row| row.contains("mode: exec")) {
+                            if state.agent_target(pane).is_none() {
+                                return Some(Err("the agent drew before saying hello".to_owned()));
+                            }
                             let log = debug_log();
                             if !log.contains("agent-mode bridge frontend") {
                                 return Some(Err(format!(
@@ -5322,6 +5762,11 @@ mod agent_tests {
                     3 => {
                         let visible = rows(state, pane);
                         if visible.iter().any(|row| row.contains("mode: exec")) {
+                            if state.agent_target(pane).is_none() {
+                                return Some(Err(
+                                    "the second agent drew before saying hello".to_owned()
+                                ));
+                            }
                             state.toggle_agent_mode();
                             self.phase = 4;
                         }
@@ -5352,6 +5797,10 @@ mod agent_tests {
                     self.finish(event_loop, Err(message));
                     return;
                 }
+                if let Err(message) = self.agent_readiness(event_loop) {
+                    self.finish(event_loop, Err(message));
+                    return;
+                }
                 if let Err(message) = self.start_live(event_loop) {
                     self.finish(event_loop, Err(message));
                 }
@@ -5375,6 +5824,7 @@ mod agent_tests {
                 let Some(mut state) = self.state.take() else {
                     return;
                 };
+                let _ = state.about_to_wait();
                 let outcome = self.advance(&mut state);
                 self.state = Some(state);
                 if let Some(result) = outcome {

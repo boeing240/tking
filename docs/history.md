@@ -2953,3 +2953,34 @@ cmd с omo 104,22, PowerShell с omo 139,23. Чтение дошло до EOF.
 Готовность редактора omo и полное время закрытия в GUI не проверялись.
 Многосекундное зависание не воспроизведено. Временный тест удалён.
 [Поведение ClosePseudoConsole до 24H2](https://learn.microsoft.com/en-us/windows/console/closepseudoconsole).
+
+### 2026-12-20 — агент завершился до подключения (п. 3)
+
+Симптом: заглушка агента выходит сразу после spawn, не подключившись к
+каналу, а панель остаётся в режиме агента без получателя ввода. Причина:
+`enter_agent_mode` считал готовностью сам spawn (`running = child.is_some()`),
+`agent_target` отдавал ввод при `running`, а `Bridge.authenticated` не
+читался снаружи. Фикс: `AgentPane.status: AgentStatus::{Starting { deadline },
+Running}` — дедлайн внутри варианта; до hello (`handle_bridge` Ok →
+`Running`) `agent_target` пуст, а `route_key`, `paste_from_clipboard` и
+`ime_commit` глотают ввод (в скрытый shell не идёт; `Output` отброшен).
+`State::about_to_wait` → `poll_agent_starts`: `try_wait` ловит ранний выход,
+дедлайн `AGENT_CONNECT_TIMEOUT` (10 s, в тестах `agent_connect_timeout`) —
+зависание; оба снимают режим через `leave_agent_mode` (очистка п. 1) с
+ошибкой `exited before connecting` / `did not connect in time`;
+`agent_start_wake` отдаёт ближайший срок в `about_to_wait`. Отклонённый
+hello (`bad token`, чужой api) и `BridgeClosed` до hello тоже сразу снимают
+режим с причиной. Мёртвый `already_running` удалён. Регресс-тест
+`agent_tests::agent_readiness` (игнор, фаза
+`agent_mode_lifecycle_on_a_real_window`): ранний выход, ввод/paste/ime в
+Starting не идут в shell, таймаут зависшей заглушки (`ping`), ручной hello
+→ Running, запоздалое `BridgeClosed`, повторный вход, отклонённый hello,
+закрытый до hello bridge; до фикса падал на `not ready before hello`.
+`hand_driven`, `failed_launch`, `start_live` переведены на ожидание hello.
+Проверки: fmt, clippy `-D warnings`, `cargo test --workspace` (app 59
+passed / 1 ignored, core 158), живой QA `run_live_qa.ps1` — 1 passed
+1.99 s. Ревью `omo-native-code-reviewer`: APPROVE, WATCH (блокеров нет;
+закрыто: дедлайн в варианте `Starting`, устойчивость теста к медленному
+старту, мгновенный отказ при отклонённом hello, удалён недостижимый
+`already_running`, ошибка при `BridgeClosed` до hello, дедупликация
+`about_to_wait`; открытым оставлено: константа 10 s).
