@@ -1062,3 +1062,53 @@ fn a_prompt_without_a_command_gets_the_neutral_mark() {
     assert_eq!(bars.len(), 1, "one prompt mark: {bars:?}");
     assert_eq!(bars[0].y, ui.padding() as f32);
 }
+
+#[test]
+fn a_scrollbar_draws_only_when_enabled_and_no_pane_floats() {
+    let mut ui = ui();
+    let mut session = Session::new(20, 4).expect("session");
+    for line in 0..20 {
+        session.feed(format!("line{line}\r\n").as_bytes());
+    }
+    let rect = Rect {
+        x: 0,
+        y: 0,
+        width: 400,
+        height: 200,
+    };
+    let build = |ui: &mut Ui, session: &mut Session, scrollbar: bool, overlay: bool| {
+        let mut frame = Frame {
+            width: 400,
+            height: 200,
+            panes: vec![PaneView {
+                id: PaneId(1),
+                rect,
+                session,
+                focused: true,
+                scrollbar,
+                overlay,
+            }],
+            header: None,
+            find: None,
+            suggestions: None,
+        };
+        ui.build_frame(&mut frame).expect("scene")
+    };
+
+    let drawn = build(&mut ui, &mut session, true, false);
+    let (solids, _) = drawn.overlay.expect("the scrollbar uses the overlay layer");
+    assert!(
+        drawn.solids.len() > solids,
+        "the scrollbar track and thumb draw"
+    );
+    assert!(
+        build(&mut ui, &mut session, false, false).overlay.is_none(),
+        "scrollbar = false draws no bar"
+    );
+    let floating_with = build(&mut ui, &mut session, true, true);
+    let floating_without = build(&mut ui, &mut session, false, true);
+    assert_eq!(
+        floating_with.solids, floating_without.solids,
+        "a floating pane hides every scrollbar"
+    );
+}

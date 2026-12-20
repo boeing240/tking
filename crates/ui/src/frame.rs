@@ -472,6 +472,12 @@ impl ScrollbarLayout {
     }
 }
 
+/// Whether any pane shows a scrollbar: enabled and no floating pane
+/// covering the panes. Both drawing and mouse handling use this rule.
+pub fn scrollbar_visible(enabled: bool, has_overlay: bool) -> bool {
+    enabled && !has_overlay
+}
+
 /// Lay out a pane's scrollbar from its scrollback geometry.
 ///
 /// `None` when there is nothing to scroll (`total <= len`).

@@ -11,9 +11,9 @@
 
 - `docs/plans/agent-mode.md`: **1.1–1.5, 2.1–2.9 done** (tking `v0.14.0`,
   agent `v0.11.0`/`v0.11.1`, каталог 0.11.1).
-- `docs/plans/review-0.14.md`: п. 1–4 done (скрытый ввод, паника первой
-  панели, агент до подключения, автоперезагрузка). Далее п. 5 (полоса
-  прокрутки).
+- `docs/plans/review-0.14.md`: п. 1–5 done (скрытый ввод, паника первой
+  панели, агент до подключения, автоперезагрузка, полоса прокрутки).
+  Далее п. 6 (запятая в omo).
 - Не коммитить: `tking-agent/docs_alias/`, `tking/.tmp-agent/`,
   `tking/.omo/`.
 
@@ -32,7 +32,7 @@
 
 - Floating pane (ADR 0024): `SplitTree::rects` gives the sibling the whole
   area, the floating pane its split side, sorted last; `PaneView.overlay`
-  fills it opaquely; `pane_at`/`scrollbar_hit` reverse.
+  fills it opaquely.
 - ConPTY keeps its own screen buffer: `spawn_surface` sets
   `Session::set_resize_pull_scrollback(false)` (growing appends blank rows).
 - `HashMap<PaneId, Surface>`: frames from `iter_mut()` filtered by visible
@@ -80,7 +80,7 @@
 - PowerShell 5.1 clears the screen (`ESC[2J`) on its first prompt after
   marks and libghostty-vt drops that row; rows live in `Session::prompt_rows`.
   Don't send `133;A`; `tking.ps1` sends `9;9`, `133;B/C/D`. `Restricted`
-  refuses `.ps1` in `%APPDATA%` (`-EncodedCommand` is base64 UTF-16LE).
+  refuses `.ps1` in `%APPDATA%`.
   PowerShell/cmd title the window with their exe path; `tab_title` ignores
   that; a prompt row starting with a blank cell is skipped when painting bars.
 
@@ -94,19 +94,17 @@
   {fullscreen}` zooms. Push-команды (без `id`): `on_command` только после
   ответа с объектным `result`; обратно: `Bridge::send_command`.
 - agent-mode: `agent.input` (`agent_input::{key,paste,resize}_command`): key
-  — `{key: GhosttyKey as i32, mods, text, action 0/1/2, unshifted}`; маршрут
-  `State::route_key`, `ime_commit`/`paste_from_clipboard` → `paste`,
-  `apply_layout` → `resize`; только при `agent_target` (Running, после hello).
+  `{key, mods, text, action, unshifted}`; `State::route_key`,
+  `ime_commit`/`paste_from_clipboard` → `paste`, `apply_layout` → `resize`;
+  только при `agent_target` (Running).
   `AgentPane.status`: Starting до hello — ввод глотается, `Output` отброшен;
-  `about_to_wait` → `poll_agent_starts` (`try_wait` + дедлайн
-  `AGENT_CONNECT_TIMEOUT` 10 s) снимает режим с ошибкой; hello в
-  `handle_bridge` → Running. Обратно (`parse_command` →
+  `about_to_wait` → `poll_agent_starts` (дедлайн 10 s) снимает режим с
+  ошибкой; hello → Running. Обратно (`parse_command` →
   `handle_bridge_command`): `agent.frame {ansi}` → `agent_frame` (feed в VT +
   refresh, только при `agent_panes.contains_key`), `agent.exit {code?}` →
   `leave_agent_mode`. Alt-screen `ESC[?1049h`/`l` в `Session::feed`; вход не
-  убивает shell-PTY (живёт за alt-screen, `Output` при `agent_panes`
-  отбрасывается), запускает `agent.exe --agent-mode` без PTY;
-  `BridgeClosed`/`agent.exit` возвращают экран и ввод шеллу.
+  убивает shell-PTY (`Output` отбрасывается), запускает `agent.exe
+  --agent-mode` без PTY; `BridgeClosed`/`agent.exit` возвращают шелл.
 - Named pipes: один синхронный handle не переносит одновременные `ReadFile`
   и `WriteFile` (`ERROR_PIPE_CLOSING`/232, ввод не доходит). Обе стороны —
   один I/O-поток: `PeekNamedPipe` (2 мс) → `ReadFile` только если данные
@@ -116,6 +114,9 @@
   только если `Bridge::is_closed()` (старое уведомление не убивает новый).
   `WinHttpReadData` блокирует до заполнения буфера: 512 → ~0.3 s батчи;
   SSE decode UTF-8 per line; shell output whole (UTF-8, else OEM CP).
+- Scrollbar: `ui::frame::scrollbar_visible` — одно условие для отрисовки и
+  мыши; скрытая полоса не берёт мышь, `scroll_drag` чистят `apply_layout`/
+  `cursor_moved`.
 - Extension env: `vars_os()` has hidden per-drive entries (`=C:` etc.);
   `merge_env` drops `=` keys.
 - Agent persistent shell: `cmd /Q /D /V:ON /K "chcp 866>nul"` +
@@ -135,8 +136,7 @@
 
 - Agent-mode live QA — игнор-тест `agent_tests` с QA-профилем
   `%TEMP%\tking-agent-qa` (`stage_qa.ps1`: `agent.exe`+manifest,
-  `TKING_AGENT_DEBUG` пишет лог). Ручной QA: копия `tking-gui` с мьютексом
-  `…tkinG`. Agent TUI: `Bun.spawn(agent.exe, { terminal })` (ConPTY) →
+  `TKING_AGENT_DEBUG` пишет лог). Agent TUI: `Bun.spawn(agent.exe, { terminal })` (ConPTY) →
   `Session` + `resize()` → `line_cells()`.
 - Pinned panel (overlay, input/phase row, model row) in DECSTBM
   `ESC[1;{h-B}r`, one `ESC[?2026h`…`l` diff frame, `ESC[2K` per changed row;

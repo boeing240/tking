@@ -14,7 +14,7 @@ use std::sync::Arc;
 pub use frame::{
     CaptionButton, FindBar, FindBarHit, FindBarLayout, Frame, Header, HeaderHit, HeaderLayout,
     PaneView, ScrollbarHit, ScrollbarLayout, SuggestionAnchor, SuggestionLayout, SuggestionPopup,
-    find_bar_layout, header_layout, scrollbar_layout, suggestion_layout,
+    find_bar_layout, header_layout, scrollbar_layout, scrollbar_visible, suggestion_layout,
 };
 pub use scene::{BackgroundQuad, GlyphQuad, ImageQuad, Scene, SolidQuad};
 
@@ -500,8 +500,7 @@ impl Ui {
                 // An overlay pane covers the scrollbar of the panes under it
                 // and its own text paints in the overlay layer, above any
                 // scrollbar solid, so no scrollbar is drawn while one is up.
-                if !has_overlay
-                    && pane.scrollbar
+                if scrollbar_visible(pane.scrollbar, has_overlay)
                     && let Ok(bar) = pane.session.scrollbar()
                 {
                     scrollbars.push((pane.rect, bar, pane.focused));

@@ -3011,3 +3011,20 @@ passed / 1 ignored, core 158), живой QA `run_live_qa.ps1` — 1 passed
 закрыто: дубль ассерта, формулировки комментариев, тест явного
 отсутствующего файла и дедуп в cycle; `ConfigLoad.files` оставлен как
 публичное поле прочитанных файлов).
+
+### 2026-12-20 — невидимая полоса прокрутки (п. 5)
+
+Симптом: при `scrollbar = false` или плавающей панели клик у правого края
+мог начать прокрутку истории. Причина: отрисовка проверяла `pane.scrollbar`
+и `!has_overlay`, а `scrollbar_hit`/`scrollbar_drag_to` — нет. Фикс:
+`ui::frame::scrollbar_visible(enabled, has_overlay)` — одно условие для
+`build_frame` и `State::scrollbar_hit` (`scrollbar_hit_at`); drag сбрасывается
+в `cursor_moved` и `apply_layout`, когда полосы скрыты; закрытие последней
+вкладки тоже чистит `scroll_drag`. Тесты: `ui/tests/scene.rs`
+`a_scrollbar_draws_only_when_enabled_and_no_pane_floats`; `app.rs`
+`a_hidden_scrollbar_takes_no_mouse`. Проверки: fmt, clippy `-D warnings`,
+`cargo test --workspace` (app 64 passed / 1 ignored, core 159, ui scene 32),
+живой QA 1 passed 1.98 s. Ревью: APPROVE WITH COMMENTS (WATCH, блокеров
+нет; MEDIUM — тест зеркалил одноразовый `kept_scroll_drag`, helper удалён,
+очистка инлайном в `apply_layout`, тест убран; LOW — seam `scrollbar_hit_at`
+и тест сцены как guard, параметры 7 оставлены).

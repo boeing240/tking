@@ -17,6 +17,7 @@ use tking_pty::WinPtySystem;
 use tking_ui::{
     CaptionButton, FindBar, FindBarHit, Frame, Header, HeaderHit, HeaderLayout, PaneView,
     ScrollbarHit, ScrollbarLayout, SuggestionPopup, Ui, UiConfig, UiFont, scrollbar_layout,
+    scrollbar_visible,
 };
 use tking_vt_sys::{PasteOutcome, Rgb, SearchStatus};
 use windows::Win32::UI::WindowsAndMessaging::HICON;
@@ -512,6 +513,25 @@ struct ScrollbarDrag {
     pane: PaneId,
     /// Pointer y minus the thumb's top, in physical pixels.
     grab: f64,
+}
+
+/// What a pointer at `(x, y)` hits on a pane's scrollbar; `None` when the
+/// bar is hidden or has no track.
+fn scrollbar_hit_at(
+    enabled: bool,
+    has_overlay: bool,
+    rect: Rect,
+    bar: tking_vt_sys::Scrollbar,
+    scale: f32,
+    x: f64,
+    y: f64,
+) -> Option<(ScrollbarLayout, ScrollbarHit)> {
+    if !scrollbar_visible(enabled, has_overlay) {
+        return None;
+    }
+    let layout = scrollbar_layout(rect, bar.total, bar.offset, bar.len, scale)?;
+    let hit = layout.hit(x, y)?;
+    Some((layout, hit))
 }
 
 /// Whether a window is the main one or the quick terminal.
@@ -3449,6 +3469,7 @@ impl State {
     fn apply_layout(&mut self) {
         if self.workspace.tab_count() == 0 {
             self.pane_rects.clear();
+            self.scroll_drag = None;
             return;
         }
         let size = self.window.inner_size();
@@ -3465,6 +3486,9 @@ impl State {
         let min_width = cell.cell_width * 2;
         let min_height = cell.cell_height * 2;
         self.pane_rects = self.workspace.visible_rects(area, min_width, min_height);
+        if !self.scrollbars_shown() {
+            self.scroll_drag = None;
+        }
         self.header_hover = self.header_hit(self.cursor);
         self.update_cursor();
 
@@ -3715,8 +3739,11 @@ impl State {
     fn cursor_moved(&mut self, position: PhysicalPosition<f64>) {
         self.cursor = position;
         if let Some(drag) = self.scroll_drag {
-            self.scrollbar_drag_to(drag, position.y);
-            return;
+            if self.scrollbars_shown() {
+                self.scrollbar_drag_to(drag, position.y);
+                return;
+            }
+            self.scroll_drag = None;
         }
         let hover = if self.resize_direction(position).is_some() {
             None
@@ -3915,9 +3942,28 @@ impl State {
             .find(|(_, rect)| rect.contains(position.x, position.y))?;
         let surface = self.surfaces.get(pane)?;
         let bar = surface.session.scrollbar().ok()?;
-        let layout = scrollbar_layout(*rect, bar.total, bar.offset, bar.len, self.ui.scale())?;
-        let hit = layout.hit(position.x, position.y)?;
+        let (layout, hit) = scrollbar_hit_at(
+            self.config.scrollbar,
+            self.has_overlay(),
+            *rect,
+            bar,
+            self.ui.scale(),
+            position.x,
+            position.y,
+        )?;
         Some((*pane, layout, hit))
+    }
+
+    /// Whether a floating pane hides every scrollbar.
+    fn has_overlay(&self) -> bool {
+        self.pane_rects
+            .iter()
+            .any(|(pane, _)| self.workspace.is_floating(*pane))
+    }
+
+    /// Whether scrollbars draw and take the mouse.
+    fn scrollbars_shown(&self) -> bool {
+        scrollbar_visible(self.config.scrollbar, self.has_overlay())
     }
 
     fn scrollbar_drag_to(&mut self, drag: ScrollbarDrag, y: f64) {
@@ -6197,5 +6243,44 @@ mod tests {
         let config = reload_config_from(&mut watch, Some(&root), Some(&default), &[]).unwrap();
         assert_eq!(config.font_size, 21.0);
         assert!(!watch.changed());
+    }
+
+    #[test]
+    fn a_hidden_scrollbar_takes_no_mouse() {
+        let rect = Rect {
+            x: 0,
+            y: 0,
+            width: 400,
+            height: 200,
+        };
+        let bar = tking_vt_sys::Scrollbar {
+            total: 124,
+            offset: 50,
+            len: 24,
+        };
+        let layout = scrollbar_layout(rect, bar.total, bar.offset, bar.len, 1.0).expect("bar");
+        let x = layout.thumb.x as f64 + 1.0;
+        let thumb_y = layout.thumb.y as f64 + 1.0;
+        let track_y = layout.track.y as f64 + 1.0;
+
+        let thumb = scrollbar_hit_at(true, false, rect, bar, 1.0, x, thumb_y);
+        assert_eq!(thumb.map(|(_, hit)| hit), Some(ScrollbarHit::Thumb));
+        let track = scrollbar_hit_at(true, false, rect, bar, 1.0, x, track_y);
+        assert!(matches!(track, Some((_, ScrollbarHit::Track(_)))));
+
+        assert_eq!(
+            scrollbar_hit_at(false, false, rect, bar, 1.0, x, thumb_y),
+            None,
+            "scrollbar = false takes no mouse"
+        );
+        assert_eq!(
+            scrollbar_hit_at(true, true, rect, bar, 1.0, x, thumb_y),
+            None,
+            "a floating pane hides every scrollbar"
+        );
+        assert_eq!(
+            scrollbar_hit_at(true, true, rect, bar, 1.0, x, track_y),
+            None
+        );
     }
 }
