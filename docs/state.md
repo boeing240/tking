@@ -11,8 +11,9 @@
 
 - `docs/plans/agent-mode.md`: **1.1–1.5, 2.1–2.9 done** (tking `v0.14.0`,
   agent `v0.11.0`/`v0.11.1`, каталог 0.11.1).
-- `docs/plans/review-0.14.md` утверждён: п. 1 (скрытый ввод при отказе
-  агента) done. Далее п. 2 (паника при отказе первой панели).
+- `docs/plans/review-0.14.md`: п. 1 (скрытый ввод при отказе агента) и
+  п. 2 (паника при отказе первой панели) done. Далее п. 3 (агент
+  завершился до подключения).
 - Не коммитить: `tking-agent/docs_alias/`, `tking/.tmp-agent/`,
   `tking/.omo/`.
 
@@ -35,7 +36,7 @@
 - ConPTY keeps its own screen buffer: `spawn_surface` sets
   `Session::set_resize_pull_scrollback(false)` (growing appends blank rows).
 - `HashMap<PaneId, Surface>`: frames from `iter_mut()` filtered by visible
-  rects; keys/wheel/selection go to the focused pane; press focuses it.
+  rects; keys/wheel/selection go to the focused pane.
   `close_surface` closes pane, tab, window; a live child asks the close
   dialog, an exited one keeps its pane `(exited)`. `Surface.pty` stays in
   agent mode (shell alive behind alt-screen, its `Output` dropped). Glyph
@@ -99,7 +100,7 @@
   `agent.frame {ansi}` → `agent_frame` (feed в VT + refresh, только при
   `agent_panes.contains_key`), `agent.exit {code?}` → `leave_agent_mode`.
   Alt-screen `ESC[?1049h`/`l` в `Session::feed`; вход не убивает shell-PTY
-  (он живёт за alt-screen, `Output` при `agent_panes` отбрасывается),
+  (живёт за alt-screen, `Output` при `agent_panes` отбрасывается),
   запускает `agent.exe --agent-mode` без PTY; выход (`BridgeClosed` тоже —
   агент умер) возвращает экран и ввод шеллу.
 - Named pipes: один синхронный handle не переносит одновременные `ReadFile`
@@ -120,19 +121,17 @@
   (Toolhelp32/`taskkill /F /T`). CI clippy (rust 1.100) newer than local:
   check pushed CI before tagging.
 - Esc/Ctrl+C latch in `cancel`. crossterm sends Press+Release: ignore
-  `KeyEventKind::Release`; `ctrl+shift+a` opens the agent; Ctrl+letter
-  carries the layout char (Russian: Ctrl+F=`Char('а')`), `tui::ctrl_letter`
-  maps ЙЦУКЕН to QWERTY. No `Event::Paste` on Windows: `tui::key_input`
-  splits bursts into paste segments; `collect_paste` merges 120 ms before
-  the inline/>500/block `[paste #N]` rule; choosers ignore pasted
-  bursts/Enter for 120 ms.
+  `KeyEventKind::Release`; `ctrl+shift+a` opens the agent; `tui::ctrl_letter`
+  maps ЙЦУКЕН to QWERTY (Ctrl+F=`Char('а')`). No `Event::Paste` on Windows:
+  `tui::key_input` splits bursts into paste segments; `collect_paste` merges
+  120 ms before the inline/>500/block `[paste #N]` rule; choosers ignore
+  pasted bursts/Enter for 120 ms.
 
 ### Agent
 
 - Agent-mode live QA — игнор-тест tking `agent_tests` с QA-профилем
   `%TEMP%\tking-agent-qa` (`stage_qa.ps1` кладёт `agent.exe`+manifest,
-  `TKING_AGENT_DEBUG` пишет лог); один `EventLoop` на процесс — ручной и
-  живой сценарии в одном тесте. Окно `tking-gui` для ручного QA — копия с
+  `TKING_AGENT_DEBUG` пишет лог). Окно `tking-gui` для ручного QA — копия с
   переименованным мьютексом (`Local\boeing240-tking` → `…tkinG`), иначе
   активирует окно пользователя. Agent TUI live QA: `Bun.spawn(agent.exe,
   { terminal })` (ConPTY) → tking `Session` + `resize()` → `line_cells()`.
@@ -141,10 +140,9 @@
   overlay/modal shrink scrolls the region up; `resize()` clears and repaints
   the tail from `transcript_styled`; ConPTY keeps row wrap flags.
 - `tui` split (`tui/{theme,keys,text,panel,transcript,modal,input}.rs`); one
-  wrapping engine `CellLayout` in `text.rs`; `clamp_transcript_to_region`
-  in `panel.rs`. `agent` split (`agent/{chat,compact,hooks,prompt,task,turn}.rs`).
-  Enter sends, Tab accepts completion; phase row replaces the input during a
-  turn, model row under it.
+  wrapping engine `CellLayout` in `text.rs`; `agent` split
+  (`agent/{chat,compact,hooks,prompt,task,turn}.rs`). Enter sends, Tab accepts
+  completion; phase row replaces the input during a turn, model row under it.
 - Task categories (`categories`): preset `provider`/`profile` (xor),
   `max_steps` (0 error, >32 clamp), `skills` in the subagent prompt;
   explicit args win; review-named categories default 32. Subagent step
@@ -159,11 +157,13 @@
 
 - `cargo fmt --check && … ; echo DONE` hides failures; run checks separately.
   `cargo test -p tking-app` needs `TKING_SHELL_INTEGRATION=` unset (this shell
-  runs in tking); agent tests: `-- --ignored agent_tests::`. No foreground
-  window (`SendInput` error 5): post `WM_*` messages; capture with
-  `PrintWindow(hwnd, hdc, 2)`. Sizes via `powershell`.
+  runs in tking). No foreground window (`SendInput` error 5): post `WM_*`
+  messages; capture with `PrintWindow(hwnd, hdc, 2)`. Sizes via `powershell`.
 - CI (GNU+MinGW) can't run locally: first run is a push. Assets immutable per
   tag. Public repo: anonymous; 404 = no release.
-- Тесты агента: `agent_spawn` хук и `agent_errors` вместо диалога; `enter_agent_mode`
-  проверяет установку, bridge и spawn до `ENTER_ALT_SCREEN`; `ensure_agent_bridge`
-  возвращает `Endpoint`, `Bridge::endpoint()` — хранит его.
+- Оконные тесты — `-- --ignored agent_tests::` (один `EventLoop` на
+  процесс): `agent_spawn`/`agent_errors` вместо диалога; `enter_agent_mode`
+  проверяет установку, bridge и spawn до `ENTER_ALT_SCREEN`; `Bridge` хранит
+  `Endpoint`. Пустой workspace: `visible_rects` пуст, `apply_layout` выходит
+  без пересчёта, `State.launch_error` → `State::new` Err; отказ панели в
+  сплите чистит `kinds`/`pending_links`/`restore_cwds`.

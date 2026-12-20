@@ -562,6 +562,8 @@ struct State {
     /// of a modal dialog.
     #[cfg(test)]
     agent_errors: Vec<String>,
+    /// Why the last pane failed to start, when one did.
+    launch_error: Option<String>,
     /// The last focused pane announced to extensions.
     last_focus: Option<PaneId>,
     mods: ModifiersState,
@@ -824,6 +826,7 @@ impl State {
             agent_spawn: None,
             #[cfg(test)]
             agent_errors: Vec::new(),
+            launch_error: None,
             last_focus: None,
             mods: ModifiersState::empty(),
             config,
@@ -861,8 +864,13 @@ impl State {
         state.reload_extensions();
         state.apply_layout();
         if state.surfaces.is_empty() {
-            return Err("no terminal could be started".into());
+            return Err(state
+                .launch_error
+                .take()
+                .unwrap_or_else(|| "no terminal could be started".to_owned())
+                .into());
         }
+        state.launch_error = None;
 
         if !quick && state.config.update_check {
             let url = state.config.update_url.clone();
@@ -3086,9 +3094,21 @@ impl State {
         let mut pty = match system.spawn(&command, size) {
             Ok(pty) => pty,
             Err(err) if !extension && self.config.command.is_none() => {
-                system.spawn(&fallback_shell(), size).map_err(|_| err)?
+                let fallback = fallback_shell();
+                match system.spawn(&fallback, size) {
+                    Ok(pty) => pty,
+                    Err(fallback_err) => {
+                        return Err(format!(
+                            "could not start `{}` ({err}) or `{}` ({fallback_err})",
+                            command.program, fallback.program
+                        )
+                        .into());
+                    }
+                }
             }
-            Err(err) => return Err(err.into()),
+            Err(err) => {
+                return Err(format!("could not start `{}`: {err}", command.program).into());
+            }
         };
         let writer = pty.take_writer()?;
         session.attach_writer(writer)?;
@@ -3333,6 +3353,10 @@ impl State {
     }
 
     fn apply_layout(&mut self) {
+        if self.workspace.tab_count() == 0 {
+            self.pane_rects.clear();
+            return;
+        }
         let size = self.window.inner_size();
         let header = self.ui.header_height();
         let tabs = self.workspace.tab_count();
@@ -3356,8 +3380,17 @@ impl State {
             let (cols, rows) = self.ui.grid_size(rect.width, rect.height);
             let Some(surface) = self.surfaces.get_mut(&pane) else {
                 if let Err(err) = self.spawn_surface(pane, cols, rows) {
-                    eprintln!("tking: {err}");
-                    self.workspace.close_surface(pane);
+                    let message = err.to_string();
+                    eprintln!("tking: {message}");
+                    self.launch_error = Some(message);
+                    self.kinds.remove(&pane);
+                    self.pending_links.remove(&pane);
+                    self.restore_cwds.remove(&pane);
+                    let effect = self.workspace.close_surface(pane);
+                    if effect.window_empty {
+                        self.pane_rects.clear();
+                        return;
+                    }
                     self.apply_layout();
                     return;
                 }
@@ -4732,6 +4765,22 @@ mod agent_tests {
             .unwrap_or_else(|| "panic".to_owned())
     }
 
+    fn isolated_cli(config_file: &Path, command: Option<&str>) -> Cli {
+        let mut overrides = vec![
+            ("window-save-state".to_owned(), "never".to_owned()),
+            ("session-restore".to_owned(), "false".to_owned()),
+            ("update-check".to_owned(), "false".to_owned()),
+        ];
+        if let Some(command) = command {
+            overrides.push(("command".to_owned(), command.to_owned()));
+        }
+        Cli {
+            config_file: Some(config_file.to_path_buf()),
+            overrides,
+            ..Cli::default()
+        }
+    }
+
     /// After the agent leaves: nothing tracked, the bridge is gone, a shell
     /// runs in the pane and the agent's screen is not shown.
     fn left_agent_mode(state: &mut State, pane: PaneId) -> Result<(), String> {
@@ -4761,11 +4810,12 @@ mod agent_tests {
     }
 
     /// Agent mode on a real window: first the state and bridge driven by hand
-    /// (no agent process), then the real `agent.exe --agent-mode` installed
-    /// in the profile (the QA profile env): its frames reach the pane's VT,
-    /// keys typed in the pane reach the agent, and `/exit` brings the shell
-    /// back. Resumed runs inside `run_app`, so the checks happen there and
-    /// leave the result for the test to assert.
+    /// (no agent process), then pane launch failures (a missing shell must
+    /// not panic the layout), then the real `agent.exe --agent-mode`
+    /// installed in the profile (the QA profile env): its frames reach the
+    /// pane's VT, keys typed in the pane reach the agent, and `/exit` brings
+    /// the shell back. Resumed runs inside `run_app`, so the checks happen
+    /// there and leave the result for the test to assert.
     #[test]
     #[ignore = "owns the process event loop; run --ignored agent_tests::"]
     fn agent_mode_lifecycle_on_a_real_window() {
@@ -5131,6 +5181,63 @@ mod agent_tests {
                 check.map_err(panic_message)
             }
 
+            /// A shell that cannot start must not panic the layout: with
+            /// the only pane failing `State::new` returns the launch error,
+            /// with a second pane failing the first pane keeps the window,
+            /// the focus and the layout.
+            fn failed_panes(&self, event_loop: &ActiveEventLoop) -> Result<(), String> {
+                struct TempDir(std::path::PathBuf);
+                impl Drop for TempDir {
+                    fn drop(&mut self) {
+                        let _ = std::fs::remove_dir_all(&self.0);
+                    }
+                }
+                let dir = TempDir(
+                    std::env::temp_dir().join(format!("tking-launch-{}", std::process::id())),
+                );
+                std::fs::create_dir_all(&dir.0).unwrap();
+                let config_file = dir.0.join("config");
+                std::fs::write(&config_file, "").unwrap();
+                let check = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    // 1. The only pane cannot start: no panic, the launch
+                    // error comes back to the caller.
+                    let cli = isolated_cli(&config_file, Some("tking-nonexistent.exe"));
+                    let error = match State::new(event_loop, self.proxy.clone(), cli, Role::Main) {
+                        Ok(_) => panic!("a missing shell must not start"),
+                        Err(error) => error.to_string(),
+                    };
+                    assert!(
+                        error.contains("tking-nonexistent.exe") && error.contains("os error 2"),
+                        "launch error names the program: {error:?}"
+                    );
+                    // 2. A split whose pane cannot start keeps the first pane.
+                    let cli = isolated_cli(&config_file, None);
+                    let mut state =
+                        State::new(event_loop, self.proxy.clone(), cli, Role::Main).unwrap();
+                    let first = state.workspace.focused_pane();
+                    assert!(state.surfaces.contains_key(&first));
+                    state.config.command = Some(CommandSpec {
+                        program: "tking-nonexistent.exe".to_owned(),
+                        ..CommandSpec::default()
+                    });
+                    state.new_split(SplitAxis::Horizontal);
+                    assert_eq!(state.workspace.tab_count(), 1);
+                    assert_eq!(state.workspace.active_tab().layout.panes(), vec![first]);
+                    assert_eq!(state.workspace.focused_pane(), first);
+                    assert_eq!(state.surfaces.len(), 1);
+                    assert!(state.surfaces.contains_key(&first));
+                    assert_eq!(state.pane_rects.len(), 1);
+                    assert_eq!(state.pane_rects[0].0, first);
+                    let error = state.launch_error.clone().unwrap_or_default();
+                    assert!(
+                        error.contains("tking-nonexistent.exe") && error.contains("os error 2"),
+                        "the split error is recorded: {error:?}"
+                    );
+                    state.shutdown();
+                }));
+                check.map_err(panic_message)
+            }
+
             /// Start the real `agent.exe --agent-mode` installed in the
             /// profile on the focused pane's bridge.
             fn start_live(&mut self, event_loop: &ActiveEventLoop) -> Result<(), String> {
@@ -5238,6 +5345,10 @@ mod agent_tests {
                     return;
                 }
                 if let Err(message) = self.failed_launch(event_loop) {
+                    self.finish(event_loop, Err(message));
+                    return;
+                }
+                if let Err(message) = self.failed_panes(event_loop) {
                     self.finish(event_loop, Err(message));
                     return;
                 }

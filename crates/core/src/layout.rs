@@ -935,6 +935,9 @@ impl Workspace {
         min_width: u32,
         min_height: u32,
     ) -> Vec<(PaneId, Rect)> {
+        if self.tabs.is_empty() {
+            return Vec::new();
+        }
         if self.zoomed {
             vec![(self.focused_pane(), area)]
         } else {
@@ -1255,6 +1258,14 @@ mod tests {
         );
         workspace.toggle_zoom();
         assert_eq!(workspace.visible_rects(AREA, MIN_W, MIN_H).len(), 2);
+    }
+
+    #[test]
+    fn an_empty_workspace_has_no_visible_rects() {
+        let (mut workspace, pane) = Workspace::new();
+        let effect = workspace.close_surface(pane);
+        assert!(effect.window_empty);
+        assert!(workspace.visible_rects(AREA, MIN_W, MIN_H).is_empty());
     }
 
     #[test]

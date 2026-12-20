@@ -2918,6 +2918,32 @@ shell остаётся видим и получает ввод, ошибка —
 папки, проверки ввода после отказа, отдельное сообщение для сломанной
 установки).
 
+### 2026-12-20 — паника при отказе первой панели (п. 2)
+
+`State::new` при пустом workspace возвращал `State`, и `apply_layout`
+падал: `index out of bounds`, `crates/core/src/layout.rs:697`
+(`visible_rects` обращался к первой вкладке после удаления последней).
+Фикс: `Workspace::visible_rects` пуст при `tabs.is_empty()`;
+`apply_layout` при нуле панелей очищает `pane_rects` и выходит;
+`State::launch_error` хранит причину, `State::new` возвращает `Err` с
+именем программы (`spawn_surface`: `could not start ...`); отказ панели
+в сплите чистит `kinds`/`pending_links`/`restore_cwds`, закрывает surface
+и перекладывает оставшиеся панели (пустой workspace → `pane_rects` пуст).
+Тесты: unit `an_empty_workspace_has_no_visible_rects` (до фикса падал),
+игнор-фаза `agent_tests::failed_panes` в
+`agent_mode_lifecycle_on_a_real_window` (второй `EventLoop` в процессе
+winit не даёт: `RecreationAttempt`): одиночная панель с
+`tking-nonexistent.exe` → `Err` с именем и `os error 2` без паники;
+сплит с отказом сохраняет первую панель, фокус и `pane_rects`, пишет
+`launch_error`. Проверки: fmt, clippy `-D warnings`,
+`cargo test --workspace` (core 158, app 59 passed / 1 ignored), живой QA
+`run_live_qa.ps1` — 1 passed 1.22 s. Ревью `omo-native-code-reviewer`:
+APPROVE, WATCH — блокеров нет; LOW: `launch_error` не очищается после
+успешного старта, фаза `failed_panes` в тесте зависит от QA-профиля
+(`start_live`), очистка `kinds`/`pending_links` не проверяется напрямую,
+`header_layout` при пустом окне не пересчитывается, `os error 2` в тесте
+(на русской Windows суффикс тот же).
+
 ### 2026-12-20 — задержка закрытия вкладок (п. 7)
 
 Один прогон на Windows 11 build 22631. WinPtySystem с потоком чтения
