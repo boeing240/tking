@@ -2903,6 +2903,21 @@ cargo test --workspace --locked --quiet --no-fail-fast завершился с �
 Отдельно на ghostty-vt.dll Kitty 5 даёт ESC[46:44:47;2u, с consumed Shift
 даёт 2C. Проверить правку на Kitty 7. Штатные три теста kitty_keys прошли.
 
+### 2026-12-20 — скрытый ввод при отказе агента (п. 1)
+
+`enter_agent_mode` проверяет установленный `agent.exe`, поднимает bridge и
+запускает агента до `ENTER_ALT_SCREEN`; при отказе свежий bridge закрывается,
+shell остаётся видим и получает ввод, ошибка — через диалог (в тестах
+`agent_errors`). `ensure_agent_bridge` возвращает `Endpoint`, `Bridge` его
+хранит (`Bridge::endpoint()`). Регресс-тест `agent_tests` `failed_launch`
+(игнор): нет агента, отказ spawn, успешный повтор на той же панели;
+до фикса экран был пуст. `cargo fmt --check`, clippy `-D warnings`,
+`cargo test --workspace` зелёные; живой QA `run_live_qa.ps1` — 1 passed
+1.08 s, буфер обмена восстановлен. Ревью: APPROVE, WATCH (мелкие
+замечания закрыты: сохранение буфера, drop-guard для `ping` и временной
+папки, проверки ввода после отказа, отдельное сообщение для сломанной
+установки).
+
 ### 2026-12-20 — задержка закрытия вкладок (п. 7)
 
 Один прогон на Windows 11 build 22631. WinPtySystem с потоком чтения

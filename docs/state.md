@@ -11,9 +11,8 @@
 
 - `docs/plans/agent-mode.md`: **1.1–1.5, 2.1–2.9 done** (tking `v0.14.0`,
   agent `v0.11.0`/`v0.11.1`, каталог 0.11.1).
-- `docs/plans/review-0.14.md` на согласовании. После одобрения — только
-  п. 1 (скрытый ввод при ошибке запуска агента). Добавлены п. 6 (запятая
-  в omo) и 7 (закрытие ConPTY на UI, замеры в history.md).
+- `docs/plans/review-0.14.md` утверждён: п. 1 (скрытый ввод при отказе
+  агента) done. Далее п. 2 (паника при отказе первой панели).
 - Не коммитить: `tking-agent/docs_alias/`, `tking/.tmp-agent/`,
   `tking/.omo/`.
 
@@ -165,3 +164,6 @@
   `PrintWindow(hwnd, hdc, 2)`. Sizes via `powershell`.
 - CI (GNU+MinGW) can't run locally: first run is a push. Assets immutable per
   tag. Public repo: anonymous; 404 = no release.
+- Тесты агента: `agent_spawn` хук и `agent_errors` вместо диалога; `enter_agent_mode`
+  проверяет установку, bridge и spawn до `ENTER_ALT_SCREEN`; `ensure_agent_bridge`
+  возвращает `Endpoint`, `Bridge::endpoint()` — хранит его.

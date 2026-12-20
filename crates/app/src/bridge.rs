@@ -249,7 +249,7 @@ fn new_token(counter: u64) -> String {
 /// The server end of one surface's pipe.
 pub struct Bridge {
     pipe: Option<Arc<Pipe>>,
-    token: String,
+    endpoint: Endpoint,
     manifest: Manifest,
     surface: Surface,
     authenticated: bool,
@@ -317,7 +317,7 @@ impl Bridge {
         }
         Ok(Bridge {
             pipe: Some(pipe),
-            token: endpoint.token,
+            endpoint,
             manifest: manifest.clone(),
             surface: surface.clone(),
             authenticated: false,
@@ -331,6 +331,11 @@ impl Bridge {
     /// The manifest this surface was started from.
     pub fn manifest(&self) -> &Manifest {
         &self.manifest
+    }
+
+    /// The pipe name and token this bridge listens on.
+    pub fn endpoint(&self) -> &Endpoint {
+        &self.endpoint
     }
 
     /// The surface this bridge belongs to.
@@ -348,7 +353,7 @@ impl Bridge {
             .get("api")
             .and_then(Value::as_u64)
             .ok_or_else(|| "hello needs an api".to_owned())?;
-        if token != self.token {
+        if token != self.endpoint.token {
             return Err("bad token".to_owned());
         }
         if api != u64::from(API_VERSION) {
@@ -796,7 +801,7 @@ mod tests {
         let endpoint = Endpoint::new();
         let mut bridge = Bridge {
             pipe: None,
-            token: endpoint.token,
+            endpoint,
             manifest,
             surface,
             authenticated: false,
@@ -815,7 +820,10 @@ mod tests {
         ]);
         assert_eq!(bridge.authenticate(&bad).unwrap_err(), "bad token");
         let old_api = Value::Object(vec![
-            ("token".to_owned(), Value::String(bridge.token.clone())),
+            (
+                "token".to_owned(),
+                Value::String(bridge.endpoint.token.clone()),
+            ),
             ("api".to_owned(), Value::Number(1.0)),
         ]);
         assert_eq!(
@@ -823,7 +831,10 @@ mod tests {
             "unsupported api 1"
         );
         let good = Value::Object(vec![
-            ("token".to_owned(), Value::String(bridge.token.clone())),
+            (
+                "token".to_owned(),
+                Value::String(bridge.endpoint.token.clone()),
+            ),
             ("api".to_owned(), Value::Number(2.0)),
         ]);
         bridge.authenticate(&good).unwrap();

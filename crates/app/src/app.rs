@@ -437,6 +437,10 @@ struct AgentChild {
     child: std::process::Child,
 }
 
+/// Starts the agent process; tests substitute it to simulate a failed launch
+/// or return a stand-in child.
+type AgentSpawn = Box<dyn FnMut(&CommandSpec) -> std::io::Result<std::process::Child>>;
+
 /// The bytes that enter and leave the terminal's alternate screen.
 const ENTER_ALT_SCREEN: &[u8] = b"\x1b[?1049h";
 const LEAVE_ALT_SCREEN: &[u8] = b"\x1b[?1049l\x1b[?25h";
@@ -552,6 +556,12 @@ struct State {
     /// Whether to start the agent process on entering agent mode; tests
     /// turn it off to drive the state by hand.
     spawn_agent: bool,
+    /// Starts the agent process; tests replace it to simulate a failed launch.
+    agent_spawn: Option<AgentSpawn>,
+    /// Agent-mode failures the user was told about; tests read them instead
+    /// of a modal dialog.
+    #[cfg(test)]
+    agent_errors: Vec<String>,
     /// The last focused pane announced to extensions.
     last_focus: Option<PaneId>,
     mods: ModifiersState,
@@ -811,6 +821,9 @@ impl State {
             agent_children: HashMap::new(),
             agent_env: None,
             spawn_agent: true,
+            agent_spawn: None,
+            #[cfg(test)]
+            agent_errors: Vec::new(),
             last_focus: None,
             mods: ModifiersState::empty(),
             config,
@@ -2265,21 +2278,75 @@ impl State {
         if surface.kind.extension_id().is_some() {
             return;
         }
+        let already_running = self.agent_children.contains_key(&pane);
+        // Check the program before anything on screen changes: a pane whose
+        // agent cannot start keeps its visible shell.
+        let program = if already_running || !self.spawn_agent {
+            None
+        } else {
+            let Some(item) = self
+                .installed
+                .iter()
+                .find(|item| item.manifest.id == AGENT_ID)
+            else {
+                self.agent_error(
+                    "The agent extension is not installed. Run `tking extension install agent` and try again.",
+                );
+                return;
+            };
+            let program = item.dir.join(AGENT_EXE);
+            if !program.is_file() {
+                self.agent_error(
+                    "The agent extension is installed without agent.exe. Reinstall the extension and try again.",
+                );
+                return;
+            }
+            Some(program)
+        };
         // The bridge first: a pane whose pipe cannot start keeps its shell.
-        let endpoint = bridge::Endpoint::new();
-        let env = self
-            .agent_env
-            .clone()
-            .unwrap_or_else(|| agent_env(&self.config.theme, pane, &endpoint));
-        if self.ensure_agent_bridge(pane, endpoint).is_none() {
-            return;
-        }
+        let had_bridge = self.bridges.contains_key(&pane);
+        let env_override = self.agent_env.clone();
+        let endpoint = match self.ensure_agent_bridge(pane) {
+            Ok(endpoint) => endpoint,
+            Err(err) => {
+                self.agent_error(&format!("The agent bridge could not start: {err}"));
+                return;
+            }
+        };
+        let env = env_override.unwrap_or_else(|| agent_env(&self.config.theme, pane, &endpoint));
+        // Start the agent before the screen changes: a launch that fails
+        // frees the fresh bridge and leaves the shell on screen.
+        let child = match program {
+            Some(program) => {
+                let command = CommandSpec {
+                    program: program.to_string_lossy().into_owned(),
+                    args: vec!["--agent-mode".to_owned()],
+                    cwd: None,
+                    env,
+                };
+                let spawned = match self.agent_spawn.as_mut() {
+                    Some(spawn) => spawn(&command),
+                    None => spawn_agent_process(&command),
+                };
+                match spawned {
+                    Ok(child) => Some(child),
+                    Err(err) => {
+                        if !had_bridge && let Some(entry) = self.bridges.remove(&pane) {
+                            entry.close();
+                        }
+                        self.agent_error(&format!("The agent could not be started: {err}"));
+                        return;
+                    }
+                }
+            }
+            None => None,
+        };
         let Some(surface) = self.surfaces.get_mut(&pane) else {
             return;
         };
         surface.progress = None;
         surface.session.feed(ENTER_ALT_SCREEN);
-        let running = self.agent_children.contains_key(&pane);
+        let running = already_running || child.is_some();
         self.agent_panes.insert(
             pane,
             AgentPane {
@@ -2287,43 +2354,30 @@ impl State {
                 running,
             },
         );
-        if running || !self.spawn_agent {
-            return;
-        }
-        let Some(program) = self
-            .installed
-            .iter()
-            .find(|item| item.manifest.id == AGENT_ID)
-            .map(|item| item.dir.join(AGENT_EXE))
-            .filter(|path| path.is_file())
-        else {
-            return;
-        };
-        let command = CommandSpec {
-            program: program.to_string_lossy().into_owned(),
-            args: vec!["--agent-mode".to_owned()],
-            cwd: None,
-            env,
-        };
-        match spawn_agent_process(&command) {
-            Ok(child) => {
-                self.agent_children.insert(pane, AgentChild { child });
-                if let Some(entry) = self.agent_panes.get_mut(&pane) {
-                    entry.running = true;
-                }
-            }
-            Err(err) => eprintln!("tking: agent: {err}"),
+        if let Some(child) = child {
+            self.agent_children.insert(pane, AgentChild { child });
         }
     }
 
-    /// Start the pane's bridge when it has none; `None` when it could not
-    /// start.
-    fn ensure_agent_bridge(&mut self, pane: PaneId, endpoint: bridge::Endpoint) -> Option<()> {
-        if self.bridges.contains_key(&pane) {
-            return Some(());
+    /// Tell the user why agent mode did not start; the shell stays visible.
+    fn agent_error(&mut self, message: &str) {
+        #[cfg(test)]
+        self.agent_errors.push(message.to_owned());
+        #[cfg(not(test))]
+        dialog::message(self.hwnd, &self.config.theme, "tking agent", message);
+    }
+
+    /// Start the pane's bridge when it has none and return the endpoint its
+    /// agent connects to.
+    fn ensure_agent_bridge(&mut self, pane: PaneId) -> Result<bridge::Endpoint, String> {
+        if let Some(existing) = self.bridges.get(&pane) {
+            return Ok(existing.endpoint().clone());
         }
         let manifest = agent_manifest();
-        let surface = manifest.surface(None)?.clone();
+        let surface = manifest
+            .surface(None)
+            .cloned()
+            .ok_or_else(|| "the agent manifest has no surface".to_owned())?;
         let proxy = self.proxy.clone();
         let on_request = move |request: bridge::BridgeRequest, reply: mpsc::Sender<Value>| {
             let _ = proxy.send_event(UserEvent::Bridge {
@@ -2340,17 +2394,20 @@ impl State {
         let on_command = move |command: bridge::BridgeCommand| {
             let _ = command_proxy.send_event(UserEvent::BridgeCommand { pane, command });
         };
+        let endpoint = bridge::Endpoint::new();
         match bridge::Bridge::start_with_commands(
-            endpoint, &manifest, &surface, on_request, on_command, on_closed,
+            endpoint.clone(),
+            &manifest,
+            &surface,
+            on_request,
+            on_command,
+            on_closed,
         ) {
             Ok(handle) => {
                 self.bridges.insert(pane, handle);
-                Some(())
+                Ok(endpoint)
             }
-            Err(err) => {
-                eprintln!("tking: {err}");
-                None
-            }
+            Err(err) => Err(err),
         }
     }
 
@@ -4763,9 +4820,8 @@ mod agent_tests {
                     assert!(state.agent_target(pane).is_none());
                     // With a live agent on the pane's bridge, keys are pushed
                     // to the agent and the pane's VT stays untouched.
-                    let endpoint = bridge::Endpoint::new();
                     drop(state.bridges.remove(&pane));
-                    state.ensure_agent_bridge(pane, endpoint.clone()).unwrap();
+                    let endpoint = state.ensure_agent_bridge(pane).unwrap();
                     let (reply_tx, reply_rx) = mpsc::channel();
                     state.handle_bridge(
                         pane,
@@ -4909,6 +4965,172 @@ mod agent_tests {
                 check.map_err(panic_message)
             }
 
+            /// An agent that cannot start keeps the visible shell, its input
+            /// and leaves no record behind; installing it afterwards works
+            /// on the same pane.
+            fn failed_launch(&self, event_loop: &ActiveEventLoop) -> Result<(), String> {
+                let check = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    let cli = Cli::default();
+                    let mut state =
+                        State::new(event_loop, self.proxy.clone(), cli, Role::Main).unwrap();
+                    let pane = state.workspace.focused_pane();
+                    assert!(state.surfaces.contains_key(&pane));
+                    // Replace the pane's pty sink: keys and pastes that reach
+                    // the shell land in `sink`.
+                    struct Capture(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+                    impl std::io::Write for Capture {
+                        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+                            self.0.lock().unwrap().extend_from_slice(buf);
+                            Ok(buf.len())
+                        }
+                        fn flush(&mut self) -> std::io::Result<()> {
+                            Ok(())
+                        }
+                    }
+                    let sink = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+                    state
+                        .surfaces
+                        .get_mut(&pane)
+                        .unwrap()
+                        .session
+                        .attach_writer(Box::new(Capture(std::sync::Arc::clone(&sink))))
+                        .unwrap();
+                    state
+                        .surfaces
+                        .get_mut(&pane)
+                        .unwrap()
+                        .session
+                        .feed(b"shell marker\r\n");
+                    // 1. No agent installed: the chord leaves the shell
+                    // visible, tells the user why and keeps the input.
+                    struct ClipboardRestore(Option<String>);
+                    impl Drop for ClipboardRestore {
+                        fn drop(&mut self) {
+                            let text = self.0.as_deref().unwrap_or("");
+                            let _ = crate::clipboard::write_text(text);
+                        }
+                    }
+                    let _clipboard = ClipboardRestore(crate::clipboard::read_text());
+                    state.installed.retain(|item| item.manifest.id != AGENT_ID);
+                    state.toggle_agent_mode();
+                    let visible = rows(&mut state, pane);
+                    assert!(
+                        visible.iter().any(|row| row.contains("shell marker")),
+                        "the shell stays visible: {visible:?}"
+                    );
+                    assert!(
+                        !state.agent_panes.contains_key(&pane),
+                        "no agent-mode record"
+                    );
+                    assert!(!state.bridges.contains_key(&pane), "no bridge left behind");
+                    assert!(state.agent_children.is_empty(), "no child tracked");
+                    let errors = state.agent_errors.join("; ");
+                    assert!(errors.contains("not installed"), "clear error: {errors:?}");
+                    assert!(state.route_key(key(tking_core::GhosttyKey::E, 'e')));
+                    assert!(
+                        !sink.lock().unwrap().is_empty(),
+                        "the key reached the shell"
+                    );
+                    let before = sink.lock().unwrap().len();
+                    assert!(crate::clipboard::write_text("probe"), "clipboard busy");
+                    state.paste_from_clipboard();
+                    assert!(
+                        sink.lock().unwrap().len() > before,
+                        "the paste reached the shell"
+                    );
+                    // 2. The agent is installed but cannot start: the fresh
+                    // bridge is freed, the shell stays and the error is shown.
+                    struct TempDir(std::path::PathBuf);
+                    impl Drop for TempDir {
+                        fn drop(&mut self) {
+                            let _ = std::fs::remove_dir_all(&self.0);
+                        }
+                    }
+                    let dir = TempDir(
+                        std::env::temp_dir()
+                            .join(format!("tking-agent-launch-{}", std::process::id())),
+                    );
+                    std::fs::create_dir_all(&dir.0).unwrap();
+                    std::fs::write(dir.0.join(AGENT_EXE), b"stub").unwrap();
+                    state.installed.push(extensions::Installed {
+                        manifest: agent_manifest(),
+                        dir: dir.0.clone(),
+                    });
+                    state.agent_spawn = Some(Box::new(|_| {
+                        Err(std::io::Error::other("simulated launch failure"))
+                    }));
+                    state.toggle_agent_mode();
+                    let visible = rows(&mut state, pane);
+                    assert!(
+                        visible.iter().any(|row| row.contains("shell marker")),
+                        "the shell stays visible: {visible:?}"
+                    );
+                    assert!(
+                        !state.agent_panes.contains_key(&pane),
+                        "no agent-mode record"
+                    );
+                    assert!(
+                        !state.bridges.contains_key(&pane),
+                        "the fresh bridge is freed"
+                    );
+                    assert!(state.agent_children.is_empty(), "no child tracked");
+                    let errors = state.agent_errors.join("; ");
+                    assert!(
+                        errors.contains("could not be started"),
+                        "clear error: {errors:?}"
+                    );
+                    let before = sink.lock().unwrap().len();
+                    assert!(state.route_key(key(tking_core::GhosttyKey::B, 'b')));
+                    assert!(
+                        sink.lock().unwrap().len() > before,
+                        "the key reached the shell after a failed launch"
+                    );
+                    let before = sink.lock().unwrap().len();
+                    state.paste_from_clipboard();
+                    assert!(
+                        sink.lock().unwrap().len() > before,
+                        "the paste reached the shell after a failed launch"
+                    );
+                    // 3. Retrying with a working launch enters agent mode on
+                    // the same pane.
+                    state.agent_spawn = Some(Box::new(|_| {
+                        std::process::Command::new("ping")
+                            .args(["-n", "10", "127.0.0.1"])
+                            .stdin(std::process::Stdio::null())
+                            .stdout(std::process::Stdio::null())
+                            .stderr(std::process::Stdio::null())
+                            .spawn()
+                    }));
+                    state.toggle_agent_mode();
+                    assert!(state.agent_panes.contains_key(&pane), "agent mode entered");
+                    assert!(state.agent_target(pane).is_some(), "the agent takes input");
+                    assert!(state.bridges.contains_key(&pane), "bridge kept");
+                    assert!(state.agent_children.contains_key(&pane), "child tracked");
+                    let visible = rows(&mut state, pane);
+                    assert!(
+                        visible.iter().all(|row| row.trim().is_empty()),
+                        "the agent screen: {visible:?}"
+                    );
+                    let before = sink.lock().unwrap().len();
+                    assert!(state.route_key(key(tking_core::GhosttyKey::A, 'a')));
+                    assert_eq!(
+                        sink.lock().unwrap().len(),
+                        before,
+                        "the key went to the agent, not the shell"
+                    );
+                    // Leaving agent mode returns the same shell's screen.
+                    state.toggle_agent_mode();
+                    assert!(!state.agent_panes.contains_key(&pane));
+                    let visible = rows(&mut state, pane);
+                    assert!(
+                        visible.iter().any(|row| row.contains("shell marker")),
+                        "the pane was not recreated: {visible:?}"
+                    );
+                    state.shutdown();
+                }));
+                check.map_err(panic_message)
+            }
+
             /// Start the real `agent.exe --agent-mode` installed in the
             /// profile on the focused pane's bridge.
             fn start_live(&mut self, event_loop: &ActiveEventLoop) -> Result<(), String> {
@@ -5012,6 +5234,10 @@ mod agent_tests {
             fn resumed(&mut self, event_loop: &ActiveEventLoop) {
                 self.deadline = Some(Instant::now() + Duration::from_secs(20));
                 if let Err(message) = self.hand_driven(event_loop) {
+                    self.finish(event_loop, Err(message));
+                    return;
+                }
+                if let Err(message) = self.failed_launch(event_loop) {
                     self.finish(event_loop, Err(message));
                     return;
                 }
