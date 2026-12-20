@@ -2902,3 +2902,13 @@ cargo test --workspace --locked --quiet --no-fail-fast завершился с �
 Событие синтетическое, слой winit не проверялся. Проба удалена.
 Отдельно на ghostty-vt.dll Kitty 5 даёт ESC[46:44:47;2u, с consumed Shift
 даёт 2C. Проверить правку на Kitty 7. Штатные три теста kitty_keys прошли.
+
+### 2026-12-20 — задержка закрытия вкладок (п. 7)
+
+Один прогон на Windows 11 build 22631. WinPtySystem с потоком чтения
+и writer в Session. kill 0,086–0,158 мс, drop Session 0,057–0,313 мс.
+Отдельно drop PTY в мс — cmd 0,84, PowerShell 0,76, omo 76,59,
+cmd с omo 104,22, PowerShell с omo 139,23. Чтение дошло до EOF.
+Готовность редактора omo и полное время закрытия в GUI не проверялись.
+Многосекундное зависание не воспроизведено. Временный тест удалён.
+[Поведение ClosePseudoConsole до 24H2](https://learn.microsoft.com/en-us/windows/console/closepseudoconsole).
