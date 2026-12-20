@@ -11,8 +11,9 @@
 
 - `docs/plans/agent-mode.md`: **1.1–1.5, 2.1–2.9 done** (tking `v0.14.0`,
   agent `v0.11.0`/`v0.11.1`, каталог 0.11.1).
-- `docs/plans/review-0.14.md`: п. 1–3 done (скрытый ввод, паника первой
-  панели, агент до подключения). Далее п. 4 (автоперезагрузка настроек).
+- `docs/plans/review-0.14.md`: п. 1–4 done (скрытый ввод, паника первой
+  панели, агент до подключения, автоперезагрузка). Далее п. 5 (полоса
+  прокрутки).
 - Не коммитить: `tking-agent/docs_alias/`, `tking/.tmp-agent/`,
   `tking/.omo/`.
 
@@ -62,7 +63,8 @@
 - `theme = X` replaces the theme at its line; later color lines live in
   `ThemeOverrides`. `build.rs` generates the catalog from
   `crates/core/themes/*.conf`; `%APPDATA%\tking\themes` wins.
-  `about_to_wait` schedules `config_check_at`, stamp set before reload.
+  Config watch: `ConfigLoad.watched` (root + includes, read or not);
+  `ConfigWatch.record` before error check keeps working config.
   `global:` keybind names only `toggle_quick_terminal`.
 
 ### Build and dependencies

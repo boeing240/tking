@@ -622,10 +622,8 @@ struct State {
     config_file: Option<PathBuf>,
     /// `--name=value` settings applied on every load.
     overrides: Vec<(String, String)>,
-    /// Every config file the last load read.
-    config_files: Vec<PathBuf>,
-    /// Size and mtime of those files, to notice a save.
-    config_stamp: Vec<ConfigStamp>,
+    /// The config files the last load depended on and their stamps.
+    config_watch: ConfigWatch,
     /// Size and mtime of the extension folders, to notice an install done
     /// outside this window (the CLI, or another copy of tking).
     extensions_stamp: Vec<ConfigStamp>,
@@ -653,14 +651,7 @@ impl State {
         let system_dark = crate::system_theme::is_dark();
         let mut config = load.config;
         config.resolve_system_theme(system_dark);
-        let mut config_files = load.files;
-        if cli.config_file.is_none()
-            && let Some(path) = config_path()
-            && !config_files.contains(&path)
-        {
-            config_files.push(path);
-        }
-        let config_stamp = config_stamp(&config_files);
+        let config_watch = ConfigWatch::new(load.watched);
         let suggestions = suggestions_path()
             .and_then(|path| tking_core::Suggestions::load(&path))
             .unwrap_or_default();
@@ -875,8 +866,7 @@ impl State {
             hwnd,
             config_file: cli.config_file,
             overrides: cli.overrides,
-            config_files,
-            config_stamp,
+            config_watch,
             config_check_at: Instant::now() + CONFIG_POLL,
             system_dark,
             geometry,
@@ -1209,9 +1199,7 @@ impl State {
         let dark = crate::system_theme::is_dark();
         let system_changed = dark != self.system_dark;
         self.system_dark = dark;
-        let stamp = config_stamp(&self.config_files);
-        let files_changed = stamp != self.config_stamp;
-        self.config_stamp = stamp;
+        let files_changed = self.config_watch.changed();
         let extensions = extensions_stamp();
         let extensions_changed = extensions != self.extensions_stamp;
         self.extensions_stamp = extensions;
@@ -1226,15 +1214,16 @@ impl State {
     /// Re-read the files and apply what changed; a broken file keeps the
     /// running config and has already printed its errors.
     fn reload_config(&mut self) {
-        let load = load_config_at(self.config_file.as_deref(), &self.overrides);
-        if !load.errors.is_empty() {
-            return;
+        let path = self.config_file.as_deref();
+        let default = config_path();
+        if let Some(config) = reload_config_from(
+            &mut self.config_watch,
+            path,
+            default.as_deref(),
+            &self.overrides,
+        ) {
+            self.apply_config(config);
         }
-        if load.files != self.config_files {
-            self.config_files = load.files;
-            self.config_stamp = config_stamp(&self.config_files);
-        }
-        self.apply_config(load.config);
     }
 
     /// Apply a reloaded config, touching only what changed.
@@ -4697,11 +4686,25 @@ pub fn load_config() -> Config {
 /// Read `path` (or the default config) and apply CLI overrides; a missing
 /// default file is not an error.
 pub fn load_config_at(path: Option<&Path>, overrides: &[(String, String)]) -> ConfigLoad {
+    load_config_with(path, config_path().as_deref(), overrides)
+}
+
+/// Read `path` (explicit `--config-file`) or `default`, keeping whichever
+/// root is used watched even while it is missing, and apply CLI overrides.
+fn load_config_with(
+    path: Option<&Path>,
+    default: Option<&Path>,
+    overrides: &[(String, String)],
+) -> ConfigLoad {
     let mut load = match path {
         Some(path) => ConfigLoad::load(path),
-        None => match config_path() {
-            Some(path) if path.exists() => ConfigLoad::load(&path),
-            _ => ConfigLoad::default(),
+        None => match default {
+            Some(path) if path.exists() => ConfigLoad::load(path),
+            Some(path) => ConfigLoad {
+                watched: vec![path.to_path_buf()],
+                ..ConfigLoad::default()
+            },
+            None => ConfigLoad::default(),
         },
     };
     for (name, value) in overrides {
@@ -4752,6 +4755,50 @@ fn config_stamp(files: &[PathBuf]) -> Vec<ConfigStamp> {
             (path.clone(), stamp)
         })
         .collect()
+}
+
+/// Watches the files a config load depended on: the root (or the default
+/// config path when no `--config-file` is given) and every discovered
+/// include, read or not.
+struct ConfigWatch {
+    files: Vec<PathBuf>,
+    stamp: Vec<ConfigStamp>,
+}
+
+impl ConfigWatch {
+    /// Watch `files` as they are now.
+    fn new(files: Vec<PathBuf>) -> Self {
+        let stamp = config_stamp(&files);
+        Self { files, stamp }
+    }
+
+    /// Whether a watched file appeared, changed or vanished.
+    fn changed(&self) -> bool {
+        config_stamp(&self.files) != self.stamp
+    }
+
+    /// Watch what a load depended on, even when it failed, so a fix to a
+    /// broken file is noticed; the caller keeps its working config then.
+    fn record(&mut self, files: Vec<PathBuf>) {
+        self.files = files;
+        self.stamp = config_stamp(&self.files);
+    }
+}
+
+/// Re-read the config after a watched file changed; `None` keeps the working
+/// config because the load had errors, and still records what it depended on.
+fn reload_config_from(
+    watch: &mut ConfigWatch,
+    path: Option<&Path>,
+    default: Option<&Path>,
+    overrides: &[(String, String)],
+) -> Option<Config> {
+    let load = load_config_with(path, default, overrides);
+    watch.record(load.watched);
+    if !load.errors.is_empty() {
+        return None;
+    }
+    Some(load.config)
 }
 
 /// `%APPDATA%\tking\config`.
@@ -6018,5 +6065,137 @@ mod tests {
                 ("TKING_PANE".to_owned(), "2".to_owned()),
             ]
         );
+    }
+
+    struct TempConfigDir(PathBuf);
+
+    impl TempConfigDir {
+        fn new(name: &str) -> Self {
+            let path =
+                std::env::temp_dir().join(format!("tking-reload-{}-{name}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&path);
+            std::fs::create_dir_all(&path).unwrap();
+            Self(path)
+        }
+
+        fn write(&self, name: &str, text: &str) -> PathBuf {
+            let path = self.0.join(name);
+            std::fs::write(&path, text).unwrap();
+            path
+        }
+    }
+
+    impl Drop for TempConfigDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn config_reload_notices_a_deleted_and_recreated_default() {
+        let dir = TempConfigDir::new("recreate");
+        let root = dir.write("config", "background = #102030\n");
+        let first = load_config_with(None, Some(&root), &[]);
+        assert!(first.errors.is_empty(), "{:?}", first.errors);
+        assert_eq!(first.watched, std::slice::from_ref(&root));
+        let first_color = first.config.theme.background;
+        let mut watch = ConfigWatch::new(first.watched);
+        assert!(!watch.changed());
+
+        // The default file vanishes: the next poll falls back to defaults
+        // and must keep watching the path so a new file is noticed.
+        std::fs::remove_file(&root).unwrap();
+        assert!(watch.changed());
+        let fallback = reload_config_from(&mut watch, None, Some(&root), &[]).unwrap();
+        assert_eq!(
+            fallback.theme.background,
+            Config::default().theme.background
+        );
+        assert!(!watch.changed(), "a missing default is not reloaded again");
+
+        std::fs::write(&root, "background = #405060\n").unwrap();
+        assert!(watch.changed());
+        let again = reload_config_from(&mut watch, None, Some(&root), &[]).unwrap();
+        assert_ne!(again.theme.background, first_color);
+        assert_eq!(
+            again.theme.background,
+            tking_core::parse_color("#405060").unwrap()
+        );
+        assert!(!watch.changed(), "the applied config is not reloaded again");
+    }
+
+    #[test]
+    fn config_reload_notices_a_broken_include_fixed_on_its_own() {
+        let dir = TempConfigDir::new("include");
+        let root = dir.write("config", "background = #102030\n");
+        let first = load_config_with(None, Some(&root), &[]);
+        let mut watch = ConfigWatch::new(first.watched);
+        assert_eq!(
+            first.config.theme.background,
+            tking_core::parse_color("#102030").unwrap()
+        );
+
+        // A new include with a parse error: the working config stays, but
+        // the broken file is watched.
+        let extra = dir.write("extra.conf", "font-size = huge\n");
+        dir.write("config", "background = #102030\nconfig-file = extra.conf\n");
+        assert!(watch.changed());
+        assert_eq!(reload_config_from(&mut watch, None, Some(&root), &[]), None);
+        assert!(
+            !watch.changed(),
+            "a broken include is not retried unchanged"
+        );
+
+        // Fixing only the include is noticed even though the root is quiet.
+        std::fs::write(&extra, "background = #405060\n").unwrap();
+        assert!(watch.changed());
+        let fixed = reload_config_from(&mut watch, None, Some(&root), &[]).unwrap();
+        assert_eq!(
+            fixed.theme.background,
+            tking_core::parse_color("#405060").unwrap()
+        );
+        assert!(!watch.changed());
+    }
+
+    #[test]
+    fn config_reload_notices_an_optional_include_that_appears() {
+        let dir = TempConfigDir::new("optional");
+        let root = dir.write(
+            "config",
+            "background = #102030\nconfig-file = ?extra.conf\n",
+        );
+        let first = load_config_with(None, Some(&root), &[]);
+        assert!(first.errors.is_empty(), "{:?}", first.errors);
+        let extra = dir.0.join("extra.conf");
+        assert_eq!(first.watched, [root.clone(), extra.clone()]);
+        let mut watch = ConfigWatch::new(first.watched);
+        assert!(!watch.changed());
+
+        std::fs::write(&extra, "background = #405060\n").unwrap();
+        assert!(watch.changed());
+        let config = reload_config_from(&mut watch, None, Some(&root), &[]).unwrap();
+        assert_eq!(
+            config.theme.background,
+            tking_core::parse_color("#405060").unwrap()
+        );
+        assert!(!watch.changed());
+    }
+
+    #[test]
+    fn config_reload_notices_a_missing_explicit_file_that_appears() {
+        let dir = TempConfigDir::new("explicit");
+        let root = dir.0.join("explicit.conf");
+        let default = dir.0.join("ignored.conf");
+        let first = load_config_with(Some(&root), Some(&default), &[]);
+        assert!(!first.errors.is_empty());
+        assert_eq!(first.watched, std::slice::from_ref(&root));
+        let mut watch = ConfigWatch::new(first.watched);
+        assert!(!watch.changed());
+
+        std::fs::write(&root, "font-size = 21\n").unwrap();
+        assert!(watch.changed());
+        let config = reload_config_from(&mut watch, Some(&root), Some(&default), &[]).unwrap();
+        assert_eq!(config.font_size, 21.0);
+        assert!(!watch.changed());
     }
 }

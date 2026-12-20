@@ -711,6 +711,10 @@ pub struct ConfigLoad {
     pub errors: Vec<ConfigError>,
     /// Every file the load read, in read order; empty for in-memory text.
     pub files: Vec<PathBuf>,
+    /// Every path the load depends on, read or not: the root and each
+    /// `config-file` target, including missing optional includes and files
+    /// that failed to read or parse.
+    pub watched: Vec<PathBuf>,
 }
 
 /// How deep `config-file` may nest before it is an error.
@@ -720,6 +724,7 @@ impl ConfigLoad {
     /// Read `path` and the files it includes.
     pub fn load(path: &Path) -> ConfigLoad {
         let mut load = ConfigLoad::default();
+        load.watch(path);
         let mut stack = Vec::new();
         if let Err(message) = load.read_file(path, 0, &mut stack) {
             load.errors.push(ConfigError {
@@ -729,6 +734,13 @@ impl ConfigLoad {
             });
         }
         load
+    }
+
+    /// Remember a path the load depends on, read or not.
+    fn watch(&mut self, path: &Path) {
+        if !self.watched.iter().any(|watched| watched == path) {
+            self.watched.push(path.to_path_buf());
+        }
     }
 
     fn read_file(
@@ -792,6 +804,7 @@ impl ConfigLoad {
                 return;
             }
         };
+        self.watch(&path);
         if optional && !path.exists() {
             return;
         }
@@ -2285,6 +2298,7 @@ notify-on-command-finish-after = soon
         assert_eq!(load.config.font_families, ["Consolas"]);
         assert_eq!(load.files.len(), 2);
         assert_eq!(load.files[1], child);
+        assert_eq!(load.watched, [root, child]);
     }
 
     #[test]
@@ -2295,6 +2309,7 @@ notify-on-command-finish-after = soon
         assert!(load.errors.is_empty(), "{:?}", load.errors);
         assert_eq!(load.config.font_size, 12.0);
         assert_eq!(load.files.len(), 1);
+        assert_eq!(load.watched, [root, dir.0.join("missing.conf")]);
     }
 
     #[test]
@@ -2305,13 +2320,24 @@ notify-on-command-finish-after = soon
         assert_eq!(load.errors.len(), 1);
         assert_eq!(load.errors[0].line, 2);
         assert_eq!(load.errors[0].file.as_deref(), Some(root.as_path()));
+        assert_eq!(load.watched, [root, dir.0.join("missing.conf")]);
+    }
+
+    #[test]
+    fn a_missing_root_is_still_watched() {
+        let dir = TempDir::new("absent");
+        let root = dir.0.join("config");
+        let load = ConfigLoad::load(&root);
+        assert_eq!(load.errors.len(), 1);
+        assert!(load.files.is_empty());
+        assert_eq!(load.watched, [root]);
     }
 
     #[test]
     fn a_cycle_is_reported_and_does_not_hang() {
         let dir = TempDir::new("cycle");
         let a = dir.write("a.conf", "config-file = b.conf\nfont-size = 13\n");
-        dir.write("b.conf", "config-file = a.conf\n");
+        let b = dir.write("b.conf", "config-file = a.conf\n");
         let load = ConfigLoad::load(&a);
         assert_eq!(load.errors.len(), 1, "{:?}", load.errors);
         assert!(
@@ -2321,6 +2347,7 @@ notify-on-command-finish-after = soon
         );
         assert_eq!(load.config.font_size, 13.0);
         assert_eq!(load.files.len(), 2);
+        assert_eq!(load.watched, [a, b]);
     }
 
     #[test]
@@ -2334,6 +2361,7 @@ notify-on-command-finish-after = soon
         assert_eq!(load.errors[0].line, 2);
         let text = load.errors[0].to_string();
         assert!(text.starts_with(&child.display().to_string()), "{text}");
+        assert_eq!(load.watched, [root, child]);
     }
 
     #[test]
