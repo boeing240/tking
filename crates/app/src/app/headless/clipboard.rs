@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use tking_core::{Clipboard, CommandSpec, GhosttyKey, KeyAction, KeyInput, PaneId};
 use winit::dpi::PhysicalSize;
-use winit::event::ElementState;
+use winit::event::{ElementState, MouseScrollDelta};
 use winit::keyboard::ModifiersState;
 
 use super::{
@@ -55,6 +55,17 @@ while ($true) {
 [IO.File]::WriteAllText($args[0], 'interrupted', $utf8)
 $line = [Console]::ReadLine()
 [IO.File]::WriteAllText($args[0], \"after:$line\", $utf8)
+";
+
+/// Prints more numbered lines than fit on screen, then waits for a line and
+/// echoes it into the observation file.
+const HISTORY_SCRIPT: &str = "\
+$ErrorActionPreference = 'Stop'
+for ($i = 1; $i -le 60; $i++) {
+    Write-Output ('строка {0:d2}' -f $i)
+}
+$line = [Console]::ReadLine()
+[IO.File]::WriteAllText($args[0], $line, [System.Text.UTF8Encoding]::new($false))
 ";
 
 /// Prints a ready marker, then echoes every input line back with a `got:`
@@ -395,6 +406,76 @@ fn clip_06_local_double_and_triple_click_copy_the_word_and_line() {
         "triple click selected the line"
     );
     assert_eq!(child.ctrl_c().as_deref(), Some("привет мир"));
+
+    type_text(&mut child.state, "ok\r");
+    child.wait_observed("ok");
+    child.finish();
+}
+
+#[test]
+fn clip_07_local_multiline_selection_survives_history_scroll() {
+    let mut child = Child::start("tking-clip07", HISTORY_SCRIPT);
+    child.wait_for("last line", |state| {
+        locate_word(state, "строка 60").is_some()
+    });
+    assert!(
+        locate_word(&mut child.state, "строка 01").is_none(),
+        "the first lines are in history"
+    );
+
+    // Put the pointer over the pane, then wheel up until the history top is
+    // in view.
+    let (pane, _, _) = locate_word(&mut child.state, "строка 60").expect("last line");
+    let inside = cell_position(&child.state, pane, 0, 0);
+    child.state.cursor_moved(inside);
+    let mut notches = 0;
+    while locate_word(&mut child.state, "строка 01").is_none() {
+        child
+            .state
+            .mouse_wheel(MouseScrollDelta::LineDelta(0.0, 1.0));
+        notches += 1;
+        assert!(
+            notches < 100,
+            "history top reached within 100 wheel notches"
+        );
+    }
+
+    // Drag from the start of one history line to the end of the third.
+    let (pane, col, row) = locate_word(&mut child.state, "строка 05").expect("first line");
+    let start = cell_position(&child.state, pane, col, row);
+    let (end_pane, end_col, end_row) =
+        locate_word(&mut child.state, "строка 07").expect("last line");
+    assert_eq!(pane, end_pane);
+    let end = cell_position(
+        &child.state,
+        end_pane,
+        end_col + "строка 07".chars().count() as u16 - 1,
+        end_row,
+    );
+    child.state.cursor_moved(start);
+    child.state.mouse_left(ElementState::Pressed);
+    child.state.cursor_moved(end);
+    child.state.mouse_left(ElementState::Released);
+    assert!(
+        child.state.focused_has_selection(),
+        "drag selected the range"
+    );
+
+    // Scroll back to the bottom: the selection keeps the selected range.
+    for _ in 0..notches {
+        child
+            .state
+            .mouse_wheel(MouseScrollDelta::LineDelta(0.0, -1.0));
+    }
+    assert!(locate_word(&mut child.state, "строка 60").is_some());
+    assert!(
+        child.state.focused_has_selection(),
+        "selection survives the scroll"
+    );
+    assert_eq!(
+        child.ctrl_c().as_deref(),
+        Some("строка 05\nстрока 06\nстрока 07")
+    );
 
     type_text(&mut child.state, "ok\r");
     child.wait_observed("ok");
