@@ -3252,3 +3252,24 @@ warnings` (с `--features vm-tests` и без); `cargo test --workspace` (без
 — 3 passed (системный буфер перезаписан, сохранённый текст возвращён);
 `agent_tests` с `APPDATA=%TEMP%\tking-agent-qa` — 1 passed (4.6 с). CI
 `51039876610` (коммит `389883e`) — success.
+
+### 2026-12-22 — локальный CLIP-02 (регресс, п. 2)
+
+`crates/app/src/app/headless/clipboard.rs` делит обвязку на `Child`
+(запуск управляемого PowerShell в реальном ConPTY, drag по слову,
+Ctrl+C, ожидание файла наблюдения, очистка temp-каталога) и два теста.
+`clip_02_local_ctrl_c_copies_the_text_selected_before_a_repaint`:
+дочерний процесс печатает `привет мир`, тест тянет мышь по `привет`,
+вводит `ok`, процесс перерисовывает те же ячейки через
+`[Console]::SetCursorPosition(0,0)` + `Write('XXXXXX мир')`; тест ждёт
+исчезновения `привет` и появления `XXXXXX`, убеждается, что выделение
+живо, и `run_chord(Ctrl+C)` кладёт в буфер в памяти `привет` — текст на
+момент завершения выделения, а не `XXXXXX`. Затем процесс получает
+второй `ok` и пишет его в файл наблюдения.
+Проверки: `cargo fmt --all --check`; clippy `tking-app --all-targets -D
+warnings` (с `--features vm-tests` и без); `cargo test --workspace` (без
+`TKING_SHELL_INTEGRATION`) — app 73 + 1 ignored; 6 прогонов CLIP-02
+подряд без падений и без `tking-clip*` в `%TEMP%`. Мутация: удаление
+возврата сохранённого текста в `Session::selection_text` делает CLIP-02
+красным (`Some("XXXXXX")`), CLIP-01 зелёным; файл восстановлен
+побайтно.
