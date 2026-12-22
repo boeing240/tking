@@ -3131,3 +3131,41 @@ release `51005965063` success; ассеты:
 `SHA256SUMS`; скачаны, sha256 сверен с `SHA256SUMS`, `tking.exe --version`
 → `tking 0.14.1`, в архиве `tking.exe`, `tking-gui.exe`, `ghostty-vt.dll`,
 `README.md`, `LICENSE-libghostty-vt.txt`.
+
+Копирование/вставка в omo (2026-12-22, ADR 0028): пользователь: в omo
+`Ctrl+C` стирает строку ввода, вставка не работает. Воспроизведено в ConPTY
+с реальным omo 5.1.180 (`DO_NOT_TRACK=1`, профиль во временном каталоге):
+`ctrl+c` не был привязан (только `ctrl+shift+c`, который ОС не доносит до
+окна, и `ctrl+insert`), поэтому `^C` уходил в omo и очищал ввод;
+`session.paste` вставлял текст (`PASTED` в строке ввода), а без текста в
+буфере (скриншот) `paste_from_clipboard` показывал модальный диалог «The
+clipboard holds no text.». Зонд выделения: `❯ hello`, выделение `llo`
+(ячейки 4–8 строки 24), ввод `x` → omo перерисовал строку в `❯ hellox` →
+`selection_text()` вернул `llox`, а после перерисовки всего экрана —
+` ulw`. Установленное выделение библиотека трекает по ячейкам: скролл,
+скролл вьюпорта и resize/reflow текст сохраняют (проверено), но перерисовку
+тех же ячеек пережить нельзя, а переключение на alt-screen сбрасывает
+установленное выделение.
+
+Сделано: `ctrl+c` — дефолтная привязка к `copy_to_clipboard`; в
+`crates/app/src/app.rs::key` привязка к `Copy` по простому `Ctrl+C`
+(модификатор ровно Ctrl, физическая `C`) без выделения в фокусной панели не
+выполняется, а клавиша уходит в программу (`copy_passes`, тест
+`ctrl_c_copies_only_when_there_is_a_selection`); `Ctrl+Shift+C` и
+`Ctrl+Insert` как раньше. `Session` фиксирует текст выделения в
+`end_selection`/`select_word_at`/`select_line_at` (`selection_text:
+Option<String>`), `selection_text()` возвращает его, `has_selection()` его
+учитывает, `begin_selection`/`extend_selection`/`clear_selection`
+сбрасывают; подсветка по-прежнему идёт по tracked-ячейкам.
+`paste_from_clipboard` при отсутствии текста (пустой буфер,
+`PasteOutcome::Nothing`, только пробелы) молчит без диалога. Тесты: core 161
+(в т.ч. `a_selection_keeps_its_text_when_the_program_redraws_the_cells`,
+`word_and_line_selection_follow_the_library_rules` с перерисовкой,
+`ctrl_c_can_be_unbound_or_rebound`, `defaults_cover_paste_and_copy`),
+app 71 + 1 ignored. Живой E2E с omo: после `end_selection` и ввода `x`
+(строка `❯ hellox`) `selection_text()` = `hello`, `has_selection()` = true.
+`cargo fmt --check` ок, clippy core/app ок (workspace — предсуществующий
+`const_is_empty` в `crates/setup`). Clipboard-интеграция
+(`tests/clipboard.rs`) и оконный `agent_tests` в этой сессии падают на
+`OpenClipboard` → ERROR_ACCESS_DENIED: буфер держит Chrome (pid 25984,
+`GetClipboardOwner` → chrome.exe), к правкам отношения не имеет.

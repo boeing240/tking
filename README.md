@@ -314,10 +314,13 @@ clipboard-write = allow   # or deny
 clipboard-read = deny     # or allow
 ```
 
-`ctrl+v`, `ctrl+shift+v` and `shift+insert` paste; `ctrl+insert` copies the
-selection. A multi-line paste into a program without bracketed paste asks
-first, and trailing whitespace is trimmed before pasting. A default binding
-can be dropped with `keybind = ctrl+v=unbind`.
+`ctrl+c` copies the selection when there is one and otherwise goes to the
+program as `^C`; `ctrl+shift+c` and `ctrl+insert` always copy. `ctrl+v`,
+`ctrl+shift+v` and `shift+insert` paste. A multi-line paste into a program
+without bracketed paste asks first, and trailing whitespace is trimmed before
+pasting. A clipboard without text (a screenshot, say) does nothing on
+`ctrl+v`: omo pastes images with its own `alt+v`. A default binding can be
+dropped with `keybind = ctrl+v=unbind`.
 
 ## Extensions
 

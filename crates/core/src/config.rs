@@ -1591,6 +1591,7 @@ pub fn default_bindings() -> Vec<Binding> {
     let shift = GHOSTTY_MODS_SHIFT;
     let alt = GHOSTTY_MODS_ALT;
     vec![
+        bind(ctrl, C, Action::Copy),
         bind(ctrl | shift, C, Action::Copy),
         bind(ctrl, Insert, Action::Copy),
         bind(ctrl | shift, V, Action::Paste),
@@ -1731,8 +1732,34 @@ mod tests {
             Some(Action::Paste)
         );
         assert_eq!(
+            config.action_for(GhosttyKey::C, GHOSTTY_MODS_CTRL),
+            Some(Action::Copy)
+        );
+        assert_eq!(
+            config.action_for(GhosttyKey::C, GHOSTTY_MODS_CTRL | GHOSTTY_MODS_SHIFT),
+            Some(Action::Copy)
+        );
+        assert_eq!(
             config.action_for(GhosttyKey::Insert, GHOSTTY_MODS_CTRL),
             Some(Action::Copy)
+        );
+    }
+
+    #[test]
+    fn ctrl_c_can_be_unbound_or_rebound() {
+        let (config, errors) = Config::parse("keybind = ctrl+c=unbind");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(config.action_for(GhosttyKey::C, GHOSTTY_MODS_CTRL), None);
+        assert_eq!(
+            config.action_for(GhosttyKey::C, GHOSTTY_MODS_CTRL | GHOSTTY_MODS_SHIFT),
+            Some(Action::Copy)
+        );
+
+        let (config, errors) = Config::parse("keybind = ctrl+c=paste_from_clipboard");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(
+            config.action_for(GhosttyKey::C, GHOSTTY_MODS_CTRL),
+            Some(Action::Paste)
         );
     }
 

@@ -265,7 +265,9 @@ writes per file object.
 - `Session::key` syncs the `KeyEncoder` from the terminal and encodes, so the
   program's cursor-key, `modifyOtherKeys` and Kitty keyboard state decide the
   bytes. Bindings from the config are resolved before encoding; a bound chord
-  never reaches the program, and keys go to the focused pane only.
+  never reaches the program, and keys go to the focused pane only. A plain
+  `Ctrl+C` is the exception: with a selection it copies, without one it
+  reaches the program as `^C` (ADR 0028).
 - A left click focuses the pane under the pointer before starting a selection;
   the tab strip is hit-tested first (left activates, middle closes). The wheel
   scrolls the pane under the pointer.
@@ -277,7 +279,9 @@ writes per file object.
   that could inject commands unless the caller allows it. On `Unsafe` the
   app trims trailing whitespace and retries, because a copied line often
   ends with a line break; still unsafe text asks `dialog::confirm_paste`
-  and pastes only after consent. An empty clipboard shows a message dialog.
+  and pastes only after consent. A clipboard without text (a screenshot, say)
+  does nothing rather than raising a dialog: omo pastes images on its own
+  `Alt+V` binding, and `Ctrl+V` with nothing to paste stays silent.
 - The find bar, when focused, takes bare printable text, `Backspace`,
   `Enter`/`Shift+Enter` and `Escape` before the binding table; every chord
   with ctrl, alt or super still goes through bindings to the program.
@@ -287,8 +291,15 @@ writes per file object.
 - A mouse press tracks the anchor as a `GhosttyTrackedGridRef`, so it survives
   output arriving during the drag; drags install a `GhosttySelection` with
   `GHOSTTY_TERMINAL_OPT_SELECTION`; double and triple clicks select a word or
-  a line through the library.
-- Copy formats the installed selection with the library formatter (plain text,
+  a line through the library. The library keeps the installed selection as
+  tracked cells, so it follows the text across output, scrollback and
+  resize/reflow.
+- Finishing a selection (drag release, word or line click) captures its text
+  in the session; `selection_text()` returns that capture, so a TUI that
+  repaints the selected cells in place (omo redraws its input row on every
+  keystroke) does not change what Copy returns. A drag still in progress
+  formats the live cells.
+- Copy formats the selection with the library formatter (plain text,
   trimmed), and the clipboard write is a platform concern.
 - The scene builder asks the session which viewport cells are inside the
   selection and inverts their resolved colors.

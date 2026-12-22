@@ -114,6 +114,9 @@ pub struct Session {
     render: RenderState,
     encoder: KeyEncoder,
     selection_anchor: Option<TrackedRef>,
+    /// The text captured when the selection was made, so a program repainting
+    /// the selected cells does not change what Copy returns.
+    selection_text: Option<String>,
     /// Shared with the `write_pty` callback so terminal replies reach the pty.
     writer: Option<Arc<Mutex<Box<dyn Write + Send>>>>,
     clipboard: Option<Arc<dyn Clipboard>>,
@@ -163,6 +166,7 @@ impl Session {
             render,
             encoder: KeyEncoder::new()?,
             selection_anchor: None,
+            selection_text: None,
             writer: None,
             clipboard: None,
             policy: ClipboardPolicy::default(),
@@ -913,6 +917,7 @@ impl Session {
             rectangle: false,
         }))?;
         self.selection_anchor = Some(anchor);
+        self.selection_text = None;
         self.refresh()
     }
 
@@ -928,50 +933,74 @@ impl Session {
             end,
             rectangle: false,
         }))?;
+        self.selection_text = None;
         self.refresh()
     }
 
-    /// Finish a drag; the selection itself stays in the terminal.
+    /// Finish a drag: the selection stays, and its text is captured so a
+    /// program repainting the selected cells does not change what Copy
+    /// returns.
     pub fn end_selection(&mut self) {
         self.selection_anchor = None;
+        self.freeze_selection();
     }
 
     /// Select the word under a viewport cell.
     pub fn select_word_at(&mut self, x: u16, y: u32) -> Result<()> {
         let reference = self.terminal.grid_ref_at(GhosttyPoint::viewport(x, y))?;
+        self.selection_anchor = None;
+        self.selection_text = None;
         if let Some(selection) = self.terminal.select_word(reference)? {
             self.terminal.set_selection(Some(&selection))?;
+            self.freeze_selection();
         }
-        self.selection_anchor = None;
         self.refresh()
     }
 
     /// Select the line under a viewport cell.
     pub fn select_line_at(&mut self, x: u16, y: u32) -> Result<()> {
         let reference = self.terminal.grid_ref_at(GhosttyPoint::viewport(x, y))?;
+        self.selection_anchor = None;
+        self.selection_text = None;
         if let Some(selection) = self.terminal.select_line(reference)? {
             self.terminal.set_selection(Some(&selection))?;
+            self.freeze_selection();
         }
-        self.selection_anchor = None;
         self.refresh()
     }
 
+    /// Capture the text currently under the selection.
+    fn freeze_selection(&mut self) {
+        self.selection_text = self
+            .terminal
+            .selection()
+            .map(|selection| self.terminal.selection_text(&selection).unwrap_or_default());
+    }
+
     /// The selected text, or an empty string when nothing is selected.
+    ///
+    /// A finished selection returns the text captured when it was made: a
+    /// TUI like omo repaints its cells in place, and Copy must return what
+    /// the user selected, not what the program drew there since.
     pub fn selection_text(&self) -> Result<String> {
+        if let Some(text) = &self.selection_text {
+            return Ok(text.clone());
+        }
         match self.terminal.selection() {
             Some(selection) => self.terminal.selection_text(&selection),
             None => Ok(String::new()),
         }
     }
 
-    /// Whether the terminal has a selection.
+    /// Whether the session has a selection.
     pub fn has_selection(&self) -> bool {
-        self.terminal.selection().is_some()
+        self.selection_text.is_some() || self.terminal.selection().is_some()
     }
 
-    /// Drop the terminal's selection.
+    /// Drop the selection and the captured text.
     pub fn clear_selection(&mut self) -> Result<()> {
         self.selection_anchor = None;
+        self.selection_text = None;
         self.terminal.set_selection(None)?;
         self.refresh()
     }
@@ -1476,6 +1505,28 @@ mod tests {
     }
 
     #[test]
+    fn a_selection_keeps_its_text_when_the_program_redraws_the_cells() {
+        let mut session = Session::new(20, 4).expect("create session");
+        session.feed(b"hello world\r\nsecond line");
+        session.begin_selection(0, 0).expect("start selection");
+        session.extend_selection(4, 0).expect("extend selection");
+        assert_eq!(session.selection_text().expect("selection text"), "hello");
+        session.end_selection();
+
+        session.feed(b"\x1b[1;1HXXXXX world");
+        assert!(session.has_selection());
+        assert_eq!(session.selection_text().expect("selection text"), "hello");
+        assert!(session.selection_cells(20, 4)[0]);
+
+        session.feed(b"\r\nthird\r\nfourth\r\nfifth");
+        assert_eq!(session.selection_text().expect("selection text"), "hello");
+
+        session.clear_selection().expect("clear selection");
+        assert!(!session.has_selection());
+        assert_eq!(session.selection_text().expect("selection text"), "");
+    }
+
+    #[test]
     fn word_and_line_selection_follow_the_library_rules() {
         let mut session = Session::new(20, 4).expect("create session");
         session.feed(b"hello world\r\nsecond line");
@@ -1484,6 +1535,12 @@ mod tests {
         assert_eq!(session.selection_text().expect("selection text"), "hello");
 
         session.select_line_at(2, 1).expect("select line");
+        assert_eq!(
+            session.selection_text().expect("selection text"),
+            "second line"
+        );
+
+        session.feed(b"\x1b[2;1HCHANGED");
         assert_eq!(
             session.selection_text().expect("selection text"),
             "second line"

@@ -10,9 +10,9 @@ use std::time::{Duration, Instant, SystemTime};
 
 use tking_core::{
     Action, AppState, Binding, ClipboardPolicy, CommandSpec, Config, ConfigError, ConfigLoad,
-    KeyInput, PaneId, ProgressState, Pty, PtySize, PtySystem, Rect, SearchDirection, Session,
-    SessionEvent, SplitAxis, SplitDirection, SurfaceRef, Value, Version, WindowGeometry, WorkArea,
-    Workspace,
+    GhosttyKey, GhosttyMods, KeyInput, PaneId, ProgressState, Pty, PtySize, PtySystem, Rect,
+    SearchDirection, Session, SessionEvent, SplitAxis, SplitDirection, SurfaceRef, Value, Version,
+    WindowGeometry, WorkArea, Workspace,
 };
 use tking_pty::WinPtySystem;
 use tking_ui::{
@@ -1462,14 +1462,32 @@ impl State {
             if self.suggestion_key(&event) {
                 return;
             }
+            let mods = input::modifiers(self.mods);
             if !event.repeat
-                && let Some(action) = self.binding_for(&event)
+                && let Some(key) = input::pressed_code(&event).map(input::ghostty_key)
+                && let Some(action) = self.binding_for(key, mods)
+                && self.run_binding(action, key, mods)
             {
-                self.perform(action);
                 return;
             }
         }
         self.route_key(input::key_input(&event, self.mods));
+    }
+
+    /// Run a bound chord's action; `false` lets the chord go to the program.
+    fn run_binding(&mut self, action: Action, key: GhosttyKey, mods: GhosttyMods) -> bool {
+        if action == Action::Copy && copy_passes(key, mods, self.focused_has_selection()) {
+            return false;
+        }
+        self.perform(action);
+        true
+    }
+
+    /// Whether the focused pane has a selection.
+    fn focused_has_selection(&self) -> bool {
+        self.surfaces
+            .get(&self.workspace.focused_pane())
+            .is_some_and(|surface| surface.session.has_selection())
     }
 
     /// Send one key to the focused pane: an agent-mode pane gets
@@ -1707,9 +1725,7 @@ impl State {
         }
     }
 
-    fn binding_for(&self, event: &winit::event::KeyEvent) -> Option<Action> {
-        let key = input::ghostty_key(input::pressed_code(event)?);
-        let mods = input::modifiers(self.mods);
+    fn binding_for(&self, key: GhosttyKey, mods: GhosttyMods) -> Option<Action> {
         if let Some(action) = self.config.action_for(key, mods) {
             return Some(action);
         }
@@ -3690,13 +3706,10 @@ impl State {
     }
 
     fn paste_from_clipboard(&mut self) {
+        // A clipboard without text (a screenshot, say) is not an error: omo
+        // pastes images on its own `Alt+V` binding, and `Ctrl+V` with nothing
+        // to paste does nothing instead of raising a modal dialog.
         let Some(text) = clipboard::read_text().filter(|text| !text.is_empty()) else {
-            dialog::message(
-                self.hwnd,
-                &self.config.theme,
-                "tking",
-                "The clipboard holds no text.",
-            );
             return;
         };
         let pane = self.workspace.focused_pane();
@@ -3713,15 +3726,7 @@ impl State {
         match surface.session.paste(&text, false) {
             Ok(PasteOutcome::Written) => return,
             Ok(PasteOutcome::Unsafe) => {}
-            Ok(PasteOutcome::Nothing) => {
-                dialog::message(
-                    self.hwnd,
-                    &self.config.theme,
-                    "tking",
-                    "The clipboard holds no text.",
-                );
-                return;
-            }
+            Ok(PasteOutcome::Nothing) => return,
             Err(err) => {
                 dialog::message(self.hwnd, &self.config.theme, "tking", &err.to_string());
                 return;
@@ -3731,12 +3736,6 @@ impl State {
         // break, and that break alone is what made the paste unsafe.
         let trimmed = text.trim_end_matches([' ', '\t', '\r', '\n']);
         if trimmed.is_empty() {
-            dialog::message(
-                self.hwnd,
-                &self.config.theme,
-                "tking",
-                "The clipboard holds no text.",
-            );
             return;
         }
         if trimmed != text
@@ -4645,6 +4644,17 @@ fn suggest_action(
         tking_core::GhosttyKey::Escape if !ctrl => Some(SuggestAction::Dismiss),
         _ => None,
     }
+}
+
+/// Whether a chord bound to `Action::Copy` goes to the program instead of
+/// copying.
+///
+/// `Ctrl+C` is the interrupt every terminal program expects, so it copies
+/// only when the focused pane has a selection and otherwise passes through
+/// (in omo a `^C` clears the input line). The other copy chords
+/// (`Ctrl+Shift+C`, `Ctrl+Insert`) always stay copy chords.
+fn copy_passes(key: GhosttyKey, mods: GhosttyMods, has_selection: bool) -> bool {
+    key == GhosttyKey::C && mods == tking_vt_sys::GHOSTTY_MODS_CTRL && !has_selection
 }
 
 /// The suggestion popup's data for one frame, owned so the frame can borrow it.
@@ -6377,6 +6387,22 @@ mod tests {
             suggest_action(0, Some(GhosttyKey::Escape)),
             Some(SuggestAction::Dismiss)
         );
+    }
+
+    #[test]
+    fn ctrl_c_copies_only_when_there_is_a_selection() {
+        use tking_core::GhosttyKey;
+        use tking_vt_sys::{GHOSTTY_MODS_CTRL, GHOSTTY_MODS_SHIFT};
+
+        assert!(copy_passes(GhosttyKey::C, GHOSTTY_MODS_CTRL, false));
+        assert!(!copy_passes(GhosttyKey::C, GHOSTTY_MODS_CTRL, true));
+        assert!(!copy_passes(
+            GhosttyKey::C,
+            GHOSTTY_MODS_CTRL | GHOSTTY_MODS_SHIFT,
+            false
+        ));
+        assert!(!copy_passes(GhosttyKey::C, 0, false));
+        assert!(!copy_passes(GhosttyKey::V, GHOSTTY_MODS_CTRL, false));
     }
 
     #[test]

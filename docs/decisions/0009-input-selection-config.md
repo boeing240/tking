@@ -42,10 +42,13 @@ wiring and layering, not reimplementing key or selection semantics.
    `GhosttyTrackedGridRef` (plain refs die on the next terminal change, and
    output arrives during a drag), a drag snapshots the anchor and the pointer
    into a `GhosttySelection` installed with `OPT_SELECTION`; double and triple
-   clicks use `select_word`/`select_line`. Copy formats the installed
-   selection with the library formatter, so trimming and wide cells match the
-   core. The scene inverts *resolved* colors of selected cells: swapping
-   `StyleColor` values is a no-op for default-colored text.
+   clicks use `select_word`/`select_line`. The library keeps the installed
+   selection as tracked cells, so it follows the text across output,
+   scrollback and resize; finishing a selection also captures its text
+   (ADR 0028). Copy formats the selection with the library formatter, so
+   trimming and wide cells match the core. The scene inverts *resolved*
+   colors of selected cells: swapping `StyleColor` values is a no-op for
+   default-colored text.
 
 6. **Scrollback is a viewport operation.** The wheel and
    `Shift+PageUp/PageDown`, `Ctrl+Shift+Home/End` call
@@ -59,13 +62,15 @@ wiring and layering, not reimplementing key or selection semantics.
    one, `clear` drops the defaults. The app reads
    `%APPDATA%\tking\config`, reports bad lines on stderr and keeps the
    defaults for them. Bindings are resolved before key encoding, so a bound
-   chord never reaches the program.
+   chord never reaches the program (a plain `Ctrl+C` without a selection does:
+   ADR 0028).
 
 ## Consequences
 
 - `Ctrl+Shift+C` is swallowed before the window sees the key down on this
   machine (verified: `Ctrl+Shift+X` arrives, `Ctrl+Shift+C` does not), so
-  `Ctrl+Insert` is also a default copy binding.
+  `Ctrl+Insert` and, since ADR 0028, plain `Ctrl+C` with a selection are also
+  default copy bindings.
 - Font-size actions reload the font and rebuild the atlas; the window keeps
   its pixel size, so the grid size changes.
 - IME composition is wired but was only exercised through the `Commit` path;

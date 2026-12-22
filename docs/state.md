@@ -1,11 +1,11 @@
 # State
 
 > Current position; evidence `docs/history.md`. Keep under 10 KB.
-> Last updated: 2026-12-22 (релиз 0.14.1)
+> Last updated: 2026-12-22 (копирование/вставка, 0.14.2)
 
 ## Goal
 
-Стабилизация tking 0.14.x (выпущен 0.14.1). ADRs 0004–0027, `ROADMAP.md`.
+Стабилизация tking 0.14.x (выпущен 0.14.2). ADRs 0004–0028, `ROADMAP.md`.
 
 ## Now
 
@@ -13,6 +13,10 @@
   agent `v0.11.0`/`v0.11.1`, каталог 0.11.1).
 - [0.14.0 review](plans/review-0.14.md): п. 1–7 done, выпущено в `v0.14.1`
   (2026-12-22). Открыты «Спорные решения» плана.
+- Копирование/вставка в omo ([ADR 0028](decisions/0028-copy-paste-selection.md)):
+  `Ctrl+C` копирует выделение, без него — `^C` в программу; текст
+  фиксируется при завершении выделения; `Ctrl+V` без текста молчит.
+  Выпущено в `v0.14.2`.
 - Не коммитить: `tking-agent/docs_alias/`, `tking/.tmp-agent/`,
   `tking/.omo/`.
 
@@ -62,7 +66,9 @@
   Enter stays `\r`. Empty cells have no text, so style runs break there.
   Selection highlight swaps **resolved** colors (both `None` → nothing).
   `ghostty_tracked_grid_ref_snapshot` takes no terminal; a drag anchor must
-  be tracked.
+  be tracked. Выделение: библиотека трекает ячейки (скролл, resize), но не
+  перерисовку; `Session` фиксирует текст в `end_selection`/`select_word_at`/
+  `select_line_at`. `Ctrl+C` без выделения — в программу.
 
 ### Config and themes
 
@@ -126,35 +132,27 @@
   `CREATE_NO_WINDOW`; CP866 in, UTF-8 else CP866 out; `shell_input` →
   `status: idle|running|exited`; interrupt/kill kill-tree. CI clippy
   (rust 1.100) newer than local: check pushed CI before tagging.
-- Esc/Ctrl+C latch in `cancel`. crossterm sends Press+Release: ignore
-  `KeyEventKind::Release`; `ctrl+shift+a` opens the agent; `tui::ctrl_letter`
-  maps ЙЦУКЕН to QWERTY (Ctrl+F=`Char('а')`). No `Event::Paste` on Windows:
-  `tui::key_input` splits bursts into paste segments; `collect_paste` merges
-  120 ms before the inline/>500/block `[paste #N]` rule; choosers ignore
-  pasted bursts/Enter for 120 ms.
+- tking-agent TUI: ignore `KeyEventKind::Release`; `tui::ctrl_letter` maps
+  ЙЦУКЕН to QWERTY (Ctrl+F=`Char('а')`); no `Event::Paste` on Windows:
+  `tui::key_input` splits bursts, `collect_paste` merges 120 ms before the
+  inline/>500/block `[paste #N]` rule; choosers ignore pasted Enter 120 ms.
 
 ### Agent
 
 - Agent-mode live QA — игнор-тест `agent_tests`; Agent TUI:
   `Bun.spawn(agent.exe, { terminal })` (ConPTY) → `Session` + `resize()` →
   `line_cells()`.
-- Pinned panel (overlay, input/phase row, model row) in DECSTBM
-  `ESC[1;{h-B}r`, one `ESC[?2026h`…`l` diff frame, `ESC[2K` per changed row;
-  overlay/modal shrink scrolls the region up; `resize()` clears and repaints
-  the tail from `transcript_styled`; ConPTY keeps row wrap flags.
+- Pinned panel in DECSTBM `ESC[1;{h-B}r`, one `ESC[?2026h`…`l` diff frame,
+  `ESC[2K` per changed row; overlay/modal shrink scrolls the region up;
+  `resize()` repaints the tail from `transcript_styled`.
 - `tui` split (`tui/{theme,keys,text,panel,transcript,modal,input}.rs`);
   `CellLayout` in `text.rs`; `agent` split
   (`agent/{chat,compact,hooks,prompt,task,turn}.rs`). Enter sends, Tab accepts
   completion.
-- Task categories (`categories`): preset `provider`/`profile` (xor),
-  `max_steps` (0 error, >32 clamp), `skills` in the subagent prompt;
-  explicit args win; review-named categories default 32. Subagent step
-  limit → `partial_report` (no-tools wrap-up; fallback last_text/last_tools).
-- Plan chooser `Accept`/`Edit`/`Cancel`; Edit sets `Tui::input_hint`; Cancel
-  keeps plan mode. Resume: exact id (`Session::exists`); query matches
-  normalized text/id; `/fork` copies messages. MCP/LSP: list calls follow
-  `nextCursor`; `lsp_rename` (rollback on write failure); `mcp`/`lsp` ask;
-  hidden from subagents.
+- tking-agent: task categories (preset `provider`/`profile`, `max_steps`
+  0 error/>32 clamp, `skills`), `partial_report` at the step limit, plan
+  chooser Accept/Edit/Cancel, resume by id or query, `/fork`; MCP/LSP follow
+  `nextCursor`, `lsp_rename` rolls back, `mcp`/`lsp` ask. See its state.md.
 
 ### Process and verification
 
