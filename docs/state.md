@@ -1,7 +1,7 @@
 # State
 
 > Current position; evidence `docs/history.md`. Keep under 10 KB.
-> Last updated: 2026-12-20 (ревью 0.14.0)
+> Last updated: 2026-12-22 (ревью 0.14.0)
 
 ## Goal
 
@@ -11,9 +11,8 @@
 
 - [Agent mode](plans/agent-mode.md): **1.1–1.5, 2.1–2.9 done** (tking `v0.14.0`,
   agent `v0.11.0`/`v0.11.1`, каталог 0.11.1).
-- [0.14.0 review](plans/review-0.14.md): п. 1–6 done (скрытый ввод, паника первой
-  панели, агент до подключения, автоперезагрузка, полоса прокрутки,
-  запятая в omo). Далее п. 7 (пауза при закрытии вкладки).
+- [0.14.0 review](plans/review-0.14.md): п. 1–7 done. Открыты «Спорные
+  решения» плана; релиз 0.14.x (bump, тег, каталог) — отдельным шагом.
 - Не коммитить: `tking-agent/docs_alias/`, `tking/.tmp-agent/`,
   `tking/.omo/`.
 
@@ -38,7 +37,10 @@
 - `HashMap<PaneId, Surface>`: frames from `iter_mut()` filtered by visible
   rects; keys/wheel/selection go to the focused pane.
   `close_surface` closes pane, tab, window; a live child asks the close
-  dialog, an exited one keeps its pane `(exited)`. `Surface.pty` stays in
+  dialog, an exited one keeps its pane `(exited)`. Закрытие не ждёт
+  процессы: `Reaper` (фоновый поток) делает `pty.kill()`+`drop` и
+  `agent.kill()`+`wait()`; `Surface.closed` → `pump_output` дренирует канал
+  до EOF без пересылки; `shutdown` → `reaper.drain()`. `Surface.pty` stays in
   agent mode (shell alive behind alt-screen, its `Output` dropped). Glyph
   atlas is shared: overflow clears and rebuilds the frame or UVs go stale.
 - Scenes paint base solids, base glyphs, then overlays (`begin_overlay` for
@@ -133,18 +135,17 @@
 
 ### Agent
 
-- Agent-mode live QA — игнор-тест `agent_tests`, QA-профиль
-  `%TEMP%\tking-agent-qa` (`stage_qa.ps1`, `TKING_AGENT_DEBUG` лог);
-  Agent TUI: `Bun.spawn(agent.exe, { terminal })` (ConPTY) → `Session` +
-  `resize()` → `line_cells()`.
+- Agent-mode live QA — игнор-тест `agent_tests`; Agent TUI:
+  `Bun.spawn(agent.exe, { terminal })` (ConPTY) → `Session` + `resize()` →
+  `line_cells()`.
 - Pinned panel (overlay, input/phase row, model row) in DECSTBM
   `ESC[1;{h-B}r`, one `ESC[?2026h`…`l` diff frame, `ESC[2K` per changed row;
   overlay/modal shrink scrolls the region up; `resize()` clears and repaints
   the tail from `transcript_styled`; ConPTY keeps row wrap flags.
-- `tui` split (`tui/{theme,keys,text,panel,transcript,modal,input}.rs`); one
-  wrapping engine `CellLayout` in `text.rs`; `agent` split
+- `tui` split (`tui/{theme,keys,text,panel,transcript,modal,input}.rs`);
+  `CellLayout` in `text.rs`; `agent` split
   (`agent/{chat,compact,hooks,prompt,task,turn}.rs`). Enter sends, Tab accepts
-  completion; phase row replaces the input during a turn, model row under it.
+  completion.
 - Task categories (`categories`): preset `provider`/`profile` (xor),
   `max_steps` (0 error, >32 clamp), `skills` in the subagent prompt;
   explicit args win; review-named categories default 32. Subagent step
@@ -164,7 +165,10 @@
 - CI (GNU+MinGW) can't run locally: first run is a push. Assets immutable per
   tag. Public repo: anonymous; 404 = no release.
 - Оконные тесты — `-- --ignored agent_tests::` (один `EventLoop` на
-  процесс): `agent_spawn`/`agent_errors` вместо диалога; `Bridge` хранит
-  `Endpoint`; `agent_connect_timeout` сокращает ожидание hello. Пустой
-  workspace: `visible_rects` пуст, `apply_layout` выходит; `State.launch_error`
-  → `State::new` Err.
+  процесс): `agent_spawn`/`agent_errors`/`confirm_close_answer` вместо
+  диалога; `Bridge` хранит `Endpoint`; `agent_connect_timeout` сокращает
+  ожидание hello; live-агенту нужны `APPDATA=%TEMP%\tking-agent-qa`
+  (agent 0.11.1), `TKING_AGENT_DEBUG` лог и `TKING_AGENT_KEY_OPENAI`
+  (любой); `BlockingPty` держит Drop до сигнала (таймаут 5 s). Пустой
+  workspace: `visible_rects` пуст, `apply_layout` выходит;
+  `State.launch_error` → `State::new` Err.

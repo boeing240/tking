@@ -3077,3 +3077,45 @@ Documentation reconciliation (2026-12-22): checked the current Agent 0.11.1
 catalog entry against the M17-M19 release milestones. The 0.14.0 review plan
 remains the active handoff at item 7. Earlier plans `agent-0.8.md` and
 `module-split.md` are in [tking-agent/docs/plans](https://github.com/boeing240/tking-agent/tree/6fe5191ffa9dac47d8e3eb33053ded3392f02da4/docs/plans).
+
+### 2026-12-22 — пауза при закрытии вкладки (ревью 0.14.0, п. 7)
+
+Симптом: после подтверждения закрытия вкладки окно замирало, пока не
+завершатся процессы панелей. Причина: `close_surface_handle` на UI-потоке
+делал `pty.kill()` и ронял `Surface` (`ClosePseudoConsole` блокирует до
+конца сеанса и дерева процессов), а `end_agent_mode` там же делал
+`child.kill()` + `child.wait()`. Фикс: `Reaper` — фоновый поток с очередью
+`ReapJob::{Pty, Agent, Drain}`; `close_surface_handle` и `end_agent_mode`
+только отдают работу, `Session` остаётся на UI-потоке; `Surface.closed:
+Arc<AtomicBool>` + `pump_output` — ридер закрытой панели дренирует канал до
+EOF без пересылки `Output`/`Exited` (чтобы `ClosePseudoConsole` не ждал
+полный канал); `shutdown` отдаёт всё reaper'у и зовёт `reaper.drain()`, чтобы
+не оставить процессов; `spawn_surface` при замене exited-поверхности тоже
+отдаёт старый pty reaper'у. Шов `#[cfg(test)] confirm_close_answer` и общий
+`confirm_close_live(live)` для панели, вкладки и окна.
+
+Тесты: `mod tests` — `a_closed_pane_drains_its_pty_without_forwarding_output`
+(включая смену `closed` посреди потока), `a_blocked_pty_teardown_does_not_
+hold_up_the_reaper_caller` (`BlockingPty` держит Drop до сигнала, таймаут
+5 s), `the_reaper_kills_and_reaps_an_agent_process` (PID мёртв после
+`drain()`); оконный игнор-тест `agent_tests::close_tab_teardown` — отмена
+подтверждения ничего не закрывает, реальный ConPTY с очередью команды
+закрывается за 161 µs (`apply_layout` 45 µs), панель с заблокированным
+Drop закрывается за 135 µs и соседняя панель принимает ввод, пока teardown
+стоит, `shutdown` ждёт teardown (150,6 ms при задержке 150 ms). До фикса
+синхронный `kill+drop` реального pty — 175 µs, с заблокированным Drop — до
+5 s по таймауту `BlockingPty` (в реале до 139 ms на omo и секунды на
+дереве процессов). Проверки: `cargo fmt --all --check`, `cargo clippy -p
+tking-app -p tking-core -p tking-pty -p tking-ui --all-targets -- -D
+warnings`, `cargo test --workspace` (app 70 passed / 1 ignored, core 159),
+оконный тест 1 passed 3.99 s (QA-профиль `%TEMP%\tking-agent-qa`: agent
+0.11.1 в `tking\extensions\agent`, `APPDATA` на профиль, `TKING_AGENT_DEBUG`
+лог, `TKING_AGENT_KEY_OPENAI=qa-dummy-key` — без ключа агент не стартует:
+`no key for openai`). Workspace clippy падает на предсуществующем
+`const_is_empty` в `crates/setup/src/main.rs:163` (файл не трогали).
+Ревью `omo-native-code-reviewer`: APPROVE / WATCH, блокеров нет; исправлено:
+тест reap агента проверяет PID (`OpenProcess`/`WaitForSingleObject`),
+mid-stream `closed` в `pump_output`, handshake релизера в `shutdown`-тесте,
+комментарий про `ime_commit`, `spawn_surface` отдаёт старый pty reaper'у;
+открыто (LOW, follow-up): дубли тестовых `TempDir`/`Capture`, общий
+`PaneId(1)` у main и quick в `App::user_event`.

@@ -121,9 +121,13 @@ matching axis, clamped by the minimum) and the zoomed view. A floating pane
 the split on top while the sibling keeps the whole area, so opening or
 closing it never resizes the terminal; `SplitTree::rects` returns floating
 panes last. `crates/app` maps
-`PaneId` to a `Surface { Session, Pty, exited }` and owns the geometry pass:
+`PaneId` to a `Surface { Session, Pty, closed, exited }` and owns the geometry pass:
 one layout pass divides the area below the header and resizes every visible
-pane's session and pty.
+pane's session and pty. Closing a pane keeps the `Session` on the UI thread
+but hands the pty (kill and drop) and an agent child to a background
+`Reaper`, so a blocking `ClosePseudoConsole` never holds the UI; the closed
+pane's reader drains to EOF without forwarding, and shutdown drains the
+reaper.
 
 ## Window header
 
@@ -450,7 +454,11 @@ alpha DirectComposition swap chain so the window can be translucent.
 - UI thread: window events, every `Session` (their callbacks are `!Send`),
   scene building and the D3D11 device.
 - PTY reader thread: one per surface; it forwards output chunks tagged with
-  the pane id to the UI thread through the winit event-loop proxy.
+  the pane id to the UI thread through the winit event-loop proxy, and for a
+  closed pane keeps draining the pipe to EOF without forwarding.
+- Pane reaper thread: kills and drops closed panes' ptys (`ClosePseudoConsole`
+  blocks until the console session is gone) and kills and waits agent
+  children; `State::shutdown` drains it before exit.
 - Single-instance listener thread: reads pipe commands and sends them through
   the proxy.
 - Hotkey thread: owns the `RegisterHotKey` message loop and wakes on

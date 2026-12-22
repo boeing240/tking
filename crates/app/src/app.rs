@@ -4,6 +4,7 @@ use std::collections::HashMap;
 use std::error::Error;
 use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant, SystemTime};
 
@@ -408,11 +409,42 @@ impl App {
     }
 }
 
+/// Drains a pty reader until EOF, forwarding output to the UI while the
+/// pane is open. Once `closed` is set the bytes are dropped: a closed pane
+/// keeps reading so `ClosePseudoConsole` cannot block on a full output
+/// pipe, but its output no longer reaches the window. Returns whether the
+/// pipe ended while the pane was still open (so the UI hears about the
+/// exit); a `forward` that returns false stops the reader as well.
+fn pump_output(
+    reader: &mut dyn Read,
+    closed: &AtomicBool,
+    mut forward: impl FnMut(&[u8]) -> bool,
+) -> bool {
+    let mut buffer = [0u8; 8192];
+    loop {
+        match reader.read(&mut buffer) {
+            Ok(0) | Err(_) => break,
+            Ok(count) => {
+                if closed.load(Ordering::Relaxed) {
+                    continue;
+                }
+                if !forward(&buffer[..count]) {
+                    return false;
+                }
+            }
+        }
+    }
+    !closed.load(Ordering::Relaxed)
+}
+
 /// One terminal surface: its VT state and the child it drives.
 struct Surface {
     session: Session,
     /// The pane's pty while it runs the shell or an extension surface.
     pty: Option<Box<dyn Pty>>,
+    /// Set when the pane closes: the pty reader keeps draining its pipe
+    /// but stops forwarding output to the window.
+    closed: Arc<AtomicBool>,
     exited: bool,
     /// The last OSC 9;4 report of this pane.
     progress: Option<(ProgressState, Option<u8>)>,
@@ -424,6 +456,65 @@ struct Surface {
     linked: Option<PaneId>,
     /// The last finished command: `(command, exit, duration_ms)`.
     last_command: Option<(String, i32, u64)>,
+}
+
+/// Hands the teardown of closed panes to a background thread: dropping a
+/// ConPTY blocks until its console session and process tree are gone, and
+/// waiting for an agent process blocks until it exits, so neither may hold
+/// up the UI thread while a tab closes.
+struct Reaper {
+    jobs: mpsc::Sender<ReapJob>,
+}
+
+/// One piece of process teardown for the [`Reaper`] thread.
+enum ReapJob {
+    /// Kill the pty's process tree and drop it (`ClosePseudoConsole` blocks).
+    Pty(Box<dyn Pty>),
+    /// Kill the agent process and wait for it to exit.
+    Agent(std::process::Child),
+    /// Tell the sender that every job queued before this one has finished.
+    Drain(mpsc::Sender<()>),
+}
+
+impl Reaper {
+    fn new() -> Reaper {
+        let (jobs, inbox) = mpsc::channel::<ReapJob>();
+        std::thread::spawn(move || {
+            for job in inbox {
+                match job {
+                    ReapJob::Pty(mut pty) => {
+                        let _ = pty.kill();
+                        drop(pty);
+                    }
+                    ReapJob::Agent(mut child) => {
+                        let _ = child.kill();
+                        let _ = child.wait();
+                    }
+                    ReapJob::Drain(done) => {
+                        let _ = done.send(());
+                    }
+                }
+            }
+        });
+        Reaper { jobs }
+    }
+
+    fn pty(&self, pty: Box<dyn Pty>) {
+        let _ = self.jobs.send(ReapJob::Pty(pty));
+    }
+
+    fn agent(&self, child: std::process::Child) {
+        let _ = self.jobs.send(ReapJob::Agent(child));
+    }
+
+    /// Wait until every job queued so far has finished, so no child
+    /// outlives the window.
+    fn drain(&self) {
+        let (done, wait) = mpsc::channel();
+        if self.jobs.send(ReapJob::Drain(done)).is_ok() {
+            let _ = wait.recv();
+        }
+    }
 }
 
 /// Agent-mode state of one pane: the agent process owns the pane's bridge
@@ -558,6 +649,8 @@ struct State {
     ui: Ui,
     workspace: Workspace,
     surfaces: HashMap<PaneId, Surface>,
+    /// Background teardown of closed panes' processes.
+    reaper: Reaper,
     /// The window and taskbar icons; the window uses them for its lifetime.
     _icons: (Option<HICON>, Option<HICON>),
     /// Where the panes are drawn, from the last layout pass.
@@ -602,6 +695,10 @@ struct State {
     /// of a modal dialog.
     #[cfg(test)]
     agent_errors: Vec<String>,
+    /// Answer the close confirmation dialog gives in tests; `None` shows
+    /// the real dialog.
+    #[cfg(test)]
+    confirm_close_answer: Option<bool>,
     /// Why the last pane failed to start, when one did.
     launch_error: Option<String>,
     /// The last focused pane announced to extensions.
@@ -835,6 +932,7 @@ impl State {
             ui,
             workspace,
             surfaces: HashMap::new(),
+            reaper: Reaper::new(),
             _icons: icons,
             pane_rects: Vec::new(),
             header_layout,
@@ -859,6 +957,8 @@ impl State {
             agent_connect_timeout: None,
             #[cfg(test)]
             agent_errors: Vec::new(),
+            #[cfg(test)]
+            confirm_close_answer: None,
             launch_error: None,
             last_focus: None,
             mods: ModifiersState::empty(),
@@ -2227,14 +2327,28 @@ impl State {
     }
 
     fn confirm_close(&self, pane: PaneId) -> bool {
-        if !self.config.confirm_close_surface {
-            return true;
-        }
-        let running = self
+        let live = self
             .surfaces
             .get(&pane)
             .is_some_and(|surface| !surface.exited);
-        !running || dialog::confirm_close(self.hwnd, &self.config.theme)
+        self.confirm_close_live(live)
+    }
+
+    /// Ask before closing a live surface or a window with one: the setting
+    /// can turn the question off.
+    fn confirm_close_live(&self, live: bool) -> bool {
+        if !self.config.confirm_close_surface {
+            return true;
+        }
+        !live || self.confirm_close_dialog()
+    }
+
+    fn confirm_close_dialog(&self) -> bool {
+        #[cfg(test)]
+        if let Some(answer) = self.confirm_close_answer {
+            return answer;
+        }
+        dialog::confirm_close(self.hwnd, &self.config.theme)
     }
 
     fn close_pane(&mut self, pane: PaneId) {
@@ -2267,10 +2381,7 @@ impl State {
                     .get(pane)
                     .is_some_and(|surface| !surface.exited)
             });
-        if self.config.confirm_close_surface
-            && live
-            && !dialog::confirm_close(self.hwnd, &self.config.theme)
-        {
+        if !self.confirm_close_live(live) {
             return;
         }
         let panes = self.workspace.close_tab(index);
@@ -2295,8 +2406,12 @@ impl State {
         self.kinds.remove(&pane);
         self.pending_links.remove(&pane);
         if let Some(mut surface) = self.surfaces.remove(&pane) {
-            if let Some(pty) = surface.pty.as_mut() {
-                let _ = pty.kill();
+            // The session stays on the UI thread and closes the input side
+            // here; the pty's process tree is torn down in the background,
+            // since dropping a ConPTY blocks until the console is gone.
+            surface.closed.store(true, Ordering::Relaxed);
+            if let Some(pty) = surface.pty.take() {
+                self.reaper.pty(pty);
             }
         }
     }
@@ -2541,9 +2656,10 @@ impl State {
         let Some(agent) = self.agent_panes.remove(&pane) else {
             return;
         };
-        if let Some(mut agent) = self.agent_children.remove(&pane) {
-            let _ = agent.child.kill();
-            let _ = agent.child.wait();
+        if let Some(agent) = self.agent_children.remove(&pane) {
+            // Kill and reap the agent off the UI thread: waiting for it
+            // must not hold up leaving agent mode or closing the pane.
+            self.reaper.agent(agent.child);
         }
         if let Some(entry) = self.bridges.remove(&agent.bridge_pane) {
             entry.close();
@@ -3119,15 +3235,17 @@ impl State {
 
     fn shutdown(&mut self) {
         self.save_state();
-        for (_, mut agent) in self.agent_children.drain() {
-            let _ = agent.child.kill();
-            let _ = agent.child.wait();
+        for (_, agent) in self.agent_children.drain() {
+            self.reaper.agent(agent.child);
         }
         for (_, mut surface) in self.surfaces.drain() {
-            if let Some(pty) = surface.pty.as_mut() {
-                let _ = pty.kill();
+            surface.closed.store(true, Ordering::Relaxed);
+            if let Some(pty) = surface.pty.take() {
+                self.reaper.pty(pty);
             }
         }
+        // Wait for the background teardown so no child outlives the window.
+        self.reaper.drain();
     }
 
     fn save_state(&self) {
@@ -3234,33 +3352,32 @@ impl State {
             },
         )?;
 
+        let closed = Arc::new(AtomicBool::new(false));
+        let reader_closed = Arc::clone(&closed);
         let mut reader = pty.try_clone_reader()?;
         let proxy = self.proxy.clone();
         std::thread::spawn(move || {
-            let mut buffer = [0u8; 8192];
-            loop {
-                match reader.read(&mut buffer) {
-                    Ok(0) | Err(_) => break,
-                    Ok(count) => {
-                        if proxy
-                            .send_event(UserEvent::Output(pane, buffer[..count].to_vec()))
-                            .is_err()
-                        {
-                            return;
-                        }
-                    }
-                }
+            let exited = {
+                let send = |bytes: &[u8]| {
+                    proxy
+                        .send_event(UserEvent::Output(pane, bytes.to_vec()))
+                        .is_ok()
+                };
+                pump_output(&mut *reader, &reader_closed, send)
+            };
+            if exited {
+                let _ = proxy.send_event(UserEvent::Exited(pane));
             }
-            let _ = proxy.send_event(UserEvent::Exited(pane));
         });
 
         let linked = self.pending_links.remove(&pane);
         let kind = self.kinds.get(&pane).cloned().unwrap_or(SurfaceRef::Shell);
-        self.surfaces.insert(
+        let replaced = self.surfaces.insert(
             pane,
             Surface {
                 session,
                 pty: Some(pty),
+                closed,
                 exited: false,
                 progress: None,
                 images: 0,
@@ -3269,6 +3386,14 @@ impl State {
                 last_command: None,
             },
         );
+        if let Some(mut old) = replaced {
+            // A respawned pane replaces an exited surface; its pty is torn
+            // down in the background like any closed one.
+            old.closed.store(true, Ordering::Relaxed);
+            if let Some(pty) = old.pty.take() {
+                self.reaper.pty(pty);
+            }
+        }
         if let Some((endpoint, manifest, surface)) = pending_bridge {
             let proxy = self.proxy.clone();
             let on_request = move |request: bridge::BridgeRequest, reply: mpsc::Sender<Value>| {
@@ -3706,11 +3831,8 @@ impl State {
 
     /// Ask before closing the window while a child is still running.
     fn request_close(&self) -> bool {
-        if !self.config.confirm_close_surface {
-            return true;
-        }
         let live = self.surfaces.values().any(|surface| !surface.exited);
-        !live || dialog::confirm_close(self.hwnd, &self.config.theme)
+        self.confirm_close_live(live)
     }
 
     fn drag_header(&mut self) {
@@ -4926,6 +5048,59 @@ fn monitor_work_area(left: i32, top: i32, right: i32, bottom: i32) -> Option<Wor
     }
 }
 
+/// A pty whose teardown blocks until the test releases it (bounded at
+/// five seconds so a test that waits on the UI thread fails instead of
+/// hanging forever).
+#[cfg(test)]
+struct BlockingPty {
+    kill: Arc<AtomicBool>,
+    started: mpsc::Sender<()>,
+    finished: Arc<AtomicBool>,
+    release: Arc<(std::sync::Mutex<bool>, std::sync::Condvar)>,
+}
+
+#[cfg(test)]
+impl Pty for BlockingPty {
+    fn try_clone_reader(&self) -> std::io::Result<Box<dyn Read + Send>> {
+        Err(std::io::Error::other("not used"))
+    }
+
+    fn take_writer(&mut self) -> std::io::Result<Box<dyn std::io::Write + Send>> {
+        Err(std::io::Error::other("not used"))
+    }
+
+    fn resize(&self, _size: PtySize) -> std::io::Result<()> {
+        Ok(())
+    }
+
+    fn try_wait(&mut self) -> std::io::Result<Option<i32>> {
+        Ok(None)
+    }
+
+    fn kill(&mut self) -> std::io::Result<()> {
+        self.kill.store(true, Ordering::SeqCst);
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+impl Drop for BlockingPty {
+    fn drop(&mut self) {
+        let _ = self.started.send(());
+        let (lock, cv) = &*self.release;
+        let mut released = lock.lock().unwrap();
+        let until = Instant::now() + Duration::from_secs(5);
+        while !*released {
+            let now = Instant::now();
+            if now >= until {
+                break;
+            }
+            released = cv.wait_timeout(released, until - now).unwrap().0;
+        }
+        self.finished.store(true, Ordering::SeqCst);
+    }
+}
+
 #[cfg(all(test, windows))]
 mod agent_tests {
     use super::*;
@@ -4958,6 +5133,33 @@ mod agent_tests {
             text: ch.to_string(),
             unshifted: (!ch.is_control()).then_some(ch),
         }
+    }
+
+    /// Replace a pane's input sink with a capture buffer: keys routed to
+    /// the pane land there instead of the pty.
+    fn capture_writer(
+        state: &mut State,
+        pane: PaneId,
+    ) -> std::sync::Arc<std::sync::Mutex<Vec<u8>>> {
+        struct Capture(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+        impl std::io::Write for Capture {
+            fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+                self.0.lock().unwrap().extend_from_slice(buf);
+                Ok(buf.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        let sink = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        state
+            .surfaces
+            .get_mut(&pane)
+            .unwrap()
+            .session
+            .attach_writer(Box::new(Capture(std::sync::Arc::clone(&sink))))
+            .unwrap();
+        sink
     }
 
     fn panic_message(payload: Box<dyn std::any::Any + Send>) -> String {
@@ -5764,6 +5966,171 @@ mod agent_tests {
                 check.map_err(panic_message)
             }
 
+            /// Closing a tab removes it and leaves the window responsive
+            /// while the closed panes' processes are torn down: cancelling
+            /// the confirmation closes nothing, a pty whose teardown blocks
+            /// does not hold up the UI, the remaining pane takes input, and
+            /// shutdown waits for the teardown so no child outlives the
+            /// window.
+            fn close_tab_teardown(&self, event_loop: &ActiveEventLoop) -> Result<(), String> {
+                struct TempDir(std::path::PathBuf);
+                impl Drop for TempDir {
+                    fn drop(&mut self) {
+                        let _ = std::fs::remove_dir_all(&self.0);
+                    }
+                }
+                let dir = TempDir(
+                    std::env::temp_dir().join(format!("tking-close-{}", std::process::id())),
+                );
+                std::fs::create_dir_all(&dir.0).unwrap();
+                let config_file = dir.0.join("config");
+                std::fs::write(&config_file, "").unwrap();
+                let check = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    let cli = isolated_cli(&config_file, None);
+                    let mut state =
+                        State::new(event_loop, self.proxy.clone(), cli, Role::Main).unwrap();
+                    assert!(state.config.confirm_close_surface);
+                    // A second tab runs a real ConPTY shell; queue a command
+                    // so the shell has work in flight while it closes.
+                    state.new_tab();
+                    assert_eq!(state.workspace.tab_count(), 2);
+                    let closing = state.workspace.focused_pane();
+                    assert!(state.surfaces.contains_key(&closing));
+                    let first = state.workspace.tabs()[0].layout.panes()[0];
+                    state.ime_commit("1..200 | % { 'x' * 30 }\r");
+                    // Cancelling the confirmation closes nothing.
+                    state.confirm_close_answer = Some(false);
+                    state.close_tab(1);
+                    assert_eq!(
+                        state.workspace.tab_count(),
+                        2,
+                        "a cancelled close keeps the tab"
+                    );
+                    assert!(state.surfaces.contains_key(&closing), "the pane stays");
+                    // Confirming removes the tab; the remaining pane takes
+                    // input.
+                    state.confirm_close_answer = Some(true);
+                    let begin = Instant::now();
+                    state.close_tab(1);
+                    let elapsed = begin.elapsed();
+                    assert_eq!(state.workspace.tab_count(), 1, "the tab is gone");
+                    assert!(!state.surfaces.contains_key(&closing), "the pane is gone");
+                    assert!(state.surfaces.contains_key(&first), "the other pane stays");
+                    assert!(
+                        elapsed < Duration::from_millis(500),
+                        "closing the real shell returned in {elapsed:?}"
+                    );
+                    let sink = capture_writer(&mut state, first);
+                    assert!(state.route_key(key(tking_core::GhosttyKey::E, 'e')));
+                    assert!(
+                        !sink.lock().unwrap().is_empty(),
+                        "the remaining pane takes input"
+                    );
+                    // A pane whose pty teardown blocks: closing its tab
+                    // returns at once and the UI keeps taking input while
+                    // the teardown is still stuck.
+                    state.new_tab();
+                    let slow_pane = state.workspace.focused_pane();
+                    assert_eq!(state.workspace.tab_count(), 2);
+                    let (started, drop_started) = mpsc::channel();
+                    let finished = Arc::new(AtomicBool::new(false));
+                    let release =
+                        Arc::new((std::sync::Mutex::new(false), std::sync::Condvar::new()));
+                    let killed = Arc::new(AtomicBool::new(false));
+                    let real = state
+                        .surfaces
+                        .get_mut(&slow_pane)
+                        .unwrap()
+                        .pty
+                        .replace(Box::new(BlockingPty {
+                            kill: Arc::clone(&killed),
+                            started,
+                            finished: Arc::clone(&finished),
+                            release: Arc::clone(&release),
+                        }))
+                        .expect("the pane has a pty");
+                    state.reaper.pty(real);
+                    let begin = Instant::now();
+                    state.close_tab(1);
+                    let elapsed = begin.elapsed();
+                    assert!(
+                        !state.surfaces.contains_key(&slow_pane),
+                        "the slow pane is gone"
+                    );
+                    assert!(
+                        elapsed < Duration::from_millis(500),
+                        "closing waited for the teardown: {elapsed:?}"
+                    );
+                    drop_started
+                        .recv_timeout(Duration::from_secs(5))
+                        .expect("the reaper started the slow teardown");
+                    assert!(killed.load(Ordering::SeqCst), "the pty was killed");
+                    assert!(
+                        !finished.load(Ordering::SeqCst),
+                        "the teardown is still blocked"
+                    );
+                    // Input still reaches the remaining pane while blocked.
+                    sink.lock().unwrap().clear();
+                    assert!(state.route_key(key(tking_core::GhosttyKey::F, 'f')));
+                    assert!(
+                        !sink.lock().unwrap().is_empty(),
+                        "input reaches the remaining pane while the teardown blocks"
+                    );
+                    assert!(!finished.load(Ordering::SeqCst), "still blocked");
+                    // Releasing the teardown lets the reaper finish it.
+                    let (lock, cv) = &*release;
+                    *lock.lock().unwrap() = true;
+                    cv.notify_all();
+                    state.reaper.drain();
+                    assert!(finished.load(Ordering::SeqCst), "the teardown finished");
+                    // Shutdown waits for the teardown: no child outlives the
+                    // window.
+                    let (started, drop_started) = mpsc::channel();
+                    let finished = Arc::new(AtomicBool::new(false));
+                    let release =
+                        Arc::new((std::sync::Mutex::new(false), std::sync::Condvar::new()));
+                    let killed = Arc::new(AtomicBool::new(false));
+                    let remaining = state.workspace.focused_pane();
+                    let real = state
+                        .surfaces
+                        .get_mut(&remaining)
+                        .unwrap()
+                        .pty
+                        .replace(Box::new(BlockingPty {
+                            kill: Arc::clone(&killed),
+                            started,
+                            finished: Arc::clone(&finished),
+                            release: Arc::clone(&release),
+                        }))
+                        .expect("the pane has a pty");
+                    state.reaper.pty(real);
+                    let releaser = Arc::clone(&release);
+                    std::thread::spawn(move || {
+                        // Release only once the teardown is inside Drop, so an
+                        // early return from shutdown is caught.
+                        if drop_started.recv_timeout(Duration::from_secs(5)).is_ok() {
+                            std::thread::sleep(Duration::from_millis(200));
+                        }
+                        let (lock, cv) = &*releaser;
+                        *lock.lock().unwrap() = true;
+                        cv.notify_all();
+                    });
+                    let begin = Instant::now();
+                    state.shutdown();
+                    assert!(killed.load(Ordering::SeqCst), "shutdown killed the pty");
+                    assert!(
+                        finished.load(Ordering::SeqCst),
+                        "shutdown waited for the teardown"
+                    );
+                    assert!(
+                        begin.elapsed() >= Duration::from_millis(150),
+                        "shutdown returned before the teardown finished"
+                    );
+                    assert!(state.surfaces.is_empty(), "no surface is left");
+                }));
+                check.map_err(panic_message)
+            }
+
             /// Start the real `agent.exe --agent-mode` installed in the
             /// profile on the focused pane's bridge.
             fn start_live(&mut self, event_loop: &ActiveEventLoop) -> Result<(), String> {
@@ -5893,6 +6260,10 @@ mod agent_tests {
                     return;
                 }
                 if let Err(message) = self.agent_readiness(event_loop) {
+                    self.finish(event_loop, Err(message));
+                    return;
+                }
+                if let Err(message) = self.close_tab_teardown(event_loop) {
                     self.finish(event_loop, Err(message));
                     return;
                 }
@@ -6284,5 +6655,173 @@ mod tests {
             scrollbar_hit_at(true, true, rect, bar, 1.0, x, track_y),
             None
         );
+    }
+
+    /// A pty reader over fixed chunks; the empty read at the end is EOF.
+    struct ChunkReader {
+        chunks: std::collections::VecDeque<Vec<u8>>,
+    }
+
+    impl ChunkReader {
+        fn new(chunks: &[&[u8]]) -> Self {
+            ChunkReader {
+                chunks: chunks.iter().map(|chunk| chunk.to_vec()).collect(),
+            }
+        }
+    }
+
+    impl std::io::Read for ChunkReader {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            let Some(chunk) = self.chunks.pop_front() else {
+                return Ok(0);
+            };
+            let count = chunk.len().min(buf.len());
+            buf[..count].copy_from_slice(&chunk[..count]);
+            if count < chunk.len() {
+                self.chunks.push_front(chunk[count..].to_vec());
+            }
+            Ok(count)
+        }
+    }
+
+    #[test]
+    fn a_closed_pane_drains_its_pty_without_forwarding_output() {
+        // An open pane forwards every chunk and reports the exit at EOF.
+        let closed = AtomicBool::new(false);
+        let mut reader = ChunkReader::new(&[b"hello ", b"world"]);
+        let mut forwarded = Vec::new();
+        let exited = pump_output(&mut reader, &closed, |bytes| {
+            forwarded.extend_from_slice(bytes);
+            true
+        });
+        assert!(exited, "an open pane reports the exit");
+        assert_eq!(forwarded, b"hello world");
+        assert!(reader.chunks.is_empty(), "drained to EOF");
+
+        // A closed pane keeps reading to EOF but drops the bytes.
+        let closed = AtomicBool::new(true);
+        let mut reader = ChunkReader::new(&[b"late ", b"output"]);
+        let mut forwarded = Vec::new();
+        let exited = pump_output(&mut reader, &closed, |bytes| {
+            forwarded.extend_from_slice(bytes);
+            true
+        });
+        assert!(!exited, "a closed pane reports no exit");
+        assert!(forwarded.is_empty(), "no output reaches the UI");
+        assert!(reader.chunks.is_empty(), "the pipe is drained to EOF");
+
+        // A pane closed mid-stream stops forwarding at once, drains the
+        // rest and reports no exit.
+        let closed = AtomicBool::new(false);
+        let mut reader = ChunkReader::new(&[b"before", b"after"]);
+        let mut forwarded = Vec::new();
+        let exited = pump_output(&mut reader, &closed, |bytes| {
+            forwarded.extend_from_slice(bytes);
+            closed.store(true, Ordering::Relaxed);
+            true
+        });
+        assert!(!exited, "a pane closed mid-stream reports no exit");
+        assert_eq!(
+            forwarded, b"before",
+            "only the open-pane chunk is forwarded"
+        );
+        assert!(reader.chunks.is_empty(), "the rest is drained to EOF");
+
+        // A forward that fails stops the reader at once.
+        let closed = AtomicBool::new(false);
+        let mut reader = ChunkReader::new(&[b"one", b"two"]);
+        let exited = pump_output(&mut reader, &closed, |_| false);
+        assert!(!exited, "a dead UI gets no exit either");
+        assert_eq!(reader.chunks.len(), 1, "the reader stopped after one chunk");
+    }
+
+    /// A pty whose teardown blocks until the test releases it.
+    #[test]
+    fn a_blocked_pty_teardown_does_not_hold_up_the_reaper_caller() {
+        let reaper = Reaper::new();
+        let (started, drop_started) = mpsc::channel();
+        let finished = Arc::new(AtomicBool::new(false));
+        let release = Arc::new((std::sync::Mutex::new(false), std::sync::Condvar::new()));
+        let killed = Arc::new(AtomicBool::new(false));
+        let begin = Instant::now();
+        reaper.pty(Box::new(BlockingPty {
+            kill: Arc::clone(&killed),
+            started,
+            finished: Arc::clone(&finished),
+            release: Arc::clone(&release),
+        }));
+        assert!(
+            begin.elapsed() < Duration::from_millis(100),
+            "handing a pty to the reaper returns at once"
+        );
+        drop_started
+            .recv_timeout(Duration::from_secs(5))
+            .expect("the reaper started the teardown");
+        assert!(killed.load(Ordering::SeqCst), "the pty is killed first");
+        assert!(
+            !finished.load(Ordering::SeqCst),
+            "the teardown still blocks"
+        );
+        // Work on the caller's thread goes on while the teardown is stuck.
+        let mut forwarded = Vec::new();
+        let mut reader = ChunkReader::new(&[b"still typing"]);
+        let closed = AtomicBool::new(false);
+        assert!(pump_output(&mut reader, &closed, |bytes| {
+            forwarded.extend_from_slice(bytes);
+            true
+        }));
+        assert_eq!(forwarded, b"still typing");
+        assert!(!finished.load(Ordering::SeqCst), "still blocked");
+        // Releasing the teardown lets drain() wait for it to finish.
+        let (lock, cv) = &*release;
+        *lock.lock().unwrap() = true;
+        cv.notify_all();
+        reaper.drain();
+        assert!(
+            finished.load(Ordering::SeqCst),
+            "drain waited for the teardown"
+        );
+    }
+
+    /// Whether `pid` has exited: `OpenProcess` fails for a gone process, and
+    /// a live handle answers the wait at once.
+    fn process_exited(pid: u32) -> bool {
+        use windows::Win32::Foundation::{CloseHandle, WAIT_OBJECT_0};
+        use windows::Win32::System::Threading::{
+            OpenProcess, PROCESS_SYNCHRONIZE, WaitForSingleObject,
+        };
+        // SAFETY: the handle is closed before returning.
+        unsafe {
+            match OpenProcess(PROCESS_SYNCHRONIZE, false, pid) {
+                Ok(handle) => {
+                    let status = WaitForSingleObject(handle, 0);
+                    let _ = CloseHandle(handle);
+                    status == WAIT_OBJECT_0
+                }
+                Err(_) => true,
+            }
+        }
+    }
+
+    #[test]
+    fn the_reaper_kills_and_reaps_an_agent_process() {
+        let reaper = Reaper::new();
+        let child = std::process::Command::new("ping")
+            .args(["-n", "30", "127.0.0.1"])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .expect("ping starts");
+        let pid = child.id();
+        assert!(!process_exited(pid), "the agent runs before the reap");
+        reaper.agent(child);
+        let begin = Instant::now();
+        reaper.drain();
+        assert!(
+            begin.elapsed() < Duration::from_secs(5),
+            "the reap did not wait out the 30 s ping"
+        );
+        assert!(process_exited(pid), "the agent process is gone after drain");
     }
 }
