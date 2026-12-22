@@ -27,6 +27,17 @@ the repository are the source of truth.
 - Update `docs/ROADMAP.md` if a milestone moved, then **commit and push**
   immediately — no confirmation needed.
 
+## Documentation structure
+
+- Keep `docs/state.md` as the session handoff for the goal, current status,
+  next step, and live pitfalls. Preserve working context when updating it.
+- Keep milestone status in `docs/ROADMAP.md`, implementation reference in
+  `docs/architecture.md`, and run evidence and completed work in
+  `docs/history.md`. Preserve the evidence that explains past milestones.
+- Keep implementation plans in `docs/plans/` and decisions in
+  `docs/decisions/` in the repository that owns them. Link to the owning
+  repository for plans maintained elsewhere.
+
 ## Work cycle
 
 - Research first (`research`, `codebase-research`, `compare-options`), then

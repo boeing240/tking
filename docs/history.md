@@ -3058,3 +3058,8 @@ WITH COMMENTS (WATCH, блокеров нет; закрыто: реальные 
 (`F` для `а`, `A` для `ф`), fixture Space заменён на `a`, точные
 последовательности в истории; открыто: физическая клавиатура не проверена,
 agent-mode wire не несёт `consumed_mods` — отдельный пункт).
+
+Documentation reconciliation (2026-12-22): checked the current Agent 0.11.1
+catalog entry against the M17-M19 release milestones. The 0.14.0 review plan
+remains the active handoff at item 7. Earlier plans `agent-0.8.md` and
+`module-split.md` are in [tking-agent/docs/plans](https://github.com/boeing240/tking-agent/tree/6fe5191ffa9dac47d8e3eb33053ded3392f02da4/docs/plans).

@@ -9,9 +9,9 @@
 
 ## Now
 
-- `docs/plans/agent-mode.md`: **1.1–1.5, 2.1–2.9 done** (tking `v0.14.0`,
+- [Agent mode](plans/agent-mode.md): **1.1–1.5, 2.1–2.9 done** (tking `v0.14.0`,
   agent `v0.11.0`/`v0.11.1`, каталог 0.11.1).
-- `docs/plans/review-0.14.md`: п. 1–6 done (скрытый ввод, паника первой
+- [0.14.0 review](plans/review-0.14.md): п. 1–6 done (скрытый ввод, паника первой
   панели, агент до подключения, автоперезагрузка, полоса прокрутки,
   запятая в omo). Далее п. 7 (пауза при закрытии вкладки).
 - Не коммитить: `tking-agent/docs_alias/`, `tking/.tmp-agent/`,
