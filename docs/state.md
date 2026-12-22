@@ -1,7 +1,7 @@
 # State
 
 > Current position; evidence `docs/history.md`. Keep under 10 KB.
-> Last updated: 2026-12-22 (копирование/вставка, 0.14.2)
+> Last updated: 2026-12-22 (план регресса, 0.14.2)
 
 ## Goal
 
@@ -9,16 +9,12 @@
 
 ## Now
 
-- [Agent mode](plans/agent-mode.md): **1.1–1.5, 2.1–2.9 done** (tking `v0.14.0`,
-  agent `v0.11.0`/`v0.11.1`, каталог 0.11.1).
-- [0.14.0 review](plans/review-0.14.md): п. 1–7 done, выпущено в `v0.14.1`
-  (2026-12-22). Открыты «Спорные решения» плана.
-- Копирование/вставка в omo ([ADR 0028](decisions/0028-copy-paste-selection.md)):
-  `Ctrl+C` копирует выделение, без него — `^C` в программу; текст
-  фиксируется при завершении выделения; `Ctrl+V` без текста молчит.
-  Выпущено в `v0.14.2`.
-- Не коммитить: `tking-agent/docs_alias/`, `tking/.tmp-agent/`,
-  `tking/.omo/`.
+- [Agent mode](plans/agent-mode.md) 1.1–1.5, 2.1–2.9 done (tking 0.14.0, agent/каталог 0.11.1).
+- [Ревью 0.14.0](plans/review-0.14.md) 1–7 в 0.14.1, спорные решения открыты.
+- [Копирование/вставка в omo](decisions/0028-copy-paste-selection.md) в 0.14.2.
+- [Windows-регресс](plans/integration-regression.md): после утверждения
+  вынести тесты системного буфера в явный прогон VM.
+- Не коммитить: `tking-agent/docs_alias/`, `tking/.tmp-agent/`, `tking/.omo/`.
 
 ## Pitfalls
 
@@ -156,17 +152,14 @@
 
 ### Process and verification
 
-- `cargo fmt --check && … ; echo DONE` hides failures; run checks separately.
-  `cargo test -p tking-app` needs `TKING_SHELL_INTEGRATION=` unset (this shell
-  runs in tking). No foreground window (`SendInput` error 5): post `WM_*`
-  messages; capture with `PrintWindow(hwnd, hdc, 2)`. Sizes via `powershell`.
-- CI (GNU+MinGW) can't run locally: first run is a push. Assets immutable per
-  tag. Public repo: anonymous; 404 = no release.
-- Оконные тесты — `-- --ignored agent_tests::` (один `EventLoop` на
-  процесс): `agent_spawn`/`agent_errors`/`confirm_close_answer` вместо
-  диалога; `Bridge` хранит `Endpoint`; `agent_connect_timeout` сокращает
-  ожидание hello; live-агенту нужны `APPDATA=%TEMP%\tking-agent-qa`
-  (agent 0.11.1), `TKING_AGENT_DEBUG` лог и `TKING_AGENT_KEY_OPENAI`
-  (любой); `BlockingPty` держит Drop до сигнала (таймаут 5 s). Пустой
-  workspace: `visible_rects` пуст, `apply_layout` выходит;
-  `State.launch_error` → `State::new` Err.
+- Проверки запускать отдельно. `cargo test -p tking-app` без
+  `TKING_SHELL_INTEGRATION`. Без foreground `SendInput` даёт 5,
+  сообщения — `WM_*`, снимок — `PrintWindow(hwnd, hdc, 2)`.
+- CI GNU+MinGW после push, ассеты тега immutable, 404 = релиза нет.
+- `-- --ignored agent_tests::` (один `EventLoop` на процесс).
+  Без диалогов: `agent_spawn`/`agent_errors`/`confirm_close_answer`.
+  `Bridge` хранит `Endpoint`, `agent_connect_timeout` сокращает hello.
+  Для live agent 0.11.1: `APPDATA=%TEMP%\tking-agent-qa`, лог
+  `TKING_AGENT_DEBUG`, любой `TKING_AGENT_KEY_OPENAI`. `BlockingPty` ждёт
+  сигнал в Drop до 5 s. Пустой workspace: `visible_rects` пуст,
+  `apply_layout` выходит. `launch_error` → `State::new` Err.
