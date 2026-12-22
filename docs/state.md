@@ -1,7 +1,7 @@
 # State
 
 > Current position; evidence `docs/history.md`. Keep under 10 KB.
-> Last updated: 2026-12-22 (VM-набор тестов буфера)
+> Last updated: 2026-12-22 (локальный CLIP-01)
 
 ## Goal
 
@@ -13,7 +13,9 @@
 - [Ревью 0.14.0](plans/review-0.14.md) 1–7 в 0.14.1, спорные решения открыты.
 - [Копирование/вставка в omo](decisions/0028-copy-paste-selection.md) в 0.14.2.
 - [Windows-регресс](plans/integration-regression.md): п. 1 сделан
-  (`tests/vm.rs`, feature `vm-tests`); дальше локальный CLIP-01 (п. 2).
+  (`tests/vm.rs`, feature `vm-tests`), п. 2 — локальный CLIP-01
+  (`app/headless.rs`, `cargo test -p tking-app --lib clip_01_local`);
+  дальше CLIP-02 и CLIP-03.
 - Не коммитить: `tking-agent/docs_alias/`, `tking/.tmp-agent/`, `tking/.omo/`.
 
 ## Pitfalls
@@ -135,20 +137,10 @@
 
 ### Agent
 
-- Agent-mode live QA — игнор-тест `agent_tests`; Agent TUI:
-  `Bun.spawn(agent.exe, { terminal })` (ConPTY) → `Session` + `resize()` →
-  `line_cells()`.
-- Pinned panel in DECSTBM `ESC[1;{h-B}r`, one `ESC[?2026h`…`l` diff frame,
-  `ESC[2K` per changed row; overlay/modal shrink scrolls the region up;
-  `resize()` repaints the tail from `transcript_styled`.
-- `tui` split (`tui/{theme,keys,text,panel,transcript,modal,input}.rs`);
-  `CellLayout` in `text.rs`; `agent` split
-  (`agent/{chat,compact,hooks,prompt,task,turn}.rs`). Enter sends, Tab accepts
-  completion.
-- tking-agent: task categories (preset `provider`/`profile`, `max_steps`
-  0 error/>32 clamp, `skills`), `partial_report` at the step limit, plan
-  chooser Accept/Edit/Cancel, resume by id or query, `/fork`; MCP/LSP follow
-  `nextCursor`, `lsp_rename` rolls back, `mcp`/`lsp` ask. See its state.md.
+- Agent-mode live QA — игнор-тест `agent_tests`. Agent TUI (pinned panel
+  в DECSTBM, `ESC[?2026h`…`l` diff frame, `tui/*`, `agent/*`) и
+  tking-agent (категории, plan chooser, resume/`/fork`, MCP/LSP) — см. его
+  `state.md` и `docs/history.md`.
 
 ### Process and verification
 
@@ -157,6 +149,12 @@
   `--features vm-tests --test vm` и `-- --ignored agent_tests::` — только
   на VM. Без foreground `SendInput` даёт 5, сообщения — `WM_*`, снимок —
   `PrintWindow(hwnd, hdc, 2)`.
+- Headless-тесты (`crates/app/src/app/headless.rs`): `State` с
+  `TestWindow`/`MemoryClipboard`/каналом событий и реальным ConPTY;
+  `WindowHost`/`Proxy`/`Option<SwapChain>` в `app.rs`. `CommandSpec.env`
+  заменяет окружение целиком — не передавать его PowerShell; PS 5.1
+  читает `.ps1` без BOM как ANSI, `[Text.Encoding]::UTF8` пишет BOM —
+  `UTF8Encoding($false)`.
 - CI GNU+MinGW после push, ассеты тега immutable, 404 = релиза нет.
 - `-- --ignored agent_tests::` (один `EventLoop` на процесс).
   Без диалогов: `agent_spawn`/`agent_errors`/`confirm_close_answer`.

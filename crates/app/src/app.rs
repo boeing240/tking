@@ -24,6 +24,7 @@ use tking_vt_sys::{PasteOutcome, Rgb, SearchStatus};
 use windows::Win32::UI::WindowsAndMessaging::HICON;
 use winit::application::ApplicationHandler;
 use winit::dpi::{PhysicalPosition, PhysicalSize};
+use winit::error::ExternalError;
 use winit::event::{ElementState, Ime, Modifiers, MouseButton, MouseScrollDelta, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
 use winit::keyboard::ModifiersState;
@@ -641,11 +642,118 @@ struct QuickPlacement {
     height: u32,
 }
 
+/// The window operations `State` needs, so local tests can run the real
+/// handlers on a headless host.
+trait WindowHost {
+    fn id(&self) -> WindowId;
+    fn inner_size(&self) -> PhysicalSize<u32>;
+    fn request_redraw(&self);
+    fn set_title(&self, title: &str);
+    fn set_visible(&self, visible: bool);
+    fn is_visible(&self) -> Option<bool>;
+    fn is_minimized(&self) -> Option<bool>;
+    fn is_maximized(&self) -> bool;
+    fn set_minimized(&self, minimized: bool);
+    fn set_maximized(&self, maximized: bool);
+    fn focus_window(&self);
+    fn set_cursor(&self, icon: CursorIcon);
+    fn set_outer_position(&self, position: PhysicalPosition<i32>);
+    fn request_inner_size(&self, size: PhysicalSize<u32>) -> Option<PhysicalSize<u32>>;
+    fn drag_window(&self) -> Result<(), ExternalError>;
+    fn drag_resize_window(&self, direction: ResizeDirection) -> Result<(), ExternalError>;
+}
+
+impl WindowHost for Window {
+    fn id(&self) -> WindowId {
+        Window::id(self)
+    }
+
+    fn inner_size(&self) -> PhysicalSize<u32> {
+        Window::inner_size(self)
+    }
+
+    fn request_redraw(&self) {
+        Window::request_redraw(self);
+    }
+
+    fn set_title(&self, title: &str) {
+        Window::set_title(self, title);
+    }
+
+    fn set_visible(&self, visible: bool) {
+        Window::set_visible(self, visible);
+    }
+
+    fn is_visible(&self) -> Option<bool> {
+        Window::is_visible(self)
+    }
+
+    fn is_minimized(&self) -> Option<bool> {
+        Window::is_minimized(self)
+    }
+
+    fn is_maximized(&self) -> bool {
+        Window::is_maximized(self)
+    }
+
+    fn set_minimized(&self, minimized: bool) {
+        Window::set_minimized(self, minimized);
+    }
+
+    fn set_maximized(&self, maximized: bool) {
+        Window::set_maximized(self, maximized);
+    }
+
+    fn focus_window(&self) {
+        Window::focus_window(self);
+    }
+
+    fn set_cursor(&self, icon: CursorIcon) {
+        Window::set_cursor(self, icon);
+    }
+
+    fn set_outer_position(&self, position: PhysicalPosition<i32>) {
+        Window::set_outer_position(self, position);
+    }
+
+    fn request_inner_size(&self, size: PhysicalSize<u32>) -> Option<PhysicalSize<u32>> {
+        Window::request_inner_size(self, size)
+    }
+
+    fn drag_window(&self) -> Result<(), ExternalError> {
+        Window::drag_window(self)
+    }
+
+    fn drag_resize_window(&self, direction: ResizeDirection) -> Result<(), ExternalError> {
+        Window::drag_resize_window(self, direction)
+    }
+}
+
+/// Where background threads send their events: the winit loop, or the
+/// channel of a headless test.
+#[derive(Clone)]
+enum Proxy {
+    Event(EventLoopProxy<UserEvent>),
+    #[cfg(test)]
+    Channel(mpsc::Sender<UserEvent>),
+}
+
+impl Proxy {
+    /// Sends an event; `false` when the receiving end is gone.
+    fn send_event(&self, event: UserEvent) -> bool {
+        match self {
+            Proxy::Event(proxy) => proxy.send_event(event).is_ok(),
+            #[cfg(test)]
+            Proxy::Channel(tx) => tx.send(event).is_ok(),
+        }
+    }
+}
+
 struct State {
-    proxy: EventLoopProxy<UserEvent>,
+    proxy: Proxy,
     role: Role,
-    window: Arc<Window>,
-    gpu: SwapChain,
+    window: Arc<dyn WindowHost>,
+    gpu: Option<SwapChain>,
     ui: Ui,
     workspace: Workspace,
     surfaces: HashMap<PaneId, Surface>,
@@ -754,6 +862,9 @@ struct State {
     restore_cwds: HashMap<PaneId, String>,
     /// The scrollbar thumb being dragged, when any.
     scroll_drag: Option<ScrollbarDrag>,
+    /// The clipboard the app copies to and pastes from; local tests hand in
+    /// one in memory instead of the system clipboard.
+    clipboard: Arc<dyn tking_core::Clipboard>,
 }
 
 impl State {
@@ -763,6 +874,7 @@ impl State {
         cli: Cli,
         role: Role,
     ) -> Result<State, Box<dyn Error>> {
+        let proxy = Proxy::Event(proxy);
         let quick = role == Role::Quick;
         let load = load_config_at(cli.config_file.as_deref(), &cli.overrides);
         let system_dark = crate::system_theme::is_dark();
@@ -800,23 +912,7 @@ impl State {
         let window = Arc::new(event_loop.create_window(attributes)?);
         window.set_ime_allowed(true);
         let scale = window.scale_factor() as f32;
-        let mut ui = Ui::new(UiConfig {
-            scale,
-            font_size: config.font_size,
-            padding: config.padding,
-            font_families: config.font_families.clone(),
-            font_family_bold: config.font_family_bold.clone(),
-            font_family_italic: config.font_family_italic.clone(),
-            font_family_bold_italic: config.font_family_bold_italic.clone(),
-            font_features: config.font_features.clone(),
-            selection_background: Some(config.theme.selection_background),
-            selection_foreground: Some(config.theme.selection_foreground),
-            background: config.theme.background,
-            foreground: config.theme.foreground,
-            background_opacity: config.background_opacity,
-            background_image_opacity: config.background_image_opacity,
-            ..Default::default()
-        })?;
+        let mut ui = Ui::new(ui_config(&config, scale))?;
         if quick {
             ui.set_header_height(0);
         }
@@ -924,11 +1020,12 @@ impl State {
                 workspace.set_floating(*pane, true);
             }
         }
+        let window: Arc<dyn WindowHost> = window;
         let mut state = State {
             proxy,
             role,
             window,
-            gpu,
+            gpu: Some(gpu),
             ui,
             workspace,
             surfaces: HashMap::new(),
@@ -992,6 +1089,7 @@ impl State {
             geometry,
             restore_cwds,
             scroll_drag: None,
+            clipboard: Arc::new(SystemClipboard),
         };
         state.reload_extensions();
         state.apply_layout();
@@ -1419,10 +1517,11 @@ impl State {
                 write: new.clipboard_write,
                 read: new.clipboard_read,
             };
+            let clipboard = Arc::clone(&self.clipboard);
             for surface in self.surfaces.values_mut() {
                 if let Err(err) = surface
                     .session
-                    .set_clipboard(Arc::new(SystemClipboard), policy)
+                    .set_clipboard(Arc::clone(&clipboard), policy)
                 {
                     eprintln!("tking: {err}");
                 }
@@ -1465,13 +1564,21 @@ impl State {
             let mods = input::modifiers(self.mods);
             if !event.repeat
                 && let Some(key) = input::pressed_code(&event).map(input::ghostty_key)
-                && let Some(action) = self.binding_for(key, mods)
-                && self.run_binding(action, key, mods)
+                && self.run_chord(key, mods)
             {
                 return;
             }
         }
         self.route_key(input::key_input(&event, self.mods));
+    }
+
+    /// Run the binding for `key` with `mods`, if any; `true` when the chord
+    /// was consumed instead of reaching the program.
+    fn run_chord(&mut self, key: GhosttyKey, mods: GhosttyMods) -> bool {
+        let Some(action) = self.binding_for(key, mods) else {
+            return false;
+        };
+        self.run_binding(action, key, mods)
     }
 
     /// Run a bound chord's action; `false` lets the chord go to the program.
@@ -3361,7 +3468,7 @@ impl State {
         let writer = pty.take_writer()?;
         session.attach_writer(writer)?;
         session.set_clipboard(
-            Arc::new(SystemClipboard),
+            Arc::clone(&self.clipboard),
             ClipboardPolicy {
                 write: self.config.clipboard_write,
                 read: self.config.clipboard_read,
@@ -3374,11 +3481,7 @@ impl State {
         let proxy = self.proxy.clone();
         std::thread::spawn(move || {
             let exited = {
-                let send = |bytes: &[u8]| {
-                    proxy
-                        .send_event(UserEvent::Output(pane, bytes.to_vec()))
-                        .is_ok()
-                };
+                let send = |bytes: &[u8]| proxy.send_event(UserEvent::Output(pane, bytes.to_vec()));
                 pump_output(&mut *reader, &reader_closed, send)
             };
             if exited {
@@ -3709,7 +3812,7 @@ impl State {
         // A clipboard without text (a screenshot, say) is not an error: omo
         // pastes images on its own `Alt+V` binding, and `Ctrl+V` with nothing
         // to paste does nothing instead of raising a modal dialog.
-        let Some(text) = clipboard::read_text().filter(|text| !text.is_empty()) else {
+        let Some(text) = self.clipboard.read_text().filter(|text| !text.is_empty()) else {
             return;
         };
         let pane = self.workspace.focused_pane();
@@ -3761,7 +3864,7 @@ impl State {
         };
         match surface.session.selection_text() {
             Ok(text) if !text.is_empty() => {
-                clipboard::write_text(&text);
+                self.clipboard.write_text(&text);
             }
             Ok(_) => {}
             Err(err) => eprintln!("tking: {err}"),
@@ -4242,7 +4345,9 @@ impl State {
         if self.config.background_blur && size.width > 0 && size.height > 0 {
             titlebar::set_blur(self.hwnd, true, size.width, size.height);
         }
-        if let Err(err) = self.gpu.resize(size.width, size.height) {
+        if let Some(gpu) = self.gpu.as_mut()
+            && let Err(err) = gpu.resize(size.width, size.height)
+        {
             eprintln!("tking: {err}");
         }
         self.apply_layout();
@@ -4374,23 +4479,25 @@ impl State {
         };
 
         let built = start.elapsed();
-        if let Err(err) = self.gpu.draw(&self.ui, &scene) {
-            eprintln!("tking: {err}");
-            return;
-        }
-        let drawn = start.elapsed();
-        if let Err(err) = self.gpu.present() {
-            eprintln!("tking: {err}");
-        }
-        if self.trace {
-            eprintln!(
-                "frame: build {:?} draw {:?} present {:?} ({} solids, {} glyphs)",
-                built,
-                drawn - built,
-                start.elapsed() - drawn,
-                scene.solids.len(),
-                scene.glyphs.len()
-            );
+        if let Some(gpu) = self.gpu.as_mut() {
+            if let Err(err) = gpu.draw(&self.ui, &scene) {
+                eprintln!("tking: {err}");
+                return;
+            }
+            let drawn = start.elapsed();
+            if let Err(err) = gpu.present() {
+                eprintln!("tking: {err}");
+            }
+            if self.trace {
+                eprintln!(
+                    "frame: build {:?} draw {:?} present {:?} ({} solids, {} glyphs)",
+                    built,
+                    drawn - built,
+                    start.elapsed() - drawn,
+                    scene.solids.len(),
+                    scene.glyphs.len()
+                );
+            }
         }
         for pane in &visible {
             if let Some(surface) = self.surfaces.get_mut(pane)
@@ -4830,6 +4937,27 @@ fn fallback_shell() -> CommandSpec {
 
 fn home_dir() -> Option<PathBuf> {
     std::env::var_os("USERPROFILE").map(PathBuf::from)
+}
+
+/// The UI settings built from the app config.
+fn ui_config(config: &Config, scale: f32) -> UiConfig {
+    UiConfig {
+        scale,
+        font_size: config.font_size,
+        padding: config.padding,
+        font_families: config.font_families.clone(),
+        font_family_bold: config.font_family_bold.clone(),
+        font_family_italic: config.font_family_italic.clone(),
+        font_family_bold_italic: config.font_family_bold_italic.clone(),
+        font_features: config.font_features.clone(),
+        selection_background: Some(config.theme.selection_background),
+        selection_foreground: Some(config.theme.selection_foreground),
+        background: config.theme.background,
+        foreground: config.theme.foreground,
+        background_opacity: config.background_opacity,
+        background_image_opacity: config.background_image_opacity,
+        ..Default::default()
+    }
 }
 
 fn load_background(path: Option<&Path>) -> Option<tking_core::Image> {
@@ -6333,6 +6461,9 @@ mod agent_tests {
         }
     }
 }
+
+#[cfg(test)]
+mod headless;
 
 #[cfg(test)]
 mod tests {

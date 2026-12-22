@@ -49,6 +49,15 @@ impl Taskbar {
         }
     }
 
+    /// A taskbar with no COM interface, for headless tests.
+    #[cfg(test)]
+    pub(crate) fn headless() -> Taskbar {
+        Taskbar {
+            window: HWND(std::ptr::null_mut()),
+            list: None,
+        }
+    }
+
     /// Apply a progress report; `Remove` clears the bar.
     pub fn set(&self, state: ProgressState, percent: Option<u8>) {
         let Some(list) = &self.list else {

@@ -3213,3 +3213,29 @@ vm-tests` и без; `cargo test --workspace` (без унаследованно
 `TKING_SHELL_INTEGRATION`, иначе `integration.rs` не видит `OSC 9;9`) —
 app 71 + 1 ignored, integration 1, offscreen 8, update 4, vm 0, core 161,
 kitty_keys 6, dialog 4, font 18, pty 8, setup 2, ui 36, vt-sys 33.
+
+### 2026-12-22 — локальный CLIP-01 (регресс, п. 2)
+
+`crates/app/src/app/headless.rs` поднимает настоящий `State` без окна:
+трейт `WindowHost` с `TestWindow`, `Proxy::Channel` вместо
+`EventLoopProxy`, `gpu: Option<SwapChain>`, `clipboard: Arc<dyn
+Clipboard>` с буфером в памяти, общий `ui_config`; `Taskbar::headless`
+под `cfg(test)`. Обвязка `key()` (привязка → `copy_passes` → `perform`)
+вынесена в `State::run_chord`. Управляемый PowerShell-процесс работает
+в реальном ConPTY. Тест
+`app::headless::clipboard::clip_01_local_drag_and_ctrl_c_copies_the_unicode_word`
+печатает `привет мир`, тянет мышь от ячейки `п` до `т` через
+`cursor_moved`/`mouse_left`, вызывает `redraw()` без GPU (сцена вне
+экрана), затем `run_chord(Ctrl+C)` и сверяет буфер в памяти с `привет`;
+после этого вводит `ok`+Enter и ждёт запись `ok` в файл наблюдения —
+процесс жив и получил ввод после копирования. Дочерний процесс
+запущен с `cwd` во временном корне, `TempDir` повторяет удаление, тест
+проверяет, что каталог исчез; окно, указатель и системный буфер не
+затрагиваются.
+Проверки: `cargo fmt --all --check`; clippy `tking-app --all-targets -D
+warnings` (с `--features vm-tests` и без); `cargo test --workspace` (без
+`TKING_SHELL_INTEGRATION`) — app 72 + 1 ignored, новый тест 0.75–0.88 с,
+12 прогонов подряд без утечек temp-каталогов; остальные наборы без
+изменений. Грабли: `CommandSpec.env` заменяет окружение целиком
+(PowerShell падает с 0x8009001d); PS 5.1 читает `.ps1` без BOM как ANSI;
+`[Text.Encoding]::UTF8` в `WriteAllText` пишет BOM.
