@@ -3294,3 +3294,21 @@ warnings` (с `--features vm-tests` и без); `cargo test --workspace` (без
 CLIP-01..03 подряд без падений и без `tking-clip*` в `%TEMP%`. Мутация:
 `copy_passes` всегда `false` делает CLIP-03 красным (`Ctrl+C passes to
 the program`); файл восстановлен.
+
+### 2026-12-22 — полный прогон после CLIP-03
+
+По просьбе пользователя прогнан полный набор. `cargo test --workspace`
+(без `TKING_SHELL_INTEGRATION`) — 355 passed, 0 failed, 1 ignored
+(app 74 + 1 ignored, core 161 и остальные наборы зелёные). VM-набор
+`cargo test -p tking-app --features vm-tests --test vm` — 3 failed:
+`clipboard_round_trips_unicode_text`, `reads_text_written_by_another_`
+`process` и `reads_text_while_another_process_holds_the_clipboard_open`
+не смогли открыть буфер (`OpenClipboard` → ERROR_ACCESS_DENIED, 5);
+`GetClipboardOwner` → chrome.exe (pid 11552), `GetOpenClipboardWindow` →
+0, 10 повторных попыток с интервалом 500 мс не помогли — известная
+грабля этой машины, к изменениям отношения не имеет (CI на `dfcf9f8`
+— success). Оконный `cargo test -p tking-app --lib -- --ignored
+agent_tests::` с QA-профилем `%TEMP%\tking-agent-qa` (`APPDATA`,
+`TKING_AGENT_DEBUG`, `TKING_AGENT_KEY_OPENAI=qa-dummy-key`) — 1 failed
+на `app.rs:5629` `clipboard busy` (тот же буфер, фаза с реальным
+агентом не дошла). На выделенной VM наборы не перезапускались.
