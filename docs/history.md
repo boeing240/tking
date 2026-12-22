@@ -1111,6 +1111,11 @@ here). One detail left open: Ctrl+C while opencode is creating a session
 (`{"type":"text","text":""}` in `opencode.db`, prompt history entry
 #27); that is inside opencode, not reproducible from tking's encoder.
 
+Reproduction note from omo memory: the OpenCode 1.19.6 probe on Windows
+used temporary directories for `XDG_DATA_HOME`, `XDG_STATE_HOME`, and
+`XDG_CONFIG_HOME` to isolate its database, prompt history, and configuration
+from the user's regular OpenCode sessions.
+
 GitHub issue boeing240/tking-agent#1 (2026-12-15): agent mode did not
 open on `ctrl+shift+a`. A running window built `extension_bindings` only
 at startup and after an in-window manager install/remove, so the agent
@@ -2547,6 +2552,15 @@ replay): ввод/backspace, completion overlay, `/help`, resize 60×12 → 40×
 `top == 0` исправлен; M2 тесты L8 добавлены; L1 лишние `pub(super)` убраны;
 L2 `LayoutOp::Fill` слит с `Cell(' ')`); evidence
 `.omo/evidence/p3-18a-code-review.md`. Дальше P3-18b (`tools.rs`).
+
+ConPTY replay note from omo memory: build the agent binary before running
+the harness (`cargo test` alone leaves the standalone binary untouched).
+Spawn it under a Bun terminal, capture the output, feed it into tking's
+`Session`, and inspect the rows using `Session::line_cells()`. Use `/help`
+for a local command without a provider request, and send the command and
+Enter in separate writes so they do not become a paste burst. In the
+recorded setup, an empty temporary `APPDATA` hid the agent configuration.
+The agent exited early and the next terminal write failed with `EPIPE`.
 
 Agent 0.9.0-dev — P3-18b `src/tools.rs` → `src/tools/` (2026-12-18,
 tking-agent `9ff7cc1`, не выпущен): `src/tools.rs` (3084 строки) разбит на
