@@ -1,7 +1,7 @@
 # State
 
 > Current position; evidence `docs/history.md`. Keep under 10 KB.
-> Last updated: 2026-12-22 (локальный CLIP-04)
+> Last updated: 2026-12-22 (локальный CLIP-05)
 
 ## Goal
 
@@ -13,9 +13,9 @@
 - [Ревью 0.14.0](plans/review-0.14.md) 1–7 в 0.14.1, спорные решения открыты.
 - [Копирование/вставка в omo](decisions/0028-copy-paste-selection.md) в 0.14.2.
 - [Windows-регресс](plans/integration-regression.md): п. 1 сделан
-  (`tests/vm.rs`, feature `vm-tests`), п. 2 — локальный CLIP-01/02/03/04
+  (`tests/vm.rs`, feature `vm-tests`), п. 2 — локальный CLIP-01/02/03/04/05
   (`app/headless.rs`, `cargo test -p tking-app --lib clip_0`);
-  дальше CLIP-05.
+  дальше CLIP-06.
 - Не коммитить: `tking-agent/docs_alias/`, `tking/.tmp-agent/`, `tking/.omo/`.
 
 ## Pitfalls
@@ -150,7 +150,9 @@
   `SendInput` даёт 5, сообщения — `WM_*`, снимок — `PrintWindow(hwnd,
   hdc, 2)`.
 - Headless-тесты (`crates/app/src/app/headless.rs`): `State` с
-  `TestWindow`/`MemoryClipboard`/каналом событий и реальным ConPTY;
+  `TestWindow`/`MemoryClipboard` (Empty/Text/Image)/каналом событий и
+  реальным ConPTY; диалоги вставки в тестах пишутся в
+  `State::paste_dialogs`, не окном;
   `WindowHost`/`Proxy`/`Option<SwapChain>` в `app.rs`. `CommandSpec.env`
   заменяет окружение целиком — не передавать его PowerShell; PS 5.1
   читает `.ps1` без BOM как ANSI, `[Text.Encoding]::UTF8` пишет BOM —

@@ -304,3 +304,58 @@ fn clip_04_local_paste_goes_once_to_the_focused_pane() {
     assert_eq!(got, ["got:"], "the first pane never got the paste");
     child.finish();
 }
+
+#[test]
+fn clip_05_local_ctrl_v_without_text_pastes_nothing() {
+    let mut child = Child::start("tking-clip05", PASTE_SCRIPT);
+    let pane = child.state.workspace.focused_pane();
+    child.wait_for("child ready", |state| pane_has_line(state, pane, "ready"));
+
+    // Ctrl+V is consumed by the paste binding in every case; the control
+    // input that follows proves nothing reached the child.
+    let mods = input::modifiers(ModifiersState::CONTROL);
+    let paste = |child: &mut Child, typed: &str| {
+        assert!(
+            child.state.run_chord(GhosttyKey::V, mods),
+            "Ctrl+V is bound"
+        );
+        assert!(
+            child.state.paste_dialogs.is_empty(),
+            "no dialog: {:?}",
+            child.state.paste_dialogs
+        );
+        type_text(&mut child.state, typed);
+    };
+
+    // An empty clipboard has nothing to paste.
+    paste(&mut child, "ok\r");
+    child.wait_for("control input after the empty paste", |state| {
+        pane_has_line(state, pane, "got:ok")
+    });
+
+    // Text that is empty once read is skipped too.
+    child.clipboard.write_text("");
+    paste(&mut child, "k\r");
+    child.wait_for("control input after the empty text", |state| {
+        pane_has_line(state, pane, "got:k")
+    });
+
+    // An image carries no text.
+    child.clipboard.write_image();
+    paste(&mut child, "o\r");
+    child.wait_for("control input after the image", |state| {
+        pane_has_line(state, pane, "got:o")
+    });
+
+    let got: Vec<String> = pane_screen(&mut child.state, pane)
+        .into_iter()
+        .filter(|row| row.trim_end().starts_with("got:"))
+        .map(|row| row.trim_end().to_owned())
+        .collect();
+    assert_eq!(
+        got,
+        ["got:ok", "got:k", "got:o"],
+        "only typed lines arrived"
+    );
+    child.finish();
+}

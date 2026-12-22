@@ -80,13 +80,31 @@ impl WindowHost for TestWindow {
     }
 }
 
+/// What the clipboard in memory holds: local tests never touch the system
+/// one.
+#[derive(Default)]
+enum MemoryContent {
+    #[default]
+    Empty,
+    Text(String),
+    /// Content without text, the way `read_text` sees a copied image.
+    Image,
+}
+
 /// The clipboard in memory: local tests never touch the system one.
 #[derive(Default)]
-struct MemoryClipboard(Mutex<Option<String>>);
+struct MemoryClipboard(Mutex<MemoryContent>);
 
 impl MemoryClipboard {
     fn text(&self) -> Option<String> {
-        self.0.lock().unwrap().clone()
+        match &*self.0.lock().unwrap() {
+            MemoryContent::Text(text) => Some(text.clone()),
+            MemoryContent::Empty | MemoryContent::Image => None,
+        }
+    }
+
+    fn write_image(&self) {
+        *self.0.lock().unwrap() = MemoryContent::Image;
     }
 }
 
@@ -96,7 +114,7 @@ impl Clipboard for MemoryClipboard {
     }
 
     fn write_text(&self, text: &str) -> bool {
-        *self.0.lock().unwrap() = Some(text.to_owned());
+        *self.0.lock().unwrap() = MemoryContent::Text(text.to_owned());
         true
     }
 }
@@ -152,6 +170,7 @@ fn state(
         agent_spawn: None,
         agent_connect_timeout: None,
         agent_errors: Vec::new(),
+        paste_dialogs: Vec::new(),
         confirm_close_answer: None,
         launch_error: None,
         last_focus: None,

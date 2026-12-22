@@ -803,6 +803,10 @@ struct State {
     /// of a modal dialog.
     #[cfg(test)]
     agent_errors: Vec<String>,
+    /// Paste dialogs tests would have shown; they record the request instead
+    /// of opening a modal window.
+    #[cfg(test)]
+    paste_dialogs: Vec<String>,
     /// Answer the close confirmation dialog gives in tests; `None` shows
     /// the real dialog.
     #[cfg(test)]
@@ -1054,6 +1058,8 @@ impl State {
             agent_connect_timeout: None,
             #[cfg(test)]
             agent_errors: Vec::new(),
+            #[cfg(test)]
+            paste_dialogs: Vec::new(),
             #[cfg(test)]
             confirm_close_answer: None,
             launch_error: None,
@@ -3831,7 +3837,7 @@ impl State {
             Ok(PasteOutcome::Unsafe) => {}
             Ok(PasteOutcome::Nothing) => return,
             Err(err) => {
-                dialog::message(self.hwnd, &self.config.theme, "tking", &err.to_string());
+                self.paste_dialog(err.to_string());
                 return;
             }
         }
@@ -3847,13 +3853,36 @@ impl State {
         {
             return;
         }
-        if !dialog::confirm_paste(self.hwnd, &self.config.theme) {
+        if !self.confirm_paste() {
             return;
         }
         if let Some(surface) = self.surfaces.get_mut(&pane)
             && let Err(err) = surface.session.paste(trimmed, true)
         {
-            dialog::message(self.hwnd, &self.config.theme, "tking", &err.to_string());
+            self.paste_dialog(err.to_string());
+        }
+    }
+
+    /// Report a paste failure to the user; tests record it instead of
+    /// opening a modal window.
+    fn paste_dialog(&mut self, text: String) {
+        #[cfg(test)]
+        self.paste_dialogs.push(text);
+        #[cfg(not(test))]
+        dialog::message(self.hwnd, &self.config.theme, "tking", &text);
+    }
+
+    /// Ask before a paste that could run commands; tests record the question
+    /// and cancel.
+    fn confirm_paste(&mut self) -> bool {
+        #[cfg(test)]
+        {
+            self.paste_dialogs.push("confirm paste".to_owned());
+            false
+        }
+        #[cfg(not(test))]
+        {
+            dialog::confirm_paste(self.hwnd, &self.config.theme)
         }
     }
 

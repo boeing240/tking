@@ -3341,3 +3341,25 @@ ignored); 5 прогонов CLIP-01..04 подряд без падений и �
 в `%TEMP%`. Мутация: повторный `surface.session.paste` в
 `paste_from_clipboard` делает CLIP-04 красным
 (`got:привет мирпривет мир`); файл восстановлен.
+
+### 2026-12-22 — локальный CLIP-05 (регресс, п. 2)
+
+`MemoryClipboard` в `headless.rs` хранит `MemoryContent`:
+`Empty`/`Text`/`Image`; `read_text` возвращает `None` для `Empty` и
+`Image` (`write_image` — копия изображения без текста). В `State`
+добавлено `#[cfg(test)] paste_dialogs`: `paste_from_clipboard` вызывает
+`paste_dialog`/`confirm_paste`, которые в тестах пишут запрос в вектор, а
+не открывают модальное окно (вне тестов — те же `dialog::message` и
+`dialog::confirm_paste`). Тест
+`clip_05_local_ctrl_v_without_text_pastes_nothing`: после `ready` жмёт
+Ctrl+V с пустым буфером, затем с текстом `""`, затем с изображением;
+после каждого Ctrl+V проверяет пустой `paste_dialogs` и вводит
+контрольную строку (`ok`, `k`, `o`) — дочерний процесс отвечает ровно
+`got:ok`, `got:k`, `got:o`, других строк `got:` нет. Проверки: `cargo
+fmt --all --check`; clippy `tking-app --all-targets -D warnings` (с
+`--features vm-tests` и без); `cargo test --workspace` (без
+`TKING_SHELL_INTEGRATION`) — 357 passed, 0 failed, 1 ignored (app 76 + 1
+ignored); 5 прогонов CLIP-01..05 подряд без падений и без `tking-clip*`
+в `%TEMP%`. Мутация: вызов `paste_dialog` вместо раннего `return` при
+отсутствии текста делает CLIP-05 красным (`no dialog: ["clipboard has
+no text"]`); файл восстановлен.
