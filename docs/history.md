@@ -3193,3 +3193,23 @@ success, release `51020118695` success; ассеты:
 `#[ignore]`. Первый шаг плана — вынести тесты системного буфера в
 явный прогон. В этой сессии оформлена матрица. Тестовые прогоны и
 изменения CI относятся к реализации плана.
+
+### 2026-12-22 — VM-набор тестов системного буфера (регресс, п. 1)
+
+Три теста системного буфера перенесены из `crates/app/tests/clipboard.rs`
+в `crates/app/tests/vm.rs`; файл компилируется только с feature
+`vm-tests` (`crates/app/Cargo.toml`). Обычный `cargo test --workspace`
+цель `vm` собирает пустой (0 тестов) и системный буфер не трогает; без
+feature эти тесты не исполняются даже с `-- --ignored` (но
+`cargo test --workspace -- --ignored` без фильтра по-прежнему запускает
+оконный `agent_tests`, который тоже трогает буфер, — только VM). Явный
+запуск на выделенной VM: `cargo test -p tking-app --features vm-tests
+--test vm`. В CI добавлен clippy с `--features vm-tests`: набор
+проверяется на компиляцию, но не исполняется.
+Проверки: `cargo test -p tking-app --test vm` — 0 tests;
+`cargo test -p tking-app --features vm-tests --test vm -- --list` — 3
+tests; `cargo fmt --all --check`; clippy `tking-app` с `--features
+vm-tests` и без; `cargo test --workspace` (без унаследованного
+`TKING_SHELL_INTEGRATION`, иначе `integration.rs` не видит `OSC 9;9`) —
+app 71 + 1 ignored, integration 1, offscreen 8, update 4, vm 0, core 161,
+kitty_keys 6, dialog 4, font 18, pty 8, setup 2, ui 36, vt-sys 33.

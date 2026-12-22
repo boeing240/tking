@@ -1,7 +1,7 @@
 # State
 
 > Current position; evidence `docs/history.md`. Keep under 10 KB.
-> Last updated: 2026-12-22 (план регресса, 0.14.2)
+> Last updated: 2026-12-22 (VM-набор тестов буфера)
 
 ## Goal
 
@@ -12,8 +12,8 @@
 - [Agent mode](plans/agent-mode.md) 1.1–1.5, 2.1–2.9 done (tking 0.14.0, agent/каталог 0.11.1).
 - [Ревью 0.14.0](plans/review-0.14.md) 1–7 в 0.14.1, спорные решения открыты.
 - [Копирование/вставка в omo](decisions/0028-copy-paste-selection.md) в 0.14.2.
-- [Windows-регресс](plans/integration-regression.md): после утверждения
-  вынести тесты системного буфера в явный прогон VM.
+- [Windows-регресс](plans/integration-regression.md): п. 1 сделан
+  (`tests/vm.rs`, feature `vm-tests`); дальше локальный CLIP-01 (п. 2).
 - Не коммитить: `tking-agent/docs_alias/`, `tking/.tmp-agent/`, `tking/.omo/`.
 
 ## Pitfalls
@@ -153,8 +153,10 @@
 ### Process and verification
 
 - Проверки запускать отдельно. `cargo test -p tking-app` без
-  `TKING_SHELL_INTEGRATION`. Без foreground `SendInput` даёт 5,
-  сообщения — `WM_*`, снимок — `PrintWindow(hwnd, hdc, 2)`.
+  `TKING_SHELL_INTEGRATION`. Обычный прогон буфер не трогает; VM-набор
+  `--features vm-tests --test vm` и `-- --ignored agent_tests::` — только
+  на VM. Без foreground `SendInput` даёт 5, сообщения — `WM_*`, снимок —
+  `PrintWindow(hwnd, hdc, 2)`.
 - CI GNU+MinGW после push, ассеты тега immutable, 404 = релиза нет.
 - `-- --ignored agent_tests::` (один `EventLoop` на процесс).
   Без диалогов: `agent_spawn`/`agent_errors`/`confirm_close_answer`.

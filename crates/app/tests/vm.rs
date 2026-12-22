@@ -1,4 +1,9 @@
-#![cfg(windows)]
+//! VM-only scenarios: these tests write the system clipboard, so they are
+//! compiled only with `--features vm-tests` and run on a dedicated Windows VM.
+//!
+//! Run: cargo test -p tking-app --features vm-tests --test vm
+
+#![cfg(all(windows, feature = "vm-tests"))]
 
 use std::sync::{Mutex, MutexGuard};
 

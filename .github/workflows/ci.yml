@@ -38,5 +38,8 @@ jobs:
       - name: Clippy
         run: cargo clippy --workspace --all-targets -- -D warnings
 
+      - name: Clippy VM tests
+        run: cargo clippy -p tking-app --all-targets --features vm-tests -- -D warnings
+
       - name: Test
         run: cargo test --workspace

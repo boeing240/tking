@@ -17,6 +17,9 @@ path = "src/main.rs"
 name = "tking-gui"
 path = "src/gui_main.rs"
 
+[features]
+vm-tests = []
+
 [dependencies]
 tking-core.workspace = true
 tking-dialog.workspace = true
