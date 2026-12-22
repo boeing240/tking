@@ -3402,3 +3402,22 @@ failed, 1 ignored (app 78 + 1 ignored); 5 прогонов CLIP-01..07 подр�
 только первую строку выделения — CLIP-07 красный (`left: Some("строка
 05")`, `right: Some("строка 05\nстрока 06\nстрока 07")`); файл
 восстановлен.
+
+### 2026-12-22 — локальный CLIP-08 (регресс, п. 2)
+
+В `crates/app/src/app/headless/clipboard.rs` добавлен управляемый скрипт
+`BRACKETED_PASTE_SCRIPT`: через `SetConsoleMode` переводит ввод в
+сырой режим с `ENABLE_VIRTUAL_TERMINAL_INPUT`, включает bracketed paste
+(`ESC[?2004h`), печатает `ready`, затем читает символы до маркера
+`ESC[201~` и пишет принятый текст в файл наблюдения. Тест
+`clip_08_local_multiline_paste_is_bracketed`: дожидается `ready`, кладёт
+в буфер в памяти `первая строка\nвторая строка\nтретья строка`, нажимает
+Ctrl+V, проверяет отсутствие диалогов и что дочерний процесс получил
+ровно `ESC[200~` + текст + `ESC[201~` (буфер не изменился). Проверки:
+`cargo fmt --all --check`; clippy `tking-app --all-targets -D warnings`
+(с `--features vm-tests` и без); `cargo test --workspace` (без
+`TKING_SHELL_INTEGRATION`) — 360 passed, 0 failed, 1 ignored (app 79 + 1
+ignored); 5 прогонов CLIP-01..08 подряд без падений и без `tking-clip*`
+в `%TEMP%`. Мутация: в `paste_from_clipboard` обход `session.paste` и
+прямая запись текста в pty — CLIP-08 падает по таймауту (дочерний
+процесс не видит закрывающего маркера); файл восстановлен.

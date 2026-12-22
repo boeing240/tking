@@ -1,7 +1,7 @@
 # State
 
 > Current position; evidence `docs/history.md`. Keep under 10 KB.
-> Last updated: 2026-12-22 (локальный CLIP-07)
+> Last updated: 2026-12-22 (локальный CLIP-08)
 
 ## Goal
 
@@ -13,8 +13,9 @@
 - [Ревью 0.14.0](plans/review-0.14.md) 1–7 в 0.14.1, спорные решения открыты.
 - [Копирование/вставка](decisions/0028-copy-paste-selection.md) в 0.14.2.
 - [Windows-регресс](plans/integration-regression.md): п. 1 (`tests/vm.rs`,
-  `vm-tests`), п. 2 — локальный CLIP-01..07 (`app/headless.rs`,
-  `cargo test -p tking-app --lib clip_0`); дальше CLIP-08.
+  `vm-tests`), п. 2 — локальный CLIP-01..08 (`app/headless.rs`,
+  `cargo test -p tking-app --lib clip_0`); дальше п. 3 (оконный CLIP-01 на
+  выделенной VM).
 - Не коммитить: `tking-agent/docs_alias/`, `tking/.tmp-agent/`, `tking/.omo/`.
 
 ## Pitfalls

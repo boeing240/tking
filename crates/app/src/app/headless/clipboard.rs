@@ -80,6 +80,39 @@ while ($true) {
 }
 ";
 
+/// Enables bracketed paste, prints `ready`, then reads raw input until the
+/// paste end marker and writes the received text into the observation file.
+const BRACKETED_PASTE_SCRIPT: &str = "\
+$ErrorActionPreference = 'Stop'
+Add-Type @\"
+using System;
+using System.Runtime.InteropServices;
+public static class RawConsole {
+    [DllImport(\"kernel32.dll\", SetLastError = true)]
+    public static extern IntPtr GetStdHandle(int handle);
+    [DllImport(\"kernel32.dll\", SetLastError = true)]
+    public static extern bool GetConsoleMode(IntPtr handle, out uint mode);
+    [DllImport(\"kernel32.dll\", SetLastError = true)]
+    public static extern bool SetConsoleMode(IntPtr handle, uint mode);
+}
+\"@
+$stdin = [RawConsole]::GetStdHandle(-10)
+$mode = [uint32]0
+[void][RawConsole]::GetConsoleMode($stdin, [ref]$mode)
+$raw = [uint32](($mode -band 0xFFFFFFF8) -bor 0x200)
+[void][RawConsole]::SetConsoleMode($stdin, $raw)
+[Console]::Out.Write(\"$([char]27)[?2004h\")
+[Console]::Out.Flush()
+Write-Output 'ready'
+$text = ''
+while (-not $text.EndsWith(\"$([char]27)[201~\")) {
+    $ch = [Console]::In.Read()
+    if ($ch -lt 0) { break }
+    $text += [char]$ch
+}
+[IO.File]::WriteAllText($args[0], $text, [System.Text.UTF8Encoding]::new($false))
+";
+
 /// The visible rows of `pane`, independent of focus.
 fn pane_has_line(state: &mut State, pane: PaneId, line: &str) -> bool {
     pane_screen(state, pane)
@@ -479,5 +512,27 @@ fn clip_07_local_multiline_selection_survives_history_scroll() {
 
     type_text(&mut child.state, "ok\r");
     child.wait_observed("ok");
+    child.finish();
+}
+
+#[test]
+fn clip_08_local_multiline_paste_is_bracketed() {
+    let mut child = Child::start("tking-clip08", BRACKETED_PASTE_SCRIPT);
+    let pane = child.state.workspace.focused_pane();
+    child.wait_for("child ready", |state| pane_has_line(state, pane, "ready"));
+
+    let payload = "первая строка\nвторая строка\nтретья строка";
+    child.clipboard.write_text(payload);
+    let mods = input::modifiers(ModifiersState::CONTROL);
+    assert!(child.state.run_chord(GhosttyKey::V, mods), "Ctrl+V pastes");
+    assert!(
+        child.state.paste_dialogs.is_empty(),
+        "no dialog: {:?}",
+        child.state.paste_dialogs
+    );
+
+    let expected = format!("\u{1b}[200~{payload}\u{1b}[201~");
+    child.wait_observed(&expected);
+    assert_eq!(child.clipboard.text().as_deref(), Some(payload));
     child.finish();
 }
