@@ -1426,7 +1426,7 @@ checksum = "fd3ca314f692efd6c868f8408f53fe444634a845f96c028b97d35f6a1f79f0ee"
 
 [[package]]
 name = "tking-app"
-version = "0.14.0"
+version = "0.14.1"
 dependencies = [
  "sha2",
  "tking-core",
@@ -1442,21 +1442,21 @@ dependencies = [
 
 [[package]]
 name = "tking-core"
-version = "0.14.0"
+version = "0.14.1"
 dependencies = [
  "tking-vt-sys",
 ]
 
 [[package]]
 name = "tking-dialog"
-version = "0.14.0"
+version = "0.14.1"
 dependencies = [
  "windows",
 ]
 
 [[package]]
 name = "tking-font"
-version = "0.14.0"
+version = "0.14.1"
 dependencies = [
  "fontdb",
  "swash",
@@ -1464,7 +1464,7 @@ dependencies = [
 
 [[package]]
 name = "tking-pty"
-version = "0.14.0"
+version = "0.14.1"
 dependencies = [
  "tking-core",
  "windows-sys 0.60.2",
@@ -1472,7 +1472,7 @@ dependencies = [
 
 [[package]]
 name = "tking-setup"
-version = "0.14.0"
+version = "0.14.1"
 dependencies = [
  "tking-dialog",
  "windows",
@@ -1480,7 +1480,7 @@ dependencies = [
 
 [[package]]
 name = "tking-ui"
-version = "0.14.0"
+version = "0.14.1"
 dependencies = [
  "tking-core",
  "tking-font",
@@ -1489,7 +1489,7 @@ dependencies = [
 
 [[package]]
 name = "tking-vt-sys"
-version = "0.14.0"
+version = "0.14.1"
 
 [[package]]
 name = "tokio"
@@ -2161,7 +2161,7 @@ checksum = "b9cc00251562a284751c9973bace760d86c0276c471b4be569fe6b068ee97a56"
 
 [[package]]
 name = "xtask"
-version = "0.14.0"
+version = "0.14.1"
 dependencies = [
  "sha2",
  "toml",
