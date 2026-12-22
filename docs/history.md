@@ -3273,3 +3273,24 @@ warnings` (с `--features vm-tests` и без); `cargo test --workspace` (без
 возврата сохранённого текста в `Session::selection_text` делает CLIP-02
 красным (`Some("XXXXXX")`), CLIP-01 зелёным; файл восстановлен
 побайтно.
+
+### 2026-12-22 — локальный CLIP-03 (регресс, п. 2)
+
+В `crates/app/src/app/headless/clipboard.rs` добавлен управляемый
+скрипт `INTERRUPT_SCRIPT`: включает `[Console]::TreatControlCAsInput`,
+пишет `running` в файл наблюдения, в цикле читает клавиши через
+`[Console]::ReadKey($true)` и выходит из цикла по Ctrl+C, после чего
+пишет `interrupted`, читает следующую строку и пишет `after:<строка>`.
+Тест `clip_03_local_ctrl_c_without_selection_interrupts_the_command`
+ждёт `running`, убеждается, что выделения нет, вызывает
+`run_chord(Ctrl+C)` и проверяет, что привязка копирования его не
+поглотила, затем отправляет `^C` через `route_key` (как `State::key` для
+сочетания, которое привязка пропускает), ждёт `interrupted`, проверяет, что в
+буфер в памяти ничего не скопировано, и вводит `ok` + Enter — процесс
+после прерывания получает следующую строку (`after:ok`).
+Проверки: `cargo fmt --all --check`; clippy `tking-app --all-targets -D
+warnings` (с `--features vm-tests` и без); `cargo test --workspace` (без
+`TKING_SHELL_INTEGRATION`) — app 74 + 1 ignored; 5 прогонов
+CLIP-01..03 подряд без падений и без `tking-clip*` в `%TEMP%`. Мутация:
+`copy_passes` всегда `false` делает CLIP-03 красным (`Ctrl+C passes to
+the program`); файл восстановлен.

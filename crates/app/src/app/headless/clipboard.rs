@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use tking_core::{CommandSpec, GhosttyKey};
+use tking_core::{CommandSpec, GhosttyKey, KeyAction, KeyInput};
 use winit::dpi::PhysicalSize;
 use winit::event::ElementState;
 use winit::keyboard::ModifiersState;
@@ -33,6 +33,28 @@ $null = [Console]::ReadLine()
 [Console]::Write('XXXXXX мир')
 $line = [Console]::ReadLine()
 [IO.File]::WriteAllText($args[0], $line, [System.Text.UTF8Encoding]::new($false))
+";
+
+/// Waits in a command loop for a Ctrl+C key press, records the interrupt and
+/// then reads one more line, echoing it after the interrupt.
+const INTERRUPT_SCRIPT: &str = "\
+$ErrorActionPreference = 'Stop'
+$utf8 = [System.Text.UTF8Encoding]::new($false)
+[Console]::TreatControlCAsInput = $true
+[IO.File]::WriteAllText($args[0], 'running', $utf8)
+while ($true) {
+    if ([Console]::KeyAvailable) {
+        $key = [Console]::ReadKey($true)
+        if ($key.Key -eq [ConsoleKey]::C -and ($key.Modifiers -band [ConsoleModifiers]::Control)) {
+            break
+        }
+    }
+    Start-Sleep -Milliseconds 20
+}
+[Console]::TreatControlCAsInput = $false
+[IO.File]::WriteAllText($args[0], 'interrupted', $utf8)
+$line = [Console]::ReadLine()
+[IO.File]::WriteAllText($args[0], \"after:$line\", $utf8)
 ";
 
 /// A one-pane headless app running a controlled PowerShell child, with the
@@ -122,6 +144,26 @@ impl Child {
         self.clipboard.text()
     }
 
+    /// Ctrl+C without a selection is not consumed by the copy binding and
+    /// reaches the program as `^C`, the way `State::key` routes a chord the
+    /// binding lets pass.
+    fn ctrl_c_to_program(&mut self) {
+        let mods = input::modifiers(ModifiersState::CONTROL);
+        assert!(
+            !self.state.run_chord(GhosttyKey::C, mods),
+            "Ctrl+C passes to the program"
+        );
+        let input = KeyInput {
+            key: GhosttyKey::C,
+            mods,
+            action: KeyAction::Press,
+            consumed_mods: 0,
+            text: String::new(),
+            unshifted: Some('c'),
+        };
+        assert!(self.state.route_key(input), "Ctrl+C delivered");
+    }
+
     fn finish(self) {
         let Child { mut state, dir, .. } = self;
         state.shutdown();
@@ -163,5 +205,23 @@ fn clip_02_local_ctrl_c_copies_the_text_selected_before_a_repaint() {
 
     type_text(&mut child.state, "ok\r");
     child.wait_observed("ok");
+    child.finish();
+}
+
+#[test]
+fn clip_03_local_ctrl_c_without_selection_interrupts_the_command() {
+    let mut child = Child::start("tking-clip03", INTERRUPT_SCRIPT);
+    child.wait_observed("running");
+    assert!(
+        !child.state.focused_has_selection(),
+        "nothing selected, so Ctrl+C is not a copy"
+    );
+
+    child.ctrl_c_to_program();
+    child.wait_observed("interrupted");
+    assert_eq!(child.clipboard.text(), None, "nothing copied");
+
+    type_text(&mut child.state, "ok\r");
+    child.wait_observed("after:ok");
     child.finish();
 }
