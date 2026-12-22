@@ -1,7 +1,7 @@
 # State
 
 > Current position; evidence `docs/history.md`. Keep under 10 KB.
-> Last updated: 2026-12-22 (локальный CLIP-05)
+> Last updated: 2026-12-22 (локальный CLIP-06)
 
 ## Goal
 
@@ -9,13 +9,12 @@
 
 ## Now
 
-- [Agent mode](plans/agent-mode.md) 1.1–1.5, 2.1–2.9 done (tking 0.14.0, agent/каталог 0.11.1).
+- [Agent mode](plans/agent-mode.md) 1.1–1.5, 2.1–2.9 done (0.14.0; agent/каталог 0.11.1).
 - [Ревью 0.14.0](plans/review-0.14.md) 1–7 в 0.14.1, спорные решения открыты.
-- [Копирование/вставка в omo](decisions/0028-copy-paste-selection.md) в 0.14.2.
-- [Windows-регресс](plans/integration-regression.md): п. 1 сделан
-  (`tests/vm.rs`, feature `vm-tests`), п. 2 — локальный CLIP-01/02/03/04/05
-  (`app/headless.rs`, `cargo test -p tking-app --lib clip_0`);
-  дальше CLIP-06.
+- [Копирование/вставка](decisions/0028-copy-paste-selection.md) в 0.14.2.
+- [Windows-регресс](plans/integration-regression.md): п. 1 (`tests/vm.rs`,
+  `vm-tests`), п. 2 — локальный CLIP-01..06 (`app/headless.rs`,
+  `cargo test -p tking-app --lib clip_0`); дальше CLIP-07.
 - Не коммитить: `tking-agent/docs_alias/`, `tking/.tmp-agent/`, `tking/.omo/`.
 
 ## Pitfalls
@@ -25,16 +24,16 @@
 - Frameless winit window answers `HTCLIENT` everywhere: app owns drag,
   resize (5 px band), double-click maximize; DWM shadow needs
   `DwmExtendFrameIntoClientArea` 1 px. `winit` caches `VISIBLE`: toggle the
-  quick window via `Window::set_visible`, not `ShowWindow`. State is written
-  only on clean exit; post `WM_CLOSE` in tests. `cargo build --release`
-  builds only libraries; the window is `-p tking-app`.
+  quick window via `Window::set_visible`, not `ShowWindow`. State saves only
+  on clean exit; tests post `WM_CLOSE`. `cargo build --release` builds only
+  libraries; the window is `-p tking-app`.
 
 ### Panes, rendering, search
 
 - Floating pane (ADR 0024): `SplitTree::rects` gives the sibling the whole
   area, the floating pane its split side, sorted last; `PaneView.overlay`
   fills it opaquely.
-- ConPTY keeps its own screen buffer: `spawn_surface` sets
+- ConPTY keeps its own buffer: `spawn_surface` sets
   `Session::set_resize_pull_scrollback(false)` (growing appends blank rows).
 - `HashMap<PaneId, Surface>`: frames from `iter_mut()` filtered by visible
   rects; keys/wheel/selection go to the focused pane.
@@ -60,8 +59,8 @@
   `KeyInput.consumed_mods` (`app/src/input.rs::consumed_mods`) →
   `ghostty_key_event_set_consumed_mods`; без него Ghostty шлёт `CSI u`
   вместо utf8, а `mods` хранит исходные модификаторы. Numpad Enter is
-  `KeyCode::Enter` (`input::numpad_code`) → `\x1b[57414u` (`kpenter`); plain
-  Enter stays `\r`. Empty cells have no text, so style runs break there.
+  `KeyCode::Enter` (`input::numpad_code`) → `\x1b[57414u`; plain
+  Enter stays `\r`. Empty cells have no text (style runs break).
   Selection highlight swaps **resolved** colors (both `None` → nothing).
   `ghostty_tracked_grid_ref_snapshot` takes no terminal; a drag anchor must
   be tracked. Выделение: библиотека трекает ячейки (скролл, resize), но не
@@ -91,8 +90,8 @@
   marks and libghostty-vt drops that row; rows live in `Session::prompt_rows`.
   Don't send `133;A`; `tking.ps1` sends `9;9`, `133;B/C/D`. `Restricted`
   refuses `.ps1` in `%APPDATA%`.
-  PowerShell/cmd title the window with their exe path; `tab_title` ignores
-  that; a prompt row starting with a blank cell is skipped when painting bars.
+  PowerShell/cmd title the window with their exe path (`tab_title` ignores
+  it); a prompt row starting with a blank cell is skipped when painting bars.
 
 ### Extensions and the bridge
 
@@ -138,21 +137,19 @@
 ### Agent
 
 - Agent-mode live QA — игнор-тест `agent_tests`. Agent TUI (pinned panel
-  в DECSTBM, `ESC[?2026h`…`l` diff frame, `tui/*`, `agent/*`) и
-  tking-agent — см. его `state.md` и `docs/history.md`.
+  в DECSTBM, `ESC[?2026h`…`l`, `tui/*`, `agent/*`) и tking-agent — см. его
+  `state.md` и `docs/history.md`.
 
 ### Process and verification
 
 - Проверки запускать отдельно. `cargo test -p tking-app` без
-  `TKING_SHELL_INTEGRATION`. Обычный прогон буфер не трогает; VM-набор
-  `--features vm-tests --test vm` и `-- --ignored agent_tests::` — только
-  на VM. Перед релизом — полный набор (AGENTS.md). Без foreground
-  `SendInput` даёт 5, сообщения — `WM_*`, снимок — `PrintWindow(hwnd,
-  hdc, 2)`.
+  `TKING_SHELL_INTEGRATION`. Обычный прогон буфер не трогает; VM-набор и
+  `-- --ignored agent_tests::` — только на VM. Перед релизом — полный набор
+  (AGENTS.md). Без foreground `SendInput` даёт 5, сообщения — `WM_*`,
+  снимок — `PrintWindow(hwnd, hdc, 2)`.
 - Headless-тесты (`crates/app/src/app/headless.rs`): `State` с
   `TestWindow`/`MemoryClipboard` (Empty/Text/Image)/каналом событий и
-  реальным ConPTY; диалоги вставки в тестах пишутся в
-  `State::paste_dialogs`, не окном;
+  реальным ConPTY; диалоги вставки пишутся в `State::paste_dialogs`;
   `WindowHost`/`Proxy`/`Option<SwapChain>` в `app.rs`. `CommandSpec.env`
   заменяет окружение целиком — не передавать его PowerShell; PS 5.1
   читает `.ps1` без BOM как ANSI, `[Text.Encoding]::UTF8` пишет BOM —

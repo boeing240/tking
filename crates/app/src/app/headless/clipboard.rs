@@ -359,3 +359,44 @@ fn clip_05_local_ctrl_v_without_text_pastes_nothing() {
     );
     child.finish();
 }
+
+#[test]
+fn clip_06_local_double_and_triple_click_copy_the_word_and_line() {
+    let mut child = Child::start("tking-clip06", ECHO_SCRIPT);
+    child.wait_for("child line", |state| {
+        locate_word(state, "привет мир").is_some()
+    });
+
+    // Two clicks in the same cell select the word under the pointer.
+    let (pane, col, row) = locate_word(&mut child.state, "мир").expect("word on screen");
+    let at = cell_position(&child.state, pane, col, row);
+    child.state.cursor_moved(at);
+    for _ in 0..2 {
+        child.state.mouse_left(ElementState::Pressed);
+        child.state.mouse_left(ElementState::Released);
+    }
+    assert!(
+        child.state.focused_has_selection(),
+        "double click selected the word"
+    );
+    assert_eq!(child.ctrl_c().as_deref(), Some("мир"));
+
+    // A click in another cell restarts the count, so three clicks select
+    // the whole line.
+    let (_, col, row) = locate_word(&mut child.state, "привет").expect("line on screen");
+    let at = cell_position(&child.state, pane, col, row);
+    child.state.cursor_moved(at);
+    for _ in 0..3 {
+        child.state.mouse_left(ElementState::Pressed);
+        child.state.mouse_left(ElementState::Released);
+    }
+    assert!(
+        child.state.focused_has_selection(),
+        "triple click selected the line"
+    );
+    assert_eq!(child.ctrl_c().as_deref(), Some("привет мир"));
+
+    type_text(&mut child.state, "ok\r");
+    child.wait_observed("ok");
+    child.finish();
+}

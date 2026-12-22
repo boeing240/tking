@@ -3363,3 +3363,21 @@ ignored); 5 прогонов CLIP-01..05 подряд без падений и �
 в `%TEMP%`. Мутация: вызов `paste_dialog` вместо раннего `return` при
 отсутствии текста делает CLIP-05 красным (`no dialog: ["clipboard has
 no text"]`); файл восстановлен.
+
+### 2026-12-22 — локальный CLIP-06 (регресс, п. 2)
+
+В `crates/app/src/app/headless/clipboard.rs` добавлен тест
+`clip_06_local_double_and_triple_click_copy_the_word_and_line`:
+после вывода `привет мир` двойной клик по `мир` через
+`State::cursor_moved`/`mouse_left` выделяет слово, Ctrl+C кладёт в
+буфер в памяти `мир`; клик по `привет` в той же строке сбрасывает
+счётчик кликов, три клика выделяют строку, Ctrl+C кладёт `привет мир`.
+Проверки: `cargo fmt --all --check`; clippy `tking-app --all-targets -D
+warnings` (с `--features vm-tests` и без); `cargo test --workspace` (без
+`TKING_SHELL_INTEGRATION`) — 358 passed, 0 failed, 1 ignored (app 77 + 1
+ignored); 5 прогонов CLIP-01..06 подряд без падений и без `tking-clip*`
+в `%TEMP%`. Мутация: замена `3 => select_line_at` на `select_word_at`
+делает CLIP-06 красным (`left: Some("привет"), right: Some("привет
+мир")`); файл восстановлен. Ревью: APPROVE (WATCH); тест ждёт строку
+`привет мир` целиком, `docs/state.md` сокращён до 9902 байт. Замечание
+ревью: `clipboard.rs` 329 строк — разбиение вынести отдельным пунктом.
