@@ -66,3 +66,8 @@ the repository are the source of truth.
 - Platform code lives behind traits; `crates/core` must not import OS APIs.
 - Every fix gets a release tag: a hotfix bumps the patch (`vX.Y.Z+1`), a
   feature bumps the minor (`vX.Y+1.0`); the tag sits on the release commit.
+- Before releasing a new version, always run the full test suite: `cargo
+  test --workspace`, the VM clipboard suite `cargo test -p tking-app
+  --features vm-tests --test vm`, and the ignored windowed QA `cargo test -p
+  tking-app --lib -- --ignored agent_tests::` with the QA profile from
+  `docs/state.md`. Record the results in `docs/history.md`.

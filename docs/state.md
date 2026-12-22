@@ -139,16 +139,16 @@
 
 - Agent-mode live QA — игнор-тест `agent_tests`. Agent TUI (pinned panel
   в DECSTBM, `ESC[?2026h`…`l` diff frame, `tui/*`, `agent/*`) и
-  tking-agent (категории, plan chooser, resume/`/fork`, MCP/LSP) — см. его
-  `state.md` и `docs/history.md`.
+  tking-agent — см. его `state.md` и `docs/history.md`.
 
 ### Process and verification
 
 - Проверки запускать отдельно. `cargo test -p tking-app` без
   `TKING_SHELL_INTEGRATION`. Обычный прогон буфер не трогает; VM-набор
   `--features vm-tests --test vm` и `-- --ignored agent_tests::` — только
-  на VM. Без foreground `SendInput` даёт 5, сообщения — `WM_*`, снимок —
-  `PrintWindow(hwnd, hdc, 2)`.
+  на VM. Перед релизом — полный набор (AGENTS.md). Без foreground
+  `SendInput` даёт 5, сообщения — `WM_*`, снимок — `PrintWindow(hwnd,
+  hdc, 2)`.
 - Headless-тесты (`crates/app/src/app/headless.rs`): `State` с
   `TestWindow`/`MemoryClipboard`/каналом событий и реальным ConPTY;
   `WindowHost`/`Proxy`/`Option<SwapChain>` в `app.rs`. `CommandSpec.env`

@@ -3239,3 +3239,16 @@ warnings` (с `--features vm-tests` и без); `cargo test --workspace` (без
 изменений. Грабли: `CommandSpec.env` заменяет окружение целиком
 (PowerShell падает с 0x8009001d); PS 5.1 читает `.ps1` без BOM как ANSI;
 `[Text.Encoding]::UTF8` в `WriteAllText` пишет BOM.
+
+### 2026-12-22 — полный прогон и правило релиза
+
+По просьбе пользователя в `AGENTS.md` (Rules) добавлено правило: перед
+выпуском новой версии всегда прогонять полный набор тестов —
+`cargo test --workspace`, `cargo test -p tking-app --features vm-tests
+--test vm` и `cargo test -p tking-app --lib -- --ignored agent_tests::`
+(QA-профиль из `docs/state.md`) — и записывать результаты в
+`docs/history.md`.
+Прогон 2026-12-22: workspace — 353 passed, 0 failed, 1 ignored; VM-набор
+— 3 passed (системный буфер перезаписан, сохранённый текст возвращён);
+`agent_tests` с `APPDATA=%TEMP%\tking-agent-qa` — 1 passed (4.6 с). CI
+`51039876610` (коммит `389883e`) — success.
