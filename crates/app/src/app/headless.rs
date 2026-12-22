@@ -198,13 +198,17 @@ fn state(
     (state, rx)
 }
 
-fn screen(state: &mut State) -> Vec<String> {
-    let pane = state.workspace.focused_pane();
+fn pane_screen(state: &mut State, pane: PaneId) -> Vec<String> {
     state
         .surfaces
         .get_mut(&pane)
         .and_then(|surface| surface.session.text().ok())
         .unwrap_or_default()
+}
+
+fn screen(state: &mut State) -> Vec<String> {
+    let pane = state.workspace.focused_pane();
+    pane_screen(state, pane)
 }
 
 /// Feeds background events to `state` until `done` holds or `timeout` passes.

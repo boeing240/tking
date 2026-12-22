@@ -3320,3 +3320,24 @@ agent_tests::` с QA-профилем `%TEMP%\tking-agent-qa` (`APPDATA`,
 VM-набор `cargo test -p tking-app --features vm-tests --test vm` — 3 passed
 (буфер перезаписан тестовым текстом); оконный `agent_tests` с QA-профилем
 `%TEMP%\tking-agent-qa` — 1 passed (3.97 с). CI на `dfcf9f8` — success.
+
+### 2026-12-22 — локальный CLIP-04 (регресс, п. 2)
+
+В `crates/app/src/app/headless/clipboard.rs` добавлен управляемый
+скрипт `PASTE_SCRIPT`: печатает `ready` и на каждую введённую строку
+отвечает `got:<строка>`; общий `pane_screen` вынесен в `headless.rs` и
+используется `screen` и тестом. Тест
+`clip_04_local_paste_goes_once_to_the_focused_pane` запускает две
+панели (Ctrl+Shift+O), дожидается `ready` в обеих, кладёт `привет мир`
+в буфер в памяти, вызывает Ctrl+V, отправляет Enter и проверяет, что
+выбранная панель показала ровно одну строку `got:привет мир`, а первая
+панель `got:` не получила. Затем фокус переводится в первую панель
+(Ctrl+Alt+Left), отправляется Enter и проверяется ровно `got:` без
+текста — вставка не дошла до её ConPTY. Проверки: `cargo fmt --all
+--check`; clippy `tking-app --all-targets -D warnings` (с
+`--features vm-tests` и без); `cargo test --workspace` (без
+`TKING_SHELL_INTEGRATION`) — 356 passed, 0 failed, 1 ignored (app 75 + 1
+ignored); 5 прогонов CLIP-01..04 подряд без падений и без `tking-clip*`
+в `%TEMP%`. Мутация: повторный `surface.session.paste` в
+`paste_from_clipboard` делает CLIP-04 красным
+(`got:привет мирпривет мир`); файл восстановлен.

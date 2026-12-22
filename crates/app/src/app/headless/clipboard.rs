@@ -3,14 +3,14 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use tking_core::{CommandSpec, GhosttyKey, KeyAction, KeyInput};
+use tking_core::{Clipboard, CommandSpec, GhosttyKey, KeyAction, KeyInput, PaneId};
 use winit::dpi::PhysicalSize;
 use winit::event::ElementState;
 use winit::keyboard::ModifiersState;
 
 use super::{
-    MemoryClipboard, State, TempDir, UserEvent, cell_position, locate_word, mpsc, pump, state,
-    type_text,
+    MemoryClipboard, State, TempDir, UserEvent, cell_position, locate_word, mpsc, pane_screen,
+    pump, state, type_text,
 };
 use crate::input;
 
@@ -56,6 +56,25 @@ while ($true) {
 $line = [Console]::ReadLine()
 [IO.File]::WriteAllText($args[0], \"after:$line\", $utf8)
 ";
+
+/// Prints a ready marker, then echoes every input line back with a `got:`
+/// prefix, so a test can tell which pane received which text.
+const PASTE_SCRIPT: &str = "\
+$ErrorActionPreference = 'Stop'
+Write-Output 'ready'
+while ($true) {
+    $line = [Console]::ReadLine()
+    if ($null -eq $line) { break }
+    Write-Output \"got:$line\"
+}
+";
+
+/// The visible rows of `pane`, independent of focus.
+fn pane_has_line(state: &mut State, pane: PaneId, line: &str) -> bool {
+    pane_screen(state, pane)
+        .iter()
+        .any(|row| row.trim_end() == line)
+}
 
 /// A one-pane headless app running a controlled PowerShell child, with the
 /// observation file the child writes its input into.
@@ -223,5 +242,65 @@ fn clip_03_local_ctrl_c_without_selection_interrupts_the_command() {
 
     type_text(&mut child.state, "ok\r");
     child.wait_observed("after:ok");
+    child.finish();
+}
+
+#[test]
+fn clip_04_local_paste_goes_once_to_the_focused_pane() {
+    let mut child = Child::start("tking-clip04", PASTE_SCRIPT);
+    let first = child.state.workspace.focused_pane();
+    child.wait_for("first child ready", |state| {
+        pane_has_line(state, first, "ready")
+    });
+
+    let mods = input::modifiers(ModifiersState::CONTROL | ModifiersState::SHIFT);
+    assert!(
+        child.state.run_chord(GhosttyKey::O, mods),
+        "Ctrl+Shift+O splits the pane"
+    );
+    let second = child.state.workspace.focused_pane();
+    assert_ne!(first, second, "the new pane takes focus");
+    child.wait_for("second child ready", |state| {
+        pane_has_line(state, second, "ready")
+    });
+
+    child.clipboard.write_text("привет мир");
+    let mods = input::modifiers(ModifiersState::CONTROL);
+    assert!(child.state.run_chord(GhosttyKey::V, mods), "Ctrl+V pastes");
+    type_text(&mut child.state, "\r");
+    child.wait_for("focused pane got the paste", |state| {
+        pane_has_line(state, second, "got:привет мир")
+    });
+    let got: Vec<String> = pane_screen(&mut child.state, second)
+        .into_iter()
+        .filter(|row| row.trim_end().starts_with("got:"))
+        .map(|row| row.trim_end().to_owned())
+        .collect();
+    assert_eq!(got, ["got:привет мир"], "the paste arrives once");
+    assert!(
+        !pane_screen(&mut child.state, first)
+            .iter()
+            .any(|row| row.contains("got:")),
+        "the other pane got nothing"
+    );
+
+    // Focus the first pane and submit: an empty line proves the paste never
+    // reached its ConPTY.
+    let mods = input::modifiers(ModifiersState::CONTROL | ModifiersState::ALT);
+    assert!(
+        child.state.run_chord(GhosttyKey::ArrowLeft, mods),
+        "Ctrl+Alt+Left focuses the first pane"
+    );
+    assert_eq!(child.state.workspace.focused_pane(), first);
+    type_text(&mut child.state, "\r");
+    child.wait_for("first pane got an empty line", |state| {
+        pane_has_line(state, first, "got:")
+    });
+    let got: Vec<String> = pane_screen(&mut child.state, first)
+        .into_iter()
+        .filter(|row| row.trim_end().starts_with("got:"))
+        .map(|row| row.trim_end().to_owned())
+        .collect();
+    assert_eq!(got, ["got:"], "the first pane never got the paste");
     child.finish();
 }
