@@ -3312,3 +3312,11 @@ agent_tests::` с QA-профилем `%TEMP%\tking-agent-qa` (`APPDATA`,
 `TKING_AGENT_DEBUG`, `TKING_AGENT_KEY_OPENAI=qa-dummy-key`) — 1 failed
 на `app.rs:5629` `clipboard busy` (тот же буфер, фаза с реальным
 агентом не дошла). На выделенной VM наборы не перезапускались.
+
+### 2026-12-22 — повторный полный прогон (буфер освобождён)
+
+После освобождения буфера (`OpenClipboard` ok, owner=0) наборы
+перезапущены. `cargo test --workspace` — 355 passed, 0 failed, 1 ignored;
+VM-набор `cargo test -p tking-app --features vm-tests --test vm` — 3 passed
+(буфер перезаписан тестовым текстом); оконный `agent_tests` с QA-профилем
+`%TEMP%\tking-agent-qa` — 1 passed (3.97 с). CI на `dfcf9f8` — success.
