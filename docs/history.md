@@ -3168,4 +3168,17 @@ app 71 + 1 ignored. Живой E2E с omo: после `end_selection` и вво�
 `const_is_empty` в `crates/setup`). Clipboard-интеграция
 (`tests/clipboard.rs`) и оконный `agent_tests` в этой сессии падают на
 `OpenClipboard` → ERROR_ACCESS_DENIED: буфер держит Chrome (pid 25984,
-`GetClipboardOwner` → chrome.exe), к правкам отношения не имеет.
+`GetClipboardOwner` → chrome.exe), к правкам отношения не имеет; в CI
+(чистый раннер) `cargo test --workspace` прошёл.
+
+Релиз `tking` `v0.14.2` (2026-12-22, коммит `f2a0092`, тег `v0.14.2`):
+фикс копирования/вставки в omo (ADR 0028), `Cargo.toml`/`Cargo.lock` 0.14.2,
+каталог без изменений (agent 0.11.1, min_tking 0.14.0). CI `51020103890`
+success, release `51020118695` success; ассеты:
+`tking-0.14.2-x86_64-pc-windows-gnu.zip` (2961252 байт, sha256
+`e4b3e5420e869d7501b6715c7d52b8d18b06da607b266449769c7a6aa719bc37`),
+`tking-setup-0.14.2.exe` (7426048 байт, sha256
+`e2f41cc47356c13906a077f2ee92651fc6d3fdebfdf6c64850ffc064f29bede3`),
+`SHA256SUMS`; скачаны, sha256 сверен с `SHA256SUMS`, `tking.exe --version`
+→ `tking 0.14.2`, в архиве `tking.exe`, `tking-gui.exe`, `ghostty-vt.dll`,
+`README.md`, `LICENSE-libghostty-vt.txt`.
