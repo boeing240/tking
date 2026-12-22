@@ -3119,3 +3119,15 @@ mid-stream `closed` в `pump_output`, handshake релизера в `shutdown`-�
 комментарий про `ime_commit`, `spawn_surface` отдаёт старый pty reaper'у;
 открыто (LOW, follow-up): дубли тестовых `TempDir`/`Capture`, общий
 `PaneId(1)` у main и quick в `App::user_event`.
+
+Релиз `tking` `v0.14.1` (2026-12-22, коммит `b999767`, тег `v0.14.1`):
+фиксы ревью 0.14.0 (п. 1–7), `Cargo.toml`/`Cargo.lock` 0.14.1, каталог
+без изменений (agent 0.11.1, min_tking 0.14.0). CI `51005950972` success,
+release `51005965063` success; ассеты:
+`tking-0.14.1-x86_64-pc-windows-gnu.zip` (2960357 байт, sha256
+`93785d4795cdcfd771662e5955f650f761adfd301f62ff2344e135cec2005f55`),
+`tking-setup-0.14.1.exe` (7424000 байт, sha256
+`1c9300d976c8a244a889e20b4d29a0019852b6e82d26d5d4bfa9836e6a22d10a`),
+`SHA256SUMS`; скачаны, sha256 сверен с `SHA256SUMS`, `tking.exe --version`
+→ `tking 0.14.1`, в архиве `tking.exe`, `tking-gui.exe`, `ghostty-vt.dll`,
+`README.md`, `LICENSE-libghostty-vt.txt`.

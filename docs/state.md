@@ -1,18 +1,18 @@
 # State
 
 > Current position; evidence `docs/history.md`. Keep under 10 KB.
-> Last updated: 2026-12-22 (ревью 0.14.0)
+> Last updated: 2026-12-22 (релиз 0.14.1)
 
 ## Goal
 
-Стабилизация tking 0.14.0. ADRs 0004–0027, `ROADMAP.md`.
+Стабилизация tking 0.14.x (выпущен 0.14.1). ADRs 0004–0027, `ROADMAP.md`.
 
 ## Now
 
 - [Agent mode](plans/agent-mode.md): **1.1–1.5, 2.1–2.9 done** (tking `v0.14.0`,
   agent `v0.11.0`/`v0.11.1`, каталог 0.11.1).
-- [0.14.0 review](plans/review-0.14.md): п. 1–7 done. Открыты «Спорные
-  решения» плана; релиз 0.14.x (bump, тег, каталог) — отдельным шагом.
+- [0.14.0 review](plans/review-0.14.md): п. 1–7 done, выпущено в `v0.14.1`
+  (2026-12-22). Открыты «Спорные решения» плана.
 - Не коммитить: `tking-agent/docs_alias/`, `tking/.tmp-agent/`,
   `tking/.omo/`.
 
