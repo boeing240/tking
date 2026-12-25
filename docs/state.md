@@ -1,7 +1,7 @@
 # State
 
 > Current position; evidence `docs/history.md`. Keep under 10 KB.
-> Last updated: 2026-12-25 (локальный PANE-01)
+> Last updated: 2026-12-25 (оконный CLIP-01)
 
 ## Goal
 
@@ -12,10 +12,10 @@
 - [Agent mode](plans/agent-mode.md) 1.1–1.5, 2.1–2.9 done (0.14.0; agent/каталог 0.11.1).
 - [Ревью 0.14.0](plans/review-0.14.md) 1–7 в 0.14.1, спорные решения открыты.
 - [Копирование/вставка](decisions/0028-copy-paste-selection.md) в 0.14.2.
-- [Windows-регресс](plans/integration-regression.md): п. 1 (`tests/vm.rs`),
-  п. 2 — CLIP-01..08 (`headless/clipboard.rs`), п. 3 — оконный CLIP-01
-  написан, на VM не прогнан (не закоммичен); п. 4 — TAB-02
-  (`headless/tabs.rs`), PANE-01 (`headless/panes.rs`), дальше PANE-06.
+- [Windows-регресс](plans/integration-regression.md): п. 1–2 done; п. 3 —
+  оконный CLIP-01 (`tests/vm.rs`) написан, локально 10/10, на выделенной
+  VM не прогнан; п. 4 — TAB-02 (`headless/tabs.rs`), PANE-01
+  (`headless/panes.rs`), дальше PANE-06.
 - Не коммитить: `tking-agent/docs_alias/`, `tking/.tmp-agent/`, `tking/.omo/`.
 
 ## Pitfalls
@@ -25,9 +25,9 @@
 - Frameless winit window answers `HTCLIENT` everywhere: app owns drag,
   resize (5 px band), double-click maximize; DWM shadow needs
   `DwmExtendFrameIntoClientArea` 1 px. `winit` caches `VISIBLE`: toggle the
-  quick window via `Window::set_visible`, not `ShowWindow`. State saves only
-  on clean exit; tests post `WM_CLOSE`. `cargo build --release` builds only
-  libraries; the window is `-p tking-app`.
+  quick window via `Window::set_visible`, not `ShowWindow`. State saves on
+  clean exit only; tests post `WM_CLOSE`. `cargo build --release` builds
+  libraries only; window is `-p tking-app`.
 
 ### Panes, rendering, search
 
@@ -37,20 +37,19 @@
 - ConPTY keeps its own buffer: `spawn_surface` sets
   `Session::set_resize_pull_scrollback(false)` (growing appends blank rows).
 - `HashMap<PaneId, Surface>`: frames from `iter_mut()` filtered by visible
-  rects; keys/wheel/selection go to the focused pane.
-  `close_surface` closes pane, tab, window; a live child asks the close
-  dialog, an exited one keeps its pane `(exited)`. Закрытие не ждёт
-  процессы: `Reaper` (фоновый поток) делает `pty.kill()`+`drop` и
-  `agent.kill()`+`wait()`; `Surface.closed` → `pump_output` дренирует канал
-  до EOF без пересылки; `shutdown` → `reaper.drain()`. `Surface.pty` stays in
-  agent mode (shell alive behind alt-screen, its `Output` dropped). Glyph
-  atlas is shared: overflow clears and rebuilds the frame or UVs go stale.
+  rects; keys/wheel/selection go to the focused pane. `close_surface`
+  closes pane/tab/window; live child → close dialog, exited keeps pane
+  `(exited)`. Закрытие не ждёт процессы: `Reaper` делает `pty.kill()`+`drop`
+  и `agent.kill()`+`wait()`; `Surface.closed` → `pump_output` дренирует
+  канал до EOF без пересылки; `shutdown` → `reaper.drain()`. `Surface.pty`
+  stays in agent mode (shell alive behind alt-screen, its `Output` dropped).
+  Glyph atlas is shared: overflow clears and rebuilds the frame or UVs go
+  stale.
 - Scenes paint base solids, base glyphs, then overlays (`begin_overlay` for
   find bar/scrollbar). `Search` lives on the UI thread; convert
   `GhosttySelection` to viewport at once; `search_set` never under a render
-  borrow. Clipboard callbacks run inside `vt_write`: reply once, never call
-  back into the terminal. OSC 8/URLs untrusted: cap length, allow
-  `http`/`https`/`mailto`.
+  borrow. Clipboard callbacks run inside `vt_write`: reply once, no
+  re-entry. OSC 8/URLs untrusted: cap length, allow `http`/`https`/`mailto`.
 
 ### Input and vt
 
@@ -59,19 +58,19 @@
   раскладкой ради текста (`,` на RU Slash, `А`, `!`), идёт в
   `KeyInput.consumed_mods` (`app/src/input.rs::consumed_mods`) →
   `ghostty_key_event_set_consumed_mods`; без него Ghostty шлёт `CSI u`
-  вместо utf8, а `mods` хранит исходные модификаторы. Numpad Enter is
-  `KeyCode::Enter` (`input::numpad_code`) → `\x1b[57414u`; plain
-  Enter stays `\r`. Empty cells have no text (style runs break).
-  Selection highlight swaps **resolved** colors (both `None` → nothing).
-  `ghostty_tracked_grid_ref_snapshot` takes no terminal; a drag anchor must
-  be tracked. Выделение: библиотека трекает ячейки (скролл, resize), но не
-  перерисовку; `Session` фиксирует текст в `end_selection`/`select_word_at`/
-  `select_line_at`. `Ctrl+C` без выделения — в программу.
+  вместо utf8, а `mods` хранит исходные. Numpad Enter — `KeyCode::Enter`
+  (`input::numpad_code`) → `\x1b[57414u`; plain Enter — `\r`. Empty cells
+  have no text (style runs break). Selection highlight swaps **resolved**
+  colors (both `None` → nothing). `ghostty_tracked_grid_ref_snapshot` takes
+  no terminal; a drag anchor must be tracked. Выделение: библиотека
+  трекает ячейки (скролл, resize), но не перерисовку; `Session` фиксирует
+  текст в `end_selection`/`select_word_at`/`select_line_at`. `Ctrl+C` без
+  выделения — в программу.
 
 ### Config and themes
 
 - `theme = X` replaces the theme at its line; later color lines live in
-  `ThemeOverrides`. `build.rs` generates the catalog from
+  `ThemeOverrides`. `build.rs` builds the catalog from
   `crates/core/themes/*.conf`; `%APPDATA%\tking\themes` wins.
   Config watch: `ConfigLoad.watched` (root + includes, read or not);
   `ConfigWatch.record` before error check keeps working config.
@@ -90,9 +89,9 @@
 - PowerShell 5.1 clears the screen (`ESC[2J`) on its first prompt after
   marks and libghostty-vt drops that row; rows live in `Session::prompt_rows`.
   Don't send `133;A`; `tking.ps1` sends `9;9`, `133;B/C/D`. `Restricted`
-  refuses `.ps1` in `%APPDATA%`.
-  PowerShell/cmd title the window with their exe path (`tab_title` ignores
-  it); a prompt row starting with a blank cell is skipped when painting bars.
+  refuses `.ps1` in `%APPDATA%`. PS/cmd title the window with their exe
+  path (`tab_title` ignores it); a prompt row starting with a blank cell is
+  skipped when painting bars.
 
 ### Extensions and the bridge
 
@@ -101,26 +100,25 @@
 - Bridge: per-surface pipe `\\.\pipe\tking-ext-<pid>-<n>`, env `TKING_BRIDGE`
   + `TKING_BRIDGE_TOKEN`; `hello {token, api}`; `known_method` + `allows`;
   `workspace.zoom` (api 2) defaults to the calling pane; `workspace.open
-  {fullscreen}` zooms. Push-команды (без `id`): `on_command` только после
-  ответа с объектным `result`; обратно: `Bridge::send_command`.
+  {fullscreen}` zooms. Push (без `id`): `on_command` только после ответа с
+  объектным `result`; обратно: `Bridge::send_command`.
 - agent-mode: `agent.input` (`agent_input::{key,paste,resize}_command`): key
   `{key, mods, text, action, unshifted}`; `State::route_key`,
   `ime_commit`/`paste_from_clipboard` → `paste`, `apply_layout` → `resize`;
   только при `agent_target` (Running). `AgentPane.status`: Starting до hello —
   ввод глотается, `Output` отброшен; `about_to_wait` → `poll_agent_starts`
-  (дедлайн 10 s) снимает режим; hello → Running. `agent.frame {ansi}` →
+  (10 s) снимает режим; hello → Running. `agent.frame {ansi}` →
   `agent_frame` (feed в VT + refresh, только при `agent_panes`), `agent.exit`
   → `leave_agent_mode`. Alt-screen `ESC[?1049h`/`l` в `Session::feed`; вход не
-  убивает shell-PTY (`Output` отброшен), запускает `agent.exe --agent-mode`
-  без PTY; выход возвращает шелл.
+  убивает shell-PTY, запускает `agent.exe --agent-mode` без PTY; выход
+  возвращает шелл.
 - Named pipes: один handle не переносит одновременные `ReadFile`/`WriteFile`
   (`ERROR_PIPE_CLOSING`/232). Обе стороны — один I/O-поток: `PeekNamedPipe`
   (2 мс) → `ReadFile` если есть данные, запись между опросами (`serve` +
   `events.try_recv`, `io_loop` + `jobs.try_recv`). `Pipe::close` — флаг +
-  `CancelIoEx`, `CloseHandle` в `drop`. `BridgeClosed` снимает bridge только
-  если `Bridge::is_closed()`. `WinHttpReadData` блокирует до заполнения
-  буфера: 512 → ~0.3 s батчи; SSE decode UTF-8 per line; shell output whole
-  (UTF-8, else OEM CP).
+  `CancelIoEx`, `CloseHandle` в `drop`. `BridgeClosed` снимает bridge, если
+  `Bridge::is_closed()`. `WinHttpReadData` блокирует до заполнения буфера:
+  512 → ~0.3 s батчи; SSE — UTF-8 per line; shell output whole (UTF-8/OEM).
 - Scrollbar: `ui::frame::scrollbar_visible` — одно условие для отрисовки и
   мыши; скрытая полоса не берёт мышь, `scroll_drag` чистят `apply_layout`/
   `cursor_moved`.
@@ -137,31 +135,33 @@
 
 ### Agent
 
-- Agent-mode live QA — игнор-тест `agent_tests`; TUI (pinned panel в
-  DECSTBM, `ESC[?2026h`…`l`, `tui/*`, `agent/*`) и tking-agent — см. его
-  `state.md`.
+- Live QA — игнор-тест `agent_tests`; TUI (`tui/*`, `agent/*`) и
+  tking-agent — см. его `state.md`.
 
 ### Process and verification
 
-- Проверки запускать отдельно. `cargo test --workspace` без
-  `TKING_SHELL_INTEGRATION` (иначе `integration.rs` не видит `OSC 9;9`).
-  Обычный прогон буфер не трогает; VM-набор и
-  `-- --ignored agent_tests::` — только на VM. Перед релизом — полный набор
-  (AGENTS.md). Без foreground `SendInput` даёт 5, сообщения — `WM_*`,
-  снимок — `PrintWindow(hwnd, hdc, 2)`.
+- Проверки отдельно. `cargo test --workspace` без `TKING_SHELL_INTEGRATION`
+  (иначе `integration.rs` не видит `OSC 9;9`). Обычный прогон буфер не
+  трогает; VM-набор и `-- --ignored agent_tests::` — только на VM. Перед
+  релизом — полный набор (AGENTS.md). Без foreground `SendInput` даёт 5,
+  сообщения — `WM_*`, снимок — `PrintWindow(hwnd, hdc, 2)`.
 - Headless-тесты (`crates/app/src/app/headless.rs`): `State` с
   `TestWindow`/`MemoryClipboard` (Empty/Text/Image)/каналом событий и
-  реальным ConPTY; диалоги вставки пишутся в `State::paste_dialogs`;
+  реальным ConPTY; диалоги вставки — `State::paste_dialogs`;
   `WindowHost`/`Proxy`/`Option<SwapChain>` в `app.rs`. `CommandSpec.env`
-  заменяет окружение целиком — не передавать его PowerShell; PS 5.1
-  читает `.ps1` без BOM как ANSI, `[Text.Encoding]::UTF8` пишет BOM —
-  `UTF8Encoding($false)`. Фикстура: `Child`/`READY_ECHO_SCRIPT`/
-  `pane_has_line` в `headless.rs`, `confirm_close_answer`, `reaper.drain()`.
+  заменяет окружение целиком; PS 5.1 читает `.ps1` без BOM как ANSI,
+  `[Text.Encoding]::UTF8` пишет BOM — `UTF8Encoding($false)`. Фикстура:
+  `Child`/`READY_ECHO_SCRIPT`/`pane_has_line`, `confirm_close_answer`,
+  `reaper.drain()`.
 - CI GNU+MinGW после push, ассеты тега immutable, 404 = релиза нет.
-- `-- --ignored agent_tests::` (один `EventLoop` на процесс).
-  Без диалогов: `agent_spawn`/`agent_errors`/`confirm_close_answer`.
-  `Bridge` хранит `Endpoint`, `agent_connect_timeout` сокращает hello.
-  Для live agent 0.11.1: `APPDATA=%TEMP%\tking-agent-qa`, лог
-  `TKING_AGENT_DEBUG`, любой `TKING_AGENT_KEY_OPENAI`. `BlockingPty` ждёт
-  сигнал в Drop до 5 s. Пустой workspace: `visible_rects` пуст,
-  `apply_layout` выходит. `launch_error` → `State::new` Err.
+- VM-набор (`tests/vm.rs`): `lock()` возвращает прежний текст буфера
+  (если был); `TKING_INSTANCE_NAME` изолирует мьютекс/канал; окно — по pid,
+  `SendInput` только при foreground, ожидания — курсор окна и подсветка
+  (`PrintWindow`), DIB — BGRA; нужен 100% масштаб (96 DPI).
+- `-- --ignored agent_tests::` (один `EventLoop` на процесс). Без диалогов:
+  `agent_spawn`/`agent_errors`/`confirm_close_answer`. `Bridge` хранит
+  `Endpoint`, `agent_connect_timeout` сокращает hello. Live agent 0.11.1:
+  `APPDATA=%TEMP%\tking-agent-qa`, лог `TKING_AGENT_DEBUG`, любой
+  `TKING_AGENT_KEY_OPENAI`. `BlockingPty` ждёт сигнал в Drop до 5 s. Пустой
+  workspace: `visible_rects` пуст, `apply_layout` выходит. `launch_error` →
+  `State::new` Err.

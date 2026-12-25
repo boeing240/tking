@@ -3464,3 +3464,40 @@ ignored); 5 прогонов `app::headless::` подряд (10 тестов: CL
 TAB-02 + PANE-01) без падений. Мутация: фокус по мыши в `mouse_left`
 отключён (`false && focus_pane`) — PANE-01 красный (`left: PaneId(1)`,
 `right: PaneId(3)` на клике по нижней правой панели); файл восстановлен.
+
+### 2026-12-25 — оконный CLIP-01 (регресс, п. 3)
+
+Работа сделана 2026-12-22/23, дописана и закоммичена 2026-12-25.
+`crates/app/tests/vm.rs`: тест
+`clip_01_window_drag_and_ctrl_c_copies_the_unicode_word` запускает
+собранный `tking-gui` (`CARGO_BIN_EXE_tking-gui`) с временным профилем,
+`--config-file`, `shell-integration = false`, `window-save-state = never`
+и изолированным именем экземпляра; находит окно по pid, ждёт стабильную
+клиентскую область и кадр (`PrintWindow(PW_RENDERFULLCONTENT)`: слово
+`привет` в ячейках 0..5 первой строки), забирает фокус и `SendInput`
+тащит мышь по клеткам (0,0)→(5,0), нажимает Ctrl+C и ждёт в системном
+буфере `привет`; затем кликом по пустой клетке снимает выделение,
+тащит (7,0)→(9,0) и получает `мир`; вводит `ok`+Enter и проверяет файл
+наблюдения дочернего PowerShell; закрывает окно `WM_CLOSE` и ждёт
+успешный выход. Ожидания детерминированные: перед нажатием тест ждёт,
+что приложение обработало `CursorMoved` (курсор окна в `GetCursorInfo`),
+перед отпусканием — что кадр показывает подсветку выделения; позиция
+курсора проверяется с повтором (промах 1–2 px лечится повтором).
+`lock()` в `vm.rs` запоминает прежний текст буфера хоста и возвращает
+его после каждого теста набора (если текст там был); `DesktopGuard`
+возвращает курсор и фокус.
+`crates/app/src/instance.rs`: `TKING_INSTANCE_NAME` (пустое значение —
+как без переменной) переносит имена мьютекса и канала, чтобы окно теста
+не сталкивалось с запущенным tking; юнит-тест
+`instance_names_follow_the_override`. `crates/app/Cargo.toml`: фичи
+`Win32_Storage_Xps` (`PrintWindow`) и `Win32_UI_HiDpi`
+(`GetDpiForWindow`). Проверки: `cargo fmt --all -- --check`; clippy
+`tking-app --all-targets -D warnings` (с `--features vm-tests` и без);
+`cargo test --workspace` (без `TKING_SHELL_INTEGRATION`) — 363 passed,
+0 failed, 1 ignored (app 82 + 1 ignored); VM-набор `cargo test -p
+tking-app --features vm-tests --test vm` — 10/10 прогонов подряд по
+4 passed на локальном рабочем столе при 100% масштабе (96 DPI);
+выделенной VM нет (`tool.devices` показал только `local`), на ней набор
+ещё не прогонялся, масштаб ≠ 100% не проверялся. Мутация:
+отключено копирование по Ctrl+C — тест упал на ожидании буфера
+(`host-sentinel-12345` вместо `привет`); файл восстановлен.

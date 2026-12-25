@@ -21,6 +21,22 @@ use windows::core::PCWSTR;
 const MUTEX_NAME: &str = "Local\\boeing240-tking";
 const PIPE_NAME: &str = r"\\.\pipe\boeing240-tking";
 
+/// The mutex and pipe names; `TKING_INSTANCE_NAME` moves both aside so a
+/// test window does not collide with the user's running instance.
+fn names(override_name: Option<&str>) -> (String, String) {
+    match override_name.filter(|name| !name.is_empty()) {
+        Some(name) => (
+            format!("Local\\{name}-mutex"),
+            format!(r"\\.\pipe\{name}-pipe"),
+        ),
+        None => (MUTEX_NAME.to_owned(), PIPE_NAME.to_owned()),
+    }
+}
+
+fn instance_names() -> (String, String) {
+    names(std::env::var("TKING_INSTANCE_NAME").ok().as_deref())
+}
+
 /// What a second launch asks the running window to do.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InstanceCommand {
@@ -66,7 +82,7 @@ impl Drop for Guard {
 
 /// Claim the single-instance mutex; `None` when another instance owns it.
 pub fn claim() -> Option<Guard> {
-    let name = wide(MUTEX_NAME);
+    let name = wide(&instance_names().0);
     // SAFETY: `name` is a valid NUL-terminated string.
     let handle = unsafe { CreateMutexW(None, true, PCWSTR(name.as_ptr())) }.ok()?;
     // SAFETY: the call has no preconditions and reports the last call's error.
@@ -84,7 +100,7 @@ pub fn claim() -> Option<Guard> {
 
 /// Send one command to the running instance.
 pub fn send(command: InstanceCommand) -> Result<(), String> {
-    let name = wide(PIPE_NAME);
+    let name = wide(&instance_names().1);
     // SAFETY: `name` is a valid NUL-terminated string.
     let pipe = unsafe {
         CreateFileW(
@@ -112,7 +128,7 @@ pub fn send(command: InstanceCommand) -> Result<(), String> {
 /// Listen for commands from later launches on a background thread.
 pub fn listen(mut on_command: impl FnMut(InstanceCommand) + Send + 'static) {
     thread::spawn(move || {
-        let name = wide(PIPE_NAME);
+        let name = wide(&instance_names().1);
         loop {
             // SAFETY: `name` is valid and the buffer sizes are plain numbers.
             let pipe = unsafe {
@@ -174,5 +190,21 @@ mod tests {
         }
         assert_eq!(InstanceCommand::parse(""), None);
         assert_eq!(InstanceCommand::parse("close"), None);
+    }
+
+    #[test]
+    fn instance_names_follow_the_override() {
+        assert_eq!(names(None), (MUTEX_NAME.to_owned(), PIPE_NAME.to_owned()));
+        assert_eq!(
+            names(Some("tking-test")),
+            (
+                "Local\\tking-test-mutex".to_owned(),
+                r"\\.\pipe\tking-test-pipe".to_owned()
+            )
+        );
+        assert_eq!(
+            names(Some("")),
+            (MUTEX_NAME.to_owned(), PIPE_NAME.to_owned())
+        );
     }
 }
