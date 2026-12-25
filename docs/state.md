@@ -1,7 +1,7 @@
 # State
 
 > Current position; evidence `docs/history.md`. Keep under 10 KB.
-> Last updated: 2026-12-25 (оконный CLIP-01)
+> Last updated: 2026-12-25 (локальный PANE-06)
 
 ## Goal
 
@@ -13,9 +13,8 @@
 - [Ревью 0.14.0](plans/review-0.14.md) 1–7 в 0.14.1, спорные решения открыты.
 - [Копирование/вставка](decisions/0028-copy-paste-selection.md) в 0.14.2.
 - [Windows-регресс](plans/integration-regression.md): п. 1–2 done; п. 3 —
-  оконный CLIP-01 (`tests/vm.rs`) написан, локально 10/10, на выделенной
-  VM не прогнан; п. 4 — TAB-02 (`headless/tabs.rs`), PANE-01
-  (`headless/panes.rs`), дальше PANE-06.
+  оконный CLIP-01 локально 10/10, на VM не прогнан; п. 4 — TAB-02,
+  PANE-01, PANE-06 (`headless/`), дальше WIN-01 и В-части — на VM.
 - Не коммитить: `tking-agent/docs_alias/`, `tking/.tmp-agent/`, `tking/.omo/`.
 
 ## Pitfalls
@@ -26,8 +25,8 @@
   resize (5 px band), double-click maximize; DWM shadow needs
   `DwmExtendFrameIntoClientArea` 1 px. `winit` caches `VISIBLE`: toggle the
   quick window via `Window::set_visible`, not `ShowWindow`. State saves on
-  clean exit only; tests post `WM_CLOSE`. `cargo build --release` builds
-  libraries only; window is `-p tking-app`.
+  clean exit only; tests post `WM_CLOSE`. `--release` builds libs only;
+  окно — `-p tking-app`.
 
 ### Panes, rendering, search
 
@@ -39,9 +38,9 @@
 - `HashMap<PaneId, Surface>`: frames from `iter_mut()` filtered by visible
   rects; keys/wheel/selection go to the focused pane. `close_surface`
   closes pane/tab/window; live child → close dialog, exited keeps pane
-  `(exited)`. Закрытие не ждёт процессы: `Reaper` делает `pty.kill()`+`drop`
-  и `agent.kill()`+`wait()`; `Surface.closed` → `pump_output` дренирует
-  канал до EOF без пересылки; `shutdown` → `reaper.drain()`. `Surface.pty`
+  `(exited)`. Закрытие не ждёт процессы: `Reaper` (`pty.kill()`+`drop`,
+  `agent.kill()`+`wait()`); `Surface.closed` → `pump_output` дренирует до
+  EOF без пересылки; `shutdown` → `reaper.drain()`. `Surface.pty`
   stays in agent mode (shell alive behind alt-screen, its `Output` dropped).
   Glyph atlas is shared: overflow clears and rebuilds the frame or UVs go
   stale.
@@ -72,7 +71,7 @@
 - `theme = X` replaces the theme at its line; later color lines live in
   `ThemeOverrides`. `build.rs` builds the catalog from
   `crates/core/themes/*.conf`; `%APPDATA%\tking\themes` wins.
-  Config watch: `ConfigLoad.watched` (root + includes, read or not);
+  `ConfigLoad.watched` (root + includes, read or not);
   `ConfigWatch.record` before error check keeps working config.
   `global:` keybind names only `toggle_quick_terminal`.
 
@@ -89,9 +88,9 @@
 - PowerShell 5.1 clears the screen (`ESC[2J`) on its first prompt after
   marks and libghostty-vt drops that row; rows live in `Session::prompt_rows`.
   Don't send `133;A`; `tking.ps1` sends `9;9`, `133;B/C/D`. `Restricted`
-  refuses `.ps1` in `%APPDATA%`. PS/cmd title the window with their exe
-  path (`tab_title` ignores it); a prompt row starting with a blank cell is
-  skipped when painting bars.
+  refuses `.ps1` in `%APPDATA%`. PS/cmd title with exe path (`tab_title`
+  ignores it); a prompt row starting with a blank cell is skipped when
+  painting bars.
 
 ### Extensions and the bridge
 
@@ -135,27 +134,25 @@
 
 ### Agent
 
-- Live QA — игнор-тест `agent_tests`; TUI (`tui/*`, `agent/*`) и
-  tking-agent — см. его `state.md`.
+- Live QA — игнор-тест `agent_tests`; TUI и tking-agent — см. его
+  `state.md`.
 
 ### Process and verification
 
 - Проверки отдельно. `cargo test --workspace` без `TKING_SHELL_INTEGRATION`
-  (иначе `integration.rs` не видит `OSC 9;9`). Обычный прогон буфер не
-  трогает; VM-набор и `-- --ignored agent_tests::` — только на VM. Перед
-  релизом — полный набор (AGENTS.md). Без foreground `SendInput` даёт 5,
-  сообщения — `WM_*`, снимок — `PrintWindow(hwnd, hdc, 2)`.
-- Headless-тесты (`crates/app/src/app/headless.rs`): `State` с
-  `TestWindow`/`MemoryClipboard` (Empty/Text/Image)/каналом событий и
-  реальным ConPTY; диалоги вставки — `State::paste_dialogs`;
-  `WindowHost`/`Proxy`/`Option<SwapChain>` в `app.rs`. `CommandSpec.env`
-  заменяет окружение целиком; PS 5.1 читает `.ps1` без BOM как ANSI,
-  `[Text.Encoding]::UTF8` пишет BOM — `UTF8Encoding($false)`. Фикстура:
-  `Child`/`READY_ECHO_SCRIPT`/`pane_has_line`, `confirm_close_answer`,
-  `reaper.drain()`.
+  (иначе нет `OSC 9;9`). Обычный прогон буфер не трогает; VM-набор и
+  `-- --ignored agent_tests::` — только на VM. Перед релизом — полный
+  набор (AGENTS.md). Без foreground `SendInput` даёт 5; сообщения —
+  `WM_*`; снимок — `PrintWindow(hwnd, hdc, 2)`.
+- Headless-тесты (`app/headless.rs`): `State` с `TestWindow` и реальным
+  ConPTY; `CommandSpec.env` заменяет окружение целиком; PS 5.1 читает
+  `.ps1` без BOM как ANSI, `UTF8Encoding($false)` — без BOM. Фикстура:
+  `Child`/`pane_has_line`/`process_alive`/`start_with_files`. ConPTY:
+  `ClosePseudoConsole` и закрытие writer `Session` шлют `CTRL_CLOSE`; на
+  24H2+ первый возвращается сразу, конец очистки — смерть процесса.
 - CI GNU+MinGW после push, ассеты тега immutable, 404 = релиза нет.
-- VM-набор (`tests/vm.rs`): `lock()` возвращает прежний текст буфера
-  (если был); `TKING_INSTANCE_NAME` изолирует мьютекс/канал; окно — по pid,
+- VM-набор (`tests/vm.rs`): `lock()` возвращает прежний буфер;
+  `TKING_INSTANCE_NAME` изолирует мьютекс/канал; окно — по pid,
   `SendInput` только при foreground, ожидания — курсор окна и подсветка
   (`PrintWindow`), DIB — BGRA; нужен 100% масштаб (96 DPI).
 - `-- --ignored agent_tests::` (один `EventLoop` на процесс). Без диалогов:

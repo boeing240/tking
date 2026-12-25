@@ -4,12 +4,7 @@
 use std::fs;
 use std::path::Path;
 
-use windows::Win32::Foundation::{CloseHandle, STILL_ACTIVE};
-use windows::Win32::System::Threading::{
-    GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
-};
-
-use super::{Child, pane_has_line, type_text};
+use super::{Child, pane_has_line, process_alive, type_text};
 
 /// Records its process id next to the observation file, prints `ready`,
 /// then echoes every input line back with a `got:` prefix.
@@ -36,21 +31,6 @@ fn pids_in(dir: &Path) -> Vec<u32> {
         .collect();
     pids.sort_unstable();
     pids
-}
-
-/// Whether `pid` is still a running process.
-fn process_alive(pid: u32) -> bool {
-    // SAFETY: a plain query on a pid the fixture's own child reported; the
-    // handle is closed before returning.
-    unsafe {
-        let Ok(handle) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else {
-            return false;
-        };
-        let mut code = 0u32;
-        let ok = GetExitCodeProcess(handle, &mut code).is_ok();
-        let _ = CloseHandle(handle);
-        ok && code == STILL_ACTIVE.0 as u32
-    }
 }
 
 #[test]

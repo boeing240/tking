@@ -3,6 +3,7 @@
 //! real ConPTY and VT, with no window, pointer or system clipboard.
 
 mod clipboard;
+mod pane06;
 mod panes;
 mod tabs;
 
@@ -17,6 +18,10 @@ use tking_core::{
     WindowGeometry, Workspace,
 };
 use tking_ui::Ui;
+use windows::Win32::Foundation::{CloseHandle, STILL_ACTIVE};
+use windows::Win32::System::Threading::{
+    GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+};
 use winit::dpi::{PhysicalPosition, PhysicalSize};
 use winit::error::ExternalError;
 use winit::event::ElementState;
@@ -343,7 +348,16 @@ struct Child {
 
 impl Child {
     fn start(name: &str, script: &str) -> Child {
+        Child::start_with_files(name, script, &[])
+    }
+
+    /// Like `start`, with extra fixture scripts written next to the main
+    /// one (each gets a UTF-8 BOM).
+    fn start_with_files(name: &str, script: &str, files: &[(&str, &str)]) -> Child {
         let dir = TempDir::new(name);
+        for (file, content) in files {
+            fs::write(dir.path().join(file), format!("\u{feff}{content}")).expect("fixture file");
+        }
         let script_path = dir.path().join("child.ps1");
         let observed = dir.path().join("input.txt");
         // Windows PowerShell 5.1 reads a script without a BOM as ANSI.
@@ -444,6 +458,21 @@ impl Child {
         let path = dir.path().to_path_buf();
         drop(dir);
         assert!(!path.exists(), "temp dir removed: {}", path.display());
+    }
+}
+
+/// Whether `pid` is still a running process.
+fn process_alive(pid: u32) -> bool {
+    // SAFETY: a plain query on a pid the fixture's own child reported; the
+    // handle is closed before returning.
+    unsafe {
+        let Ok(handle) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else {
+            return false;
+        };
+        let mut code = 0u32;
+        let ok = GetExitCodeProcess(handle, &mut code).is_ok();
+        let _ = CloseHandle(handle);
+        ok && code == STILL_ACTIVE.0 as u32
     }
 }
 

@@ -3501,3 +3501,46 @@ tking-app --features vm-tests --test vm` — 10/10 прогонов подряд
 ещё не прогонялся, масштаб ≠ 100% не проверялся. Мутация:
 отключено копирование по Ctrl+C — тест упал на ожидании буфера
 (`host-sentinel-12345` вместо `привет`); файл восстановлен.
+
+### 2026-12-25 — локальный PANE-06 (регресс, п. 4)
+
+В `crates/app/src/app/headless.rs` общий хелпер `process_alive` вынесен
+из `tabs.rs`, `Child::start_with_files` пишет дополнительные скрипты
+фикстуры рядом с `child.ps1`. Тест PANE-06 живёт в
+`crates/app/src/app/headless/pane06.rs` (вынесен из `panes.rs` по
+замечанию ревью, чтобы `panes.rs` остался в бюджете 250 строк):
+скрипт `PANE_06_SCRIPT` запускает через `Start-Process -NoNewWindow`
+привязанного к консоли внука (`SLOW_CHILD_SCRIPT`), пути в
+`-ArgumentList` в кавычках (работает и при пробелах в `%TEMP%`): тот
+ставит `SetConsoleCtrlHandler` и на `CTRL_CLOSE_EVENT` пишет
+`closing-<PID>`, держит закрытие до файла `release` (не дольше 4 с) и
+сообщает готовность `grand-ready-<PID>`; родитель пишет
+`grand-<PID>.pid` и эхом отвечает `got:<line>`. Тест
+`pane_06_local_close_pane_with_slow_child_keeps_ui_and_cleans_up`:
+две панели (split вправо, медленная в фокусе), `confirm_close_answer =
+Some(true)` + `close_focused_surface()` закрывает её за 568 µs (порог
+500 ms), поверхность удалена, фокус вернулся на первую панель; фоновая
+очистка доходит до внука (`closing-<PID>`, прямой ребёнок умирает —
+ждём опросом, внук жив); ввод `ok` в оставшуюся панель доходит
+(`got:ok`), пока внук ещё закрывается (замер: `closing` на 51 ms,
+`got:ok` на 67 ms, внук выходит на 130 ms после `release`); после
+`release` внук завершается, `reaper.drain()` и `process_alive`
+подтверждают конец очистки при живом ребёнке оставшейся панели, ввод
+`k` в неё продолжает работать. Проверки: `cargo fmt --all -- --check`;
+clippy `tking-app --all-targets -D warnings` (с `--features vm-tests` и
+без); `cargo test --workspace` (без `TKING_SHELL_INTEGRATION`) — 364
+passed, 0 failed, 1 ignored (app 83 + 1 ignored); 5 прогонов
+`app::headless::` подряд (11 тестов: CLIP-01..08 + TAB-02 + PANE-01 +
+PANE-06) без падений; прогон с `%TEMP%` с пробелом зелёный. Мутация:
+`close_surface_handle` не отдаёт pty reaper'у и теряет `surface`
+(`std::mem::forget`) — PANE-06 красный (`slow child asked to close:
+timed out`); файл восстановлен. Вариант «только `kill()` без
+закрытия ConPTY» тест не валит: закрытие писателя `Session` (входной
+трубы ConPTY) само шлёт `CTRL_CLOSE` привязанным процессам (проверено
+зондом: `closing` через 100 ms после drop писателя при живом pty). На
+Windows 11 24H2+ (build 26100+) `ClosePseudoConsole` возвращается сразу
+(документация Microsoft), поэтому блокирующий teardown здесь не
+воспроизвести: ожидание конца очистки идёт по смерти процесса, а
+порог 500 ms на закрытие страхует сборки до 24H2. Ревью: APPROVE
+(WATCH); замечания MEDIUM про неэкранированные пути и LOW про
+тавтологичные проверки исправлены до коммита.
