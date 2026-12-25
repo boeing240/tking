@@ -3,6 +3,7 @@
 //! real ConPTY and VT, with no window, pointer or system clipboard.
 
 mod clipboard;
+mod panes;
 mod tabs;
 
 use std::collections::HashMap;

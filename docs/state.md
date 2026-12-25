@@ -1,7 +1,7 @@
 # State
 
 > Current position; evidence `docs/history.md`. Keep under 10 KB.
-> Last updated: 2026-12-25 (локальный TAB-02)
+> Last updated: 2026-12-25 (локальный PANE-01)
 
 ## Goal
 
@@ -15,7 +15,7 @@
 - [Windows-регресс](plans/integration-regression.md): п. 1 (`tests/vm.rs`),
   п. 2 — CLIP-01..08 (`headless/clipboard.rs`), п. 3 — оконный CLIP-01
   написан, на VM не прогнан (не закоммичен); п. 4 — TAB-02
-  (`headless/tabs.rs`), дальше PANE-01, PANE-06.
+  (`headless/tabs.rs`), PANE-01 (`headless/panes.rs`), дальше PANE-06.
 - Не коммитить: `tking-agent/docs_alias/`, `tking/.tmp-agent/`, `tking/.omo/`.
 
 ## Pitfalls

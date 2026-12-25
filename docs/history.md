@@ -3443,3 +3443,24 @@ ignored); 5 прогонов `app::headless::` подряд (9 тестов: CLI
 TAB-02) без падений. Мутация: `confirm_close_live` всегда возвращает
 `true` — TAB-02 красный (`cancel keeps the tab`, left 1 right 2); файл
 восстановлен.
+
+### 2026-12-25 — локальный PANE-01 (регресс, п. 4)
+
+Новый модуль `crates/app/src/app/headless/panes.rs` (`mod panes;` в
+`headless.rs`). Тест
+`pane_01_local_splits_right_and_down_take_input_by_mouse_and_keyboard`:
+`Ctrl+Shift+O` делит окно вправо, `Ctrl+Shift+E` — вниз; проверяются
+геометрия `pane_rects` (левая панель во всю высоту, правая — в две
+строки) и что фокус после каждого split получает новая панель.
+`Ctrl+Alt+Up`/`Ctrl+Alt+Left` переводят фокус на правую и левую панели,
+клик мышью (`cursor_moved` + `mouse_left`) — на нижнюю правую, верхнюю
+правую и левую; после каждого перехода `type_text` шлёт `k\r`/`o\r`/
+`ok\r` и точный набор `got:`-строк подтверждает, что ввод дошёл только
+в выбранную панель (три живых ConPTY-ребёнка). Проверки:
+`cargo fmt --all -- --check`; clippy `tking-app --all-targets -D warnings`
+(с `--features vm-tests` и без); `cargo test --workspace` (без
+`TKING_SHELL_INTEGRATION`) — 363 passed, 0 failed, 1 ignored (app 82 + 1
+ignored); 5 прогонов `app::headless::` подряд (10 тестов: CLIP-01..08 +
+TAB-02 + PANE-01) без падений. Мутация: фокус по мыши в `mouse_left`
+отключён (`false && focus_pane`) — PANE-01 красный (`left: PaneId(1)`,
+`right: PaneId(3)` на клике по нижней правой панели); файл восстановлен.
