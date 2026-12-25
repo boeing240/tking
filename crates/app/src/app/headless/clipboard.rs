@@ -1,16 +1,9 @@
-use std::fs;
-use std::path::PathBuf;
-use std::sync::Arc;
-use std::time::Duration;
-
-use tking_core::{Clipboard, CommandSpec, GhosttyKey, KeyAction, KeyInput, PaneId};
-use winit::dpi::PhysicalSize;
+use tking_core::{Clipboard, GhosttyKey};
 use winit::event::{ElementState, MouseScrollDelta};
 use winit::keyboard::ModifiersState;
 
 use super::{
-    MemoryClipboard, State, TempDir, UserEvent, cell_position, locate_word, mpsc, pane_screen,
-    pump, state, type_text,
+    Child, READY_ECHO_SCRIPT, cell_position, locate_word, pane_has_line, pane_screen, type_text,
 };
 use crate::input;
 
@@ -68,18 +61,6 @@ $line = [Console]::ReadLine()
 [IO.File]::WriteAllText($args[0], $line, [System.Text.UTF8Encoding]::new($false))
 ";
 
-/// Prints a ready marker, then echoes every input line back with a `got:`
-/// prefix, so a test can tell which pane received which text.
-const PASTE_SCRIPT: &str = "\
-$ErrorActionPreference = 'Stop'
-Write-Output 'ready'
-while ($true) {
-    $line = [Console]::ReadLine()
-    if ($null -eq $line) { break }
-    Write-Output \"got:$line\"
-}
-";
-
 /// Enables bracketed paste, prints `ready`, then reads raw input until the
 /// paste end marker and writes the received text into the observation file.
 const BRACKETED_PASTE_SCRIPT: &str = "\
@@ -112,129 +93,6 @@ while (-not $text.EndsWith(\"$([char]27)[201~\")) {
 }
 [IO.File]::WriteAllText($args[0], $text, [System.Text.UTF8Encoding]::new($false))
 ";
-
-/// The visible rows of `pane`, independent of focus.
-fn pane_has_line(state: &mut State, pane: PaneId, line: &str) -> bool {
-    pane_screen(state, pane)
-        .iter()
-        .any(|row| row.trim_end() == line)
-}
-
-/// A one-pane headless app running a controlled PowerShell child, with the
-/// observation file the child writes its input into.
-struct Child {
-    state: State,
-    rx: mpsc::Receiver<UserEvent>,
-    clipboard: Arc<MemoryClipboard>,
-    observed: PathBuf,
-    dir: TempDir,
-}
-
-impl Child {
-    fn start(name: &str, script: &str) -> Child {
-        let dir = TempDir::new(name);
-        let script_path = dir.path().join("child.ps1");
-        let observed = dir.path().join("input.txt");
-        // Windows PowerShell 5.1 reads a script without a BOM as ANSI.
-        fs::write(&script_path, format!("\u{feff}{script}")).expect("script");
-        let clipboard = Arc::new(MemoryClipboard::default());
-        let command = CommandSpec {
-            program: "powershell.exe".to_owned(),
-            args: vec![
-                "-NoProfile".to_owned(),
-                "-ExecutionPolicy".to_owned(),
-                "Bypass".to_owned(),
-                "-File".to_owned(),
-                script_path.to_string_lossy().into_owned(),
-                observed.to_string_lossy().into_owned(),
-            ],
-            // Outside the fixture directory, so the dying child cannot keep
-            // the directory open while cleanup runs.
-            cwd: Some(std::env::temp_dir()),
-            env: Vec::new(),
-        };
-        let (state, rx) = state(command, clipboard.clone(), PhysicalSize::new(800, 400));
-        Child {
-            state,
-            rx,
-            clipboard,
-            observed,
-            dir,
-        }
-    }
-
-    fn wait_for(&mut self, what: &str, done: impl FnMut(&mut State) -> bool) {
-        pump(
-            &mut self.state,
-            &self.rx,
-            what,
-            Duration::from_secs(20),
-            done,
-        );
-    }
-
-    fn wait_observed(&mut self, text: &str) {
-        let observed = &self.observed;
-        pump(
-            &mut self.state,
-            &self.rx,
-            "child input",
-            Duration::from_secs(10),
-            |_| fs::read_to_string(observed).is_ok_and(|line| line == text),
-        );
-    }
-
-    fn drag_over_word(&mut self, word: &str) {
-        let (pane, col, row) = locate_word(&mut self.state, word).expect("word on screen");
-        let start = cell_position(&self.state, pane, col, row);
-        let end = cell_position(
-            &self.state,
-            pane,
-            col + word.chars().count() as u16 - 1,
-            row,
-        );
-        self.state.cursor_moved(start);
-        self.state.mouse_left(ElementState::Pressed);
-        self.state.cursor_moved(end);
-        self.state.mouse_left(ElementState::Released);
-        assert!(self.state.focused_has_selection(), "drag selected cells");
-        self.state.redraw();
-    }
-
-    fn ctrl_c(&mut self) -> Option<String> {
-        let mods = input::modifiers(ModifiersState::CONTROL);
-        assert!(self.state.run_chord(GhosttyKey::C, mods));
-        self.clipboard.text()
-    }
-
-    /// Ctrl+C without a selection is not consumed by the copy binding and
-    /// reaches the program as `^C`, the way `State::key` routes a chord the
-    /// binding lets pass.
-    fn ctrl_c_to_program(&mut self) {
-        let mods = input::modifiers(ModifiersState::CONTROL);
-        assert!(
-            !self.state.run_chord(GhosttyKey::C, mods),
-            "Ctrl+C passes to the program"
-        );
-        let input = KeyInput {
-            key: GhosttyKey::C,
-            mods,
-            action: KeyAction::Press,
-            consumed_mods: 0,
-            text: String::new(),
-            unshifted: Some('c'),
-        };
-        assert!(self.state.route_key(input), "Ctrl+C delivered");
-    }
-
-    fn finish(self) {
-        let Child { mut state, dir, .. } = self;
-        state.shutdown();
-        let path = dir.path().to_path_buf();
-        drop(dir);
-        assert!(!path.exists(), "temp dir removed: {}", path.display());
-    }
-}
 
 #[test]
 fn clip_01_local_drag_and_ctrl_c_copies_the_unicode_word() {
@@ -291,7 +149,7 @@ fn clip_03_local_ctrl_c_without_selection_interrupts_the_command() {
 
 #[test]
 fn clip_04_local_paste_goes_once_to_the_focused_pane() {
-    let mut child = Child::start("tking-clip04", PASTE_SCRIPT);
+    let mut child = Child::start("tking-clip04", READY_ECHO_SCRIPT);
     let first = child.state.workspace.focused_pane();
     child.wait_for("first child ready", |state| {
         pane_has_line(state, first, "ready")
@@ -351,7 +209,7 @@ fn clip_04_local_paste_goes_once_to_the_focused_pane() {
 
 #[test]
 fn clip_05_local_ctrl_v_without_text_pastes_nothing() {
-    let mut child = Child::start("tking-clip05", PASTE_SCRIPT);
+    let mut child = Child::start("tking-clip05", READY_ECHO_SCRIPT);
     let pane = child.state.workspace.focused_pane();
     child.wait_for("child ready", |state| pane_has_line(state, pane, "ready"));
 

@@ -3421,3 +3421,25 @@ ignored); 5 прогонов CLIP-01..08 подряд без падений и �
 в `%TEMP%`. Мутация: в `paste_from_clipboard` обход `session.paste` и
 прямая запись текста в pty — CLIP-08 падает по таймауту (дочерний
 процесс не видит закрывающего маркера); файл восстановлен.
+
+### 2026-12-25 — локальный TAB-02 (регресс, п. 4)
+
+В `crates/app/src/app/headless.rs` вынесены общие хелперы фикстуры:
+`Child` (управляемый PowerShell-процесс в реальном ConPTY), `pane_has_line`,
+`READY_ECHO_SCRIPT`; `clipboard.rs` их переиспользует. Новый модуль
+`crates/app/src/app/headless/tabs.rs`: скрипт `TAB_SCRIPT` пишет рядом с
+файлом наблюдения `pid-<PID>`, печатает `ready` и эхом отвечает
+`got:<line>`. Тест
+`tab_02_local_close_tab_with_live_process_cancel_keeps_and_confirm_ends_it`:
+две вкладки с живыми процессами; `confirm_close_answer = Some(false)` +
+`close_tab(1)` — вкладка, поверхность и процесс живы, ввод `ok` доходит
+до её ребёнка; `Some(true)` + `close_tab(1)` — вкладка закрыта, фокус на
+первой, `reaper.drain()` и `OpenProcess`/`GetExitCodeProcess` подтверждают
+смерть её процесса при живом первом, ввод первой работает. Проверки:
+`cargo fmt --all --check`; clippy `tking-app --all-targets -D warnings` (с
+`--features vm-tests` и без); `cargo test --workspace` (без
+`TKING_SHELL_INTEGRATION`) — 362 passed, 0 failed, 1 ignored (app 81 + 1
+ignored); 5 прогонов `app::headless::` подряд (9 тестов: CLIP-01..08 +
+TAB-02) без падений. Мутация: `confirm_close_live` всегда возвращает
+`true` — TAB-02 красный (`cancel keeps the tab`, left 1 right 2); файл
+восстановлен.

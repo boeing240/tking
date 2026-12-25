@@ -1,7 +1,7 @@
 # State
 
 > Current position; evidence `docs/history.md`. Keep under 10 KB.
-> Last updated: 2026-12-22 (локальный CLIP-08)
+> Last updated: 2026-12-25 (локальный TAB-02)
 
 ## Goal
 
@@ -12,10 +12,10 @@
 - [Agent mode](plans/agent-mode.md) 1.1–1.5, 2.1–2.9 done (0.14.0; agent/каталог 0.11.1).
 - [Ревью 0.14.0](plans/review-0.14.md) 1–7 в 0.14.1, спорные решения открыты.
 - [Копирование/вставка](decisions/0028-copy-paste-selection.md) в 0.14.2.
-- [Windows-регресс](plans/integration-regression.md): п. 1 (`tests/vm.rs`,
-  `vm-tests`), п. 2 — локальный CLIP-01..08 (`app/headless.rs`,
-  `cargo test -p tking-app --lib clip_0`); дальше п. 3 (оконный CLIP-01 на
-  выделенной VM).
+- [Windows-регресс](plans/integration-regression.md): п. 1 (`tests/vm.rs`),
+  п. 2 — CLIP-01..08 (`headless/clipboard.rs`), п. 3 — оконный CLIP-01
+  написан, на VM не прогнан (не закоммичен); п. 4 — TAB-02
+  (`headless/tabs.rs`), дальше PANE-01, PANE-06.
 - Не коммитить: `tking-agent/docs_alias/`, `tking/.tmp-agent/`, `tking/.omo/`.
 
 ## Pitfalls
@@ -137,14 +137,15 @@
 
 ### Agent
 
-- Agent-mode live QA — игнор-тест `agent_tests`. Agent TUI (pinned panel
-  в DECSTBM, `ESC[?2026h`…`l`, `tui/*`, `agent/*`) и tking-agent — см. его
-  `state.md` и `docs/history.md`.
+- Agent-mode live QA — игнор-тест `agent_tests`; TUI (pinned panel в
+  DECSTBM, `ESC[?2026h`…`l`, `tui/*`, `agent/*`) и tking-agent — см. его
+  `state.md`.
 
 ### Process and verification
 
-- Проверки запускать отдельно. `cargo test -p tking-app` без
-  `TKING_SHELL_INTEGRATION`. Обычный прогон буфер не трогает; VM-набор и
+- Проверки запускать отдельно. `cargo test --workspace` без
+  `TKING_SHELL_INTEGRATION` (иначе `integration.rs` не видит `OSC 9;9`).
+  Обычный прогон буфер не трогает; VM-набор и
   `-- --ignored agent_tests::` — только на VM. Перед релизом — полный набор
   (AGENTS.md). Без foreground `SendInput` даёт 5, сообщения — `WM_*`,
   снимок — `PrintWindow(hwnd, hdc, 2)`.
@@ -154,7 +155,8 @@
   `WindowHost`/`Proxy`/`Option<SwapChain>` в `app.rs`. `CommandSpec.env`
   заменяет окружение целиком — не передавать его PowerShell; PS 5.1
   читает `.ps1` без BOM как ANSI, `[Text.Encoding]::UTF8` пишет BOM —
-  `UTF8Encoding($false)`.
+  `UTF8Encoding($false)`. Фикстура: `Child`/`READY_ECHO_SCRIPT`/
+  `pane_has_line` в `headless.rs`, `confirm_close_answer`, `reaper.drain()`.
 - CI GNU+MinGW после push, ассеты тега immutable, 404 = релиза нет.
 - `-- --ignored agent_tests::` (один `EventLoop` на процесс).
   Без диалогов: `agent_spawn`/`agent_errors`/`confirm_close_answer`.

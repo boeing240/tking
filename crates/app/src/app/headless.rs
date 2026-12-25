@@ -3,6 +3,7 @@
 //! real ConPTY and VT, with no window, pointer or system clipboard.
 
 mod clipboard;
+mod tabs;
 
 use std::collections::HashMap;
 use std::fs;
@@ -17,6 +18,7 @@ use tking_core::{
 use tking_ui::Ui;
 use winit::dpi::{PhysicalPosition, PhysicalSize};
 use winit::error::ExternalError;
+use winit::event::ElementState;
 use winit::keyboard::ModifiersState;
 use winit::window::{CursorIcon, ResizeDirection, WindowId};
 
@@ -24,6 +26,7 @@ use super::{
     BLINK_INTERVAL, CONFIG_POLL, ConfigWatch, Proxy, Reaper, Role, State, UserEvent, WindowHost,
     notify, taskbar, ui_config,
 };
+use crate::input;
 
 /// A window that keeps its size and ignores every OS call.
 struct TestWindow {
@@ -305,6 +308,141 @@ fn type_text(state: &mut State, text: &str) {
             unshifted,
         };
         state.route_key(input);
+    }
+}
+
+/// Prints a ready marker, then echoes every input line back with a `got:`
+/// prefix, so a test can tell which pane received which text.
+const READY_ECHO_SCRIPT: &str = "\
+$ErrorActionPreference = 'Stop'
+Write-Output 'ready'
+while ($true) {
+    $line = [Console]::ReadLine()
+    if ($null -eq $line) { break }
+    Write-Output \"got:$line\"
+}
+";
+
+/// The visible rows of `pane`, independent of focus.
+fn pane_has_line(state: &mut State, pane: PaneId, line: &str) -> bool {
+    pane_screen(state, pane)
+        .iter()
+        .any(|row| row.trim_end() == line)
+}
+
+/// A one-pane headless app running a controlled PowerShell child, with the
+/// observation file the child writes its input into.
+struct Child {
+    state: State,
+    rx: mpsc::Receiver<UserEvent>,
+    clipboard: Arc<MemoryClipboard>,
+    observed: PathBuf,
+    dir: TempDir,
+}
+
+impl Child {
+    fn start(name: &str, script: &str) -> Child {
+        let dir = TempDir::new(name);
+        let script_path = dir.path().join("child.ps1");
+        let observed = dir.path().join("input.txt");
+        // Windows PowerShell 5.1 reads a script without a BOM as ANSI.
+        fs::write(&script_path, format!("\u{feff}{script}")).expect("script");
+        let clipboard = Arc::new(MemoryClipboard::default());
+        let command = CommandSpec {
+            program: "powershell.exe".to_owned(),
+            args: vec![
+                "-NoProfile".to_owned(),
+                "-ExecutionPolicy".to_owned(),
+                "Bypass".to_owned(),
+                "-File".to_owned(),
+                script_path.to_string_lossy().into_owned(),
+                observed.to_string_lossy().into_owned(),
+            ],
+            // Outside the fixture directory, so the dying child cannot keep
+            // the directory open while cleanup runs.
+            cwd: Some(std::env::temp_dir()),
+            env: Vec::new(),
+        };
+        let (state, rx) = state(command, clipboard.clone(), PhysicalSize::new(800, 400));
+        Child {
+            state,
+            rx,
+            clipboard,
+            observed,
+            dir,
+        }
+    }
+
+    fn wait_for(&mut self, what: &str, done: impl FnMut(&mut State) -> bool) {
+        pump(
+            &mut self.state,
+            &self.rx,
+            what,
+            Duration::from_secs(20),
+            done,
+        );
+    }
+
+    fn wait_observed(&mut self, text: &str) {
+        let observed = &self.observed;
+        pump(
+            &mut self.state,
+            &self.rx,
+            "child input",
+            Duration::from_secs(10),
+            |_| fs::read_to_string(observed).is_ok_and(|line| line == text),
+        );
+    }
+
+    fn drag_over_word(&mut self, word: &str) {
+        let (pane, col, row) = locate_word(&mut self.state, word).expect("word on screen");
+        let start = cell_position(&self.state, pane, col, row);
+        let end = cell_position(
+            &self.state,
+            pane,
+            col + word.chars().count() as u16 - 1,
+            row,
+        );
+        self.state.cursor_moved(start);
+        self.state.mouse_left(ElementState::Pressed);
+        self.state.cursor_moved(end);
+        self.state.mouse_left(ElementState::Released);
+        assert!(self.state.focused_has_selection(), "drag selected cells");
+        self.state.redraw();
+    }
+
+    fn ctrl_c(&mut self) -> Option<String> {
+        let mods = input::modifiers(ModifiersState::CONTROL);
+        assert!(self.state.run_chord(GhosttyKey::C, mods));
+        self.clipboard.text()
+    }
+
+    /// Ctrl+C without a selection is not consumed by the copy binding and
+    /// reaches the program as `^C`, the way `State::key` routes a chord the
+    /// binding lets pass.
+    fn ctrl_c_to_program(&mut self) {
+        let mods = input::modifiers(ModifiersState::CONTROL);
+        assert!(
+            !self.state.run_chord(GhosttyKey::C, mods),
+            "Ctrl+C passes to the program"
+        );
+        let input = KeyInput {
+            key: GhosttyKey::C,
+            mods,
+            action: KeyAction::Press,
+            consumed_mods: 0,
+            text: String::new(),
+            unshifted: Some('c'),
+        };
+        assert!(self.state.route_key(input), "Ctrl+C delivered");
+    }
+
+    fn finish(self) {
+        let Child { mut state, dir, .. } = self;
+        state.shutdown();
+        let path = dir.path().to_path_buf();
+        drop(dir);
+        assert!(!path.exists(), "temp dir removed: {}", path.display());
     }
 }
 
