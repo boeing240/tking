@@ -9,9 +9,8 @@
 
 ## Now
 
-- [Фиксы окна и агента](plans/bugfix-0.14.4.md) — active: п. 1 (окно
-  сжималось при перетаскивании) и п. 2 (агент занимает часть экрана,
-  tking + tking-agent) сделаны 2026-12-27; дальше п. 3 (скролл чата) →
+- [Фиксы окна и агента](plans/bugfix-0.14.4.md) — active: п. 1–3
+  (окно, полноэкранный агент, скролл чата) сделаны 2026-12-27; дальше
   релиз 0.14.4 (tking) и 0.11.2 (tking-agent).
 - [Планы](plans/README.md) — индекс; планы агента — `tking-agent/docs/plans`.
 - [Ревью 0.14.0](plans/review-0.14.md) 1–7 в 0.14.1, спорные решения открыты.
@@ -24,11 +23,10 @@
 
 ### Window and desktop
 
-- Frameless winit window answers `HTCLIENT` everywhere: app owns drag,
-  resize (5 px band), double-click maximize; DWM shadow needs
-  `DwmExtendFrameIntoClientArea` 1 px. После `drag_window()` winit шлёт
-  фиктивный `WM_MOUSEMOVE(0,0)` → `CursorMoved(0,0)`; гасить
-  `ignore_origin_cursor`, иначе следующий press — `NorthWest`-resize. `winit` caches `VISIBLE`: toggle the
+- Frameless window owns drag, resize (5 px band), double-click maximize;
+  DWM shadow via `DwmExtendFrameIntoClientArea` 1 px. После `drag_window()`
+  winit шлёт фиктивный `CursorMoved(0,0)` — гасить `ignore_origin_cursor`,
+  иначе следующий press = `NorthWest`-resize. `winit` caches `VISIBLE`: toggle the
   quick window via `Window::set_visible`, not `ShowWindow`. State saves on
   clean exit only; tests post `WM_CLOSE`. `--release` builds libs only;
   окно — `-p tking-app`.
@@ -89,12 +87,11 @@
 
 ### Shell integration
 
-- PowerShell 5.1 clears the screen (`ESC[2J`) on its first prompt after
-  marks and libghostty-vt drops that row; rows live in `Session::prompt_rows`.
-  Don't send `133;A`; `tking.ps1` sends `9;9`, `133;B/C/D`. `Restricted`
-  refuses `.ps1` in `%APPDATA%`. PS/cmd title with exe path (`tab_title`
-  ignores it); a prompt row starting with a blank cell is skipped when
-  painting bars.
+- PS 5.1 clears screen (`ESC[2J`) on first prompt after marks; row lost by
+  libghostty-vt — rows in `Session::prompt_rows`. Don't send `133;A`;
+  `tking.ps1` sends `9;9`, `133;B/C/D`. `Restricted` refuses `.ps1` in
+  `%APPDATA%`. PS/cmd title with exe path ignored by `tab_title`; prompt row
+  with blank first cell skipped when painting bars.
 
 ### Extensions and the bridge
 
@@ -103,7 +100,9 @@
 - `agent_manifest()` must list the installed agent's permissions: without
   `terminal.read` `context.pane` fails and the agent TUI falls back to
   80×24. tking-agent `BridgeFrontend::apply` records `Input::Resize` in
-  `cols/rows` so `size()`/`Tui::resize()` see the new size.
+  `cols/rows` so `size()`/`Tui::resize()` see the new size. VT агента —
+  обычный экран (не `?1049h`): на alt-screen прокрутка `DECSTBM` теряет
+  строки, колесо не листает чат.
 - Bridge: per-surface pipe `\\.\pipe\tking-ext-<pid>-<n>`, env `TKING_BRIDGE`
   + `TKING_BRIDGE_TOKEN`; `hello {token, api}`; `known_method` + `allows`;
   `workspace.zoom` (api 2) defaults to the calling pane; `workspace.open

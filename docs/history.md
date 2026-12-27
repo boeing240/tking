@@ -3865,3 +3865,21 @@ press без движения мыши попадал в `resize_direction((0,0)
 `cargo fmt --all --check` и `cargo clippy --workspace --all-targets --
 -D warnings` зелёные в обоих репозиториях. Оконную приёмку вживую не делали.
 Правка tking-agent выходит в 0.11.2 (отдельный шаг релиза).
+
+### 2026-12-27 — фикс 3/3: скролл чата в агенте
+
+План [bugfix-0.14.4](plans/bugfix-0.14.4.md), пункт 3. Причина:
+`enter_agent_mode` заливал в VT агента `ESC[?1049h` (альтернативный
+экран); у alt-screen нет scrollback, а прокрутка области `DECSTBM` с
+`top = 0` у libghostty-vt идёт веткой `deleteLines` — ушедшие вверх
+строки транскрипта терялись, `session.scroll` нечего было листать.
+Фикс: `ENTER_ALT_SCREEN` и `feed` убраны (`crates/app/src/app.rs`); VT
+агента — обычный экран, шелл живёт в отдельном `hidden_shell` (ADR
+0029). Регресс: `agent_mode_transcript_keeps_scrollback`
+(`headless/agent_bridge.rs`) — кадр с областью прокрутки и числом строк
+больше высоты панели даёт непустой scrollback, `scroll_focused(-3)`
+двигает viewport к `transcript 00`; с временно возвращённым `?1049h`
+тест падает (`Scrollbar { total: 18, offset: 0, len: 18 }`).
+`cargo test --workspace` — 371 passed, 0 failed, 2 ignored (tking-app
+lib 90); `cargo clippy --workspace --all-targets -- -D warnings` и
+`cargo fmt --all --check` зелёные. Оконную приёмку вживую не делали.

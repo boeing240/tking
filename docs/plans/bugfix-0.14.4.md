@@ -94,6 +94,15 @@ Status: active, 2026-12-27. Три бага из отчёта пользоват
   идёт в scrollback; если после фикса всплывёт отдельный дефект pager
   (`TranscriptView::rebuild` сохраняет сырой offset при resize и прыгает к
   совпадению поиска), чинить его отдельным пунктом в tking-agent.
+- Сделано: `ENTER_ALT_SCREEN` и его `feed` убраны из `enter_agent_mode`
+  (`app.rs`); VT агента — обычный экран. Тест
+  `agent_mode_transcript_keeps_scrollback` (`headless/agent_bridge.rs`):
+  кадр с областью прокрутки `DECSTBM` и строками больше высоты панели
+  даёт scrollback, `scroll_focused(-3)` двигает viewport к самой старой
+  строке. С временно возвращённым `?1049h` тест падает (`total == len`).
+  `cargo test --workspace` — 371 passed, 0 failed, 2 ignored (tking-app
+  lib 90); `cargo fmt --all --check` и `cargo clippy --workspace
+  --all-targets -- -D warnings` зелёные. Оконную приёмку вживую не делали.
 
 ## Порядок
 

@@ -6,7 +6,7 @@ use std::sync::mpsc;
 use tking_core::Value;
 use winit::dpi::PhysicalSize;
 
-use super::{Child, READY_ECHO_SCRIPT, TestWindow, pane_has_line};
+use super::{Child, READY_ECHO_SCRIPT, TestWindow, pane_has_line, pane_screen};
 use crate::app::bridge;
 
 #[test]
@@ -78,6 +78,42 @@ fn agent_bridge_context_pane_reports_the_pane_size() {
         result.get("rows").and_then(Value::as_u64),
         Some(rows as u64),
         "{reply}"
+    );
+    child.finish();
+}
+
+#[test]
+fn agent_mode_transcript_keeps_scrollback() {
+    let mut child = Child::start("tking-agent-scroll", READY_ECHO_SCRIPT);
+    let pane = child.state.workspace.focused_pane();
+    child.wait_for("shell ready", |state| pane_has_line(state, pane, "ready"));
+    child.state.enter_agent_mode(pane);
+    assert!(child.state.agent_panes.contains_key(&pane));
+    let (_, rows) = child.state.surfaces[&pane].session.size().unwrap();
+    let bottom = rows - 1;
+    // The agent TUI scrolls its transcript inside a DECSTBM region with a
+    // panel row below it; lines leaving the top must reach the scrollback.
+    let mut frame = format!("\x1b[1;{bottom}r");
+    for line in 0..=rows {
+        frame.push_str(&format!("\x1b[{bottom};1Htranscript {line:02}\r\n"));
+    }
+    child.state.agent_frame(pane, &frame);
+    let bar = child
+        .state
+        .surfaces
+        .get(&pane)
+        .unwrap()
+        .session
+        .scrollbar()
+        .expect("scrollbar");
+    assert!(bar.total > bar.len, "transcript leaves scrollback: {bar:?}");
+    let bottom_screen = pane_screen(&mut child.state, pane);
+    child.state.scroll_focused(-3);
+    let scrolled = pane_screen(&mut child.state, pane);
+    assert_ne!(scrolled, bottom_screen, "wheel up moves the viewport");
+    assert!(
+        scrolled.iter().any(|row| row.contains("transcript 00")),
+        "oldest transcript row is readable in scrollback: {scrolled:?}"
     );
     child.finish();
 }

@@ -555,9 +555,6 @@ struct AgentChild {
 /// or return a stand-in child.
 type AgentSpawn = Box<dyn FnMut(&CommandSpec) -> std::io::Result<std::process::Child>>;
 
-/// The agent uses a non-scrolling alternate screen in its own VT.
-const ENTER_ALT_SCREEN: &[u8] = b"\x1b[?1049h";
-
 /// Desktop shell that runs `agent.exe` for `--agent-mode`.
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -2629,8 +2626,8 @@ impl State {
     }
 
     /// Hand the pane over to the agent: the agent drives the pane's VT
-    /// through the pane's bridge, and the shell keeps running behind the
-    /// alternate screen until the agent leaves.
+    /// through the pane's bridge, and the live shell stays in its own VT
+    /// until the agent leaves.
     fn enter_agent_mode(&mut self, pane: PaneId) {
         let Some(surface) = self.surfaces.get(&pane) else {
             return;
@@ -2666,7 +2663,6 @@ impl State {
         let agent_session = surface.session.size().and_then(|(cols, rows)| {
             let mut session = self.new_pane_session(cols, rows)?;
             session.resize(cols, rows, cell.cell_width, cell.cell_height)?;
-            session.feed(ENTER_ALT_SCREEN);
             Ok(session)
         });
         let agent_session = match agent_session {
