@@ -3844,3 +3844,24 @@ press без движения мыши попадал в `resize_direction((0,0)
 `drag_resize_window`. `cargo test --workspace` — 369 passed, 0 failed,
 2 ignored; `cargo fmt --all --check` и `cargo clippy --workspace
 --all-targets -- -D warnings` зелёные. Оконную приёмку вживую не делали.
+
+### 2026-12-27 — фикс 2/3: агент занимает весь экран
+
+План [bugfix-0.14.4](plans/bugfix-0.14.4.md), пункт 2. Причины: (1)
+`agent_manifest()` в tking давал bridge agent-mode только `workspace`, а
+`context.pane` требует `terminal.read` — `BridgeFrontend::new` получал
+отказ и откатывался к 80×24; (2) `BridgeFrontend` не записывал
+`cols/rows` из `agent.input {kind:"resize"}`, поэтому `size()` и
+`Tui::resize()` оставались на старом размере. Фикс: `agent_manifest()`
+получает права установленного манифеста (`terminal.read`,
+`terminal.input`, `workspace`, `dialogs`, `notify`, `app.rs`);
+`BridgeFrontend::apply` обновляет `cols/rows` из `Input::Resize` до
+очереди (`tking-agent/src/frontend.rs`). Тесты:
+`agent_bridge_context_pane_reports_the_pane_size` (`headless/agent_bridge.rs`:
+окно 1400×900, hello содержит `terminal.read`, `context.pane` отдаёт
+размер VT панели > 80×24) и `the_frontend_reads_keys_paste_and_resize_from_the_inbox`
+(`size() == (120, 40)` после resize). Проверки: `cargo test --workspace`
+— tking 89 lib + остальные наборы (2 ignored), tking-agent 325 passed;
+`cargo fmt --all --check` и `cargo clippy --workspace --all-targets --
+-D warnings` зелёные в обоих репозиториях. Оконную приёмку вживую не делали.
+Правка tking-agent выходит в 0.11.2 (отдельный шаг релиза).

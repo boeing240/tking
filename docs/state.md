@@ -10,15 +10,14 @@
 ## Now
 
 - [Фиксы окна и агента](plans/bugfix-0.14.4.md) — active: п. 1 (окно
-  сжималось при перетаскивании) сделан 2026-12-27; дальше п. 2 (агент
-  занимает часть экрана) → п. 3 (скролл чата) → релиз 0.14.4.
-- [Планы](plans/README.md) — индекс; планы агента — в `tking-agent/docs/plans`.
+  сжималось при перетаскивании) и п. 2 (агент занимает часть экрана,
+  tking + tking-agent) сделаны 2026-12-27; дальше п. 3 (скролл чата) →
+  релиз 0.14.4 (tking) и 0.11.2 (tking-agent).
+- [Планы](plans/README.md) — индекс; планы агента — `tking-agent/docs/plans`.
 - [Ревью 0.14.0](plans/review-0.14.md) 1–7 в 0.14.1, спорные решения открыты.
 - [Копирование/вставка](decisions/0028-copy-paste-selection.md) в 0.14.2.
 - [M20](plans/integration-regression.md) закрыт (56/56), 0.14.3 выпущен
-  2026-12-27 (`3dd646d`, тег `v0.14.3`, run 52119064430): WIN-09, EXT-06;
-  ZIP `dd9a8106…`, установщик `781c0a9c…`; ассеты на чистой VM не
-  проверялись (решение пользователя), детали — history.
+  2026-12-27 (тег `v0.14.3`); детали — history.
 - Не коммитить: `tking-agent/docs_alias/`, `tking/.tmp-agent/`, `tking/.omo/`.
 
 ## Pitfalls
@@ -61,8 +60,8 @@
   encoder drops a modified key with no text (Ctrl+D). Shift, съеденный
   раскладкой ради текста (`,` на RU Slash, `А`, `!`), идёт в
   `KeyInput.consumed_mods` (`app/src/input.rs::consumed_mods`) →
-  `ghostty_key_event_set_consumed_mods`; без него Ghostty шлёт `CSI u`
-  вместо utf8, а `mods` хранит исходные. Numpad Enter — `KeyCode::Enter`
+  `ghostty_key_event_set_consumed_mods`, иначе Ghostty шлёт `CSI u`
+  вместо utf8. Numpad Enter — `KeyCode::Enter`
   (`input::numpad_code`) → `\x1b[57414u`; plain Enter — `\r`. Empty cells
   have no text (style runs break). Selection highlight swaps **resolved**
   colors (both `None` → nothing). `ghostty_tracked_grid_ref_snapshot` takes
@@ -101,6 +100,10 @@
 
 - Extensions in `%APPDATA%\tking\extensions\<id>`, staging
   `%LOCALAPPDATA%\tking\extensions\tmp`; catalog on manager/list/install.
+- `agent_manifest()` must list the installed agent's permissions: without
+  `terminal.read` `context.pane` fails and the agent TUI falls back to
+  80×24. tking-agent `BridgeFrontend::apply` records `Input::Resize` in
+  `cols/rows` so `size()`/`Tui::resize()` see the new size.
 - Bridge: per-surface pipe `\\.\pipe\tking-ext-<pid>-<n>`, env `TKING_BRIDGE`
   + `TKING_BRIDGE_TOKEN`; `hello {token, api}`; `known_method` + `allows`;
   `workspace.zoom` (api 2) defaults to the calling pane; `workspace.open

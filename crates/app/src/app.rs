@@ -4728,7 +4728,13 @@ fn agent_manifest() -> tking_core::Manifest {
         summary: String::new(),
         author: String::new(),
         homepage: None,
-        permissions: vec![tking_core::extension::Permission::Workspace],
+        permissions: vec![
+            tking_core::extension::Permission::TerminalRead,
+            tking_core::extension::Permission::TerminalInput,
+            tking_core::extension::Permission::Workspace,
+            tking_core::extension::Permission::Dialogs,
+            tking_core::extension::Permission::Notify,
+        ],
         surfaces: vec![tking_core::Surface {
             id: "agent".to_owned(),
             title: "Agent".to_owned(),

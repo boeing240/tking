@@ -2,6 +2,7 @@
 //! (`docs/plans/integration-regression.md`): the real `State` handlers over a
 //! real ConPTY and VT, with no window, pointer or system clipboard.
 
+mod agent_bridge;
 mod clipboard;
 mod ext06;
 mod pane06;

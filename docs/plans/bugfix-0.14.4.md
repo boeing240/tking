@@ -32,7 +32,7 @@ Status: active, 2026-12-27. Три бага из отчёта пользоват
   `drag_resize_window`. `cargo test --workspace` — 369 passed, 2 ignored;
   fmt и clippy зелёные.
 
-## 2. Агент занимает только часть экрана в полноэкранном терминале
+## 2. Агент занимает только часть экрана в полноэкранном терминале — сделано 2026-12-27
 
 - Симптом. Если окно терминала развёрнуто (больше 80×24), открытый
   `ctrl+shift+a` агент рисует TUI только в части панели (80×24 в левом
@@ -58,6 +58,15 @@ Status: active, 2026-12-27. Три бага из отчёта пользоват
   `frontend.size()` после `agent.input resize`. Живой `agent_tests` с
   maximized-окном — по возможности. Правка tking-agent входит в релиз
   0.11.2 и обновление `extensions/index.json` (отдельный шаг релиза).
+- Сделано: `agent_manifest()` выдаёт все права установленного манифеста
+  (`app.rs`); `BridgeFrontend::apply` пишет `cols/rows` из `Input::Resize`
+  (`tking-agent/src/frontend.rs`). Тесты:
+  `agent_bridge_context_pane_reports_the_pane_size`
+  (`headless/agent_bridge.rs`, окно 1400×900 → `context.pane` отдаёт размер
+  VT панели) и `the_frontend_reads_keys_paste_and_resize_from_the_inbox`
+  (проверяет `size() == (120, 40)` после resize). `cargo test --workspace`:
+  tking — 89 lib + остальные наборы, 2 ignored; tking-agent — 325 passed;
+  fmt и clippy зелёные. Живую оконную приёмку не делали.
 
 ## 3. Ломается вертикальный скролл чата в агенте
 
