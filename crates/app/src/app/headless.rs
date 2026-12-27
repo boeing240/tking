@@ -9,6 +9,7 @@ mod pane07;
 mod panes;
 mod tabs;
 mod win09;
+mod win_drag;
 
 use std::collections::HashMap;
 use std::fs;
@@ -37,9 +38,26 @@ use super::{
 };
 use crate::input;
 
-/// A window that keeps its size and ignores every OS call.
+/// What the window host was asked to do: drag the window or resize it.
+#[derive(Debug, Default)]
+struct WindowCalls {
+    drags: usize,
+    resizes: Vec<ResizeDirection>,
+}
+
+/// A window that keeps its size and records drag requests.
 struct TestWindow {
     size: PhysicalSize<u32>,
+    calls: Arc<Mutex<WindowCalls>>,
+}
+
+impl TestWindow {
+    fn new(size: PhysicalSize<u32>) -> TestWindow {
+        TestWindow {
+            size,
+            calls: Arc::new(Mutex::new(WindowCalls::default())),
+        }
+    }
 }
 
 impl WindowHost for TestWindow {
@@ -84,10 +102,12 @@ impl WindowHost for TestWindow {
     }
 
     fn drag_window(&self) -> Result<(), ExternalError> {
+        self.calls.lock().unwrap().drags += 1;
         Ok(())
     }
 
-    fn drag_resize_window(&self, _direction: ResizeDirection) -> Result<(), ExternalError> {
+    fn drag_resize_window(&self, direction: ResizeDirection) -> Result<(), ExternalError> {
+        self.calls.lock().unwrap().resizes.push(direction);
         Ok(())
     }
 }
@@ -137,7 +157,7 @@ fn state(
     command: CommandSpec,
     clipboard: Arc<dyn Clipboard>,
     size: PhysicalSize<u32>,
-) -> (State, mpsc::Receiver<UserEvent>) {
+) -> (State, mpsc::Receiver<UserEvent>, Arc<Mutex<WindowCalls>>) {
     let mut config = Config::default();
     config.command = Some(command);
     config.update_check = false;
@@ -148,7 +168,11 @@ fn state(
     config.scrollbar = false;
     let ui = Ui::new(ui_config(&config, 1.0)).expect("headless ui");
     let (tx, rx) = mpsc::channel();
-    let window: Arc<dyn WindowHost> = Arc::new(TestWindow { size });
+    let calls = Arc::new(Mutex::new(WindowCalls::default()));
+    let window: Arc<dyn WindowHost> = Arc::new(TestWindow {
+        size,
+        calls: Arc::clone(&calls),
+    });
     let (workspace, _) = Workspace::new();
     let header_layout = ui.header_layout(size.width, 1);
     let mut state = State {
@@ -167,6 +191,7 @@ fn state(
         header_hover: None,
         cursor_icon: CursorIcon::Default,
         header_click: None,
+        ignore_origin_cursor: false,
         title: None,
         update: None,
         catalog: None,
@@ -227,7 +252,7 @@ fn state(
         clipboard,
     };
     state.apply_layout();
-    (state, rx)
+    (state, rx, calls)
 }
 
 fn pane_screen(state: &mut State, pane: PaneId) -> Vec<String> {
@@ -347,6 +372,7 @@ struct Child {
     state: State,
     rx: mpsc::Receiver<UserEvent>,
     clipboard: Arc<MemoryClipboard>,
+    window_calls: Arc<Mutex<WindowCalls>>,
     observed: PathBuf,
     dir: TempDir,
 }
@@ -383,11 +409,13 @@ impl Child {
             cwd: Some(std::env::temp_dir()),
             env: Vec::new(),
         };
-        let (state, rx) = state(command, clipboard.clone(), PhysicalSize::new(800, 400));
+        let (state, rx, window_calls) =
+            state(command, clipboard.clone(), PhysicalSize::new(800, 400));
         Child {
             state,
             rx,
             clipboard,
+            window_calls,
             observed,
             dir,
         }

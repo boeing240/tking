@@ -3830,3 +3830,17 @@ CI `52118176411` на `3dd646d` — success. Путь черновика в Acti
 PANE-07/TAB-04; остальные покрыты существующим набором
 `cargo test --workspace` и локальной/ручной приёмкой либо закрыты без
 отдельного прогона. Открытых пунктов плана не осталось.
+
+### 2026-12-27 — фикс 1/3: окно не сжимается при перетаскивании
+
+План [bugfix-0.14.4](plans/bugfix-0.14.4.md), пункт 1. Причина: winit
+0.30.13 после `WM_NCLBUTTONDOWN/HTCAPTION` постит фиктивный
+`WM_MOUSEMOVE(0,0)`, который приходит как `CursorMoved(0,0)`; следующий
+press без движения мыши попадал в `resize_direction((0,0)) == NorthWest`
+вместо `drag_window`. Фикс: `State::ignore_origin_cursor` гасит ровно одно
+следующее `CursorMoved(0,0)` после `drag_window` (`crates/app/src/app.rs`).
+Регресс: `win_10_header_drag_ignores_the_dummy_origin_cursor_move`
+(`headless/win_drag.rs`); `TestWindow` пишет вызовы `drag_window`/
+`drag_resize_window`. `cargo test --workspace` — 369 passed, 0 failed,
+2 ignored; `cargo fmt --all --check` и `cargo clippy --workspace
+--all-targets -- -D warnings` зелёные. Оконную приёмку вживую не делали.

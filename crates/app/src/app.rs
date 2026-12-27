@@ -775,6 +775,8 @@ struct State {
     cursor_icon: CursorIcon,
     /// The last press in empty header space, for double-click maximize.
     header_click: Option<(Instant, PhysicalPosition<f64>)>,
+    /// Drop the dummy `CursorMoved(0,0)` winit posts after a header drag.
+    ignore_origin_cursor: bool,
     title: Option<String>,
     update: Option<Version>,
     /// The last fetched extension catalog, for the manager.
@@ -1045,6 +1047,7 @@ impl State {
             header_hover: None,
             cursor_icon: CursorIcon::Default,
             header_click: None,
+            ignore_origin_cursor: false,
             title: None,
             update: None,
             catalog: None,
@@ -4014,6 +4017,10 @@ impl State {
             self.refresh();
             return;
         }
+        // winit answers WM_NCLBUTTONDOWN/HTCAPTION with a dummy WM_MOUSEMOVE
+        // at (0,0), which arrives as CursorMoved(0,0) after the drag; keeping
+        // it would turn the next header press into a NorthWest resize.
+        self.ignore_origin_cursor = true;
         if let Err(err) = self.window.drag_window() {
             eprintln!("tking: {err}");
         }
@@ -4028,6 +4035,12 @@ impl State {
     }
 
     fn cursor_moved(&mut self, position: PhysicalPosition<f64>) {
+        if self.ignore_origin_cursor {
+            self.ignore_origin_cursor = false;
+            if position.x == 0.0 && position.y == 0.0 {
+                return;
+            }
+        }
         self.cursor = position;
         if let Some(drag) = self.scroll_drag {
             if self.scrollbars_shown() {

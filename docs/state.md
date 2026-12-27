@@ -9,16 +9,16 @@
 
 ## Now
 
+- [Фиксы окна и агента](plans/bugfix-0.14.4.md) — active: п. 1 (окно
+  сжималось при перетаскивании) сделан 2026-12-27; дальше п. 2 (агент
+  занимает часть экрана) → п. 3 (скролл чата) → релиз 0.14.4.
 - [Планы](plans/README.md) — индекс; планы агента — в `tking-agent/docs/plans`.
 - [Ревью 0.14.0](plans/review-0.14.md) 1–7 в 0.14.1, спорные решения открыты.
 - [Копирование/вставка](decisions/0028-copy-paste-selection.md) в 0.14.2.
-- [M20](plans/integration-regression.md) закрыт: все 56 сценариев матрицы
-  закрыты; `3dd646d` зелёный (workspace 368 + VM 4 + оконный `agent_tests` 1);
-  WIN-01/WIN-08 — чистая VM (`64261c5`); черновик и публикация
-  ([ADR 0030](decisions/0030-release-draft-publication.md)) исполнены 0.14.3.
-- 0.14.3 выпущен 2026-12-27 (`3dd646d`, тег `v0.14.3`, run 52119064430):
-  фиксы WIN-09, EXT-06; ZIP `dd9a8106…`, установщик `781c0a9c…`. Ассеты на
-  чистой VM не проверялись — пользователь выбрал «Публикуй сразу».
+- [M20](plans/integration-regression.md) закрыт (56/56), 0.14.3 выпущен
+  2026-12-27 (`3dd646d`, тег `v0.14.3`, run 52119064430): WIN-09, EXT-06;
+  ZIP `dd9a8106…`, установщик `781c0a9c…`; ассеты на чистой VM не
+  проверялись (решение пользователя), детали — history.
 - Не коммитить: `tking-agent/docs_alias/`, `tking/.tmp-agent/`, `tking/.omo/`.
 
 ## Pitfalls
@@ -27,7 +27,9 @@
 
 - Frameless winit window answers `HTCLIENT` everywhere: app owns drag,
   resize (5 px band), double-click maximize; DWM shadow needs
-  `DwmExtendFrameIntoClientArea` 1 px. `winit` caches `VISIBLE`: toggle the
+  `DwmExtendFrameIntoClientArea` 1 px. После `drag_window()` winit шлёт
+  фиктивный `WM_MOUSEMOVE(0,0)` → `CursorMoved(0,0)`; гасить
+  `ignore_origin_cursor`, иначе следующий press — `NorthWest`-resize. `winit` caches `VISIBLE`: toggle the
   quick window via `Window::set_visible`, not `ShowWindow`. State saves on
   clean exit only; tests post `WM_CLOSE`. `--release` builds libs only;
   окно — `-p tking-app`.
@@ -138,7 +140,7 @@
 - Проверки отдельно. `cargo test --workspace` без `TKING_SHELL_INTEGRATION`
   (иначе нет `OSC 9;9`). Обычный прогон буфер не трогает; VM-набор и
   `-- --ignored agent_tests::` — только на VM. Перед релизом — полный
-  набор (AGENTS.md). Без foreground `SendInput` даёт 5; сообщения —
+  набор. Без foreground `SendInput` даёт 5; сообщения —
   `WM_*`; снимок — `PrintWindow(hwnd, hdc, 2)`.
 - Headless-тесты (`app/headless.rs`): `State` с `TestWindow` и реальным
   ConPTY; `CommandSpec.env` заменяет окружение целиком; PS 5.1 читает

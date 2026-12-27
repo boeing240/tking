@@ -42,7 +42,7 @@ fn ext_06_local_shell_output_survives_agent_mode_without_leaking_into_it() {
     assert!(child.state.agent_panes.contains_key(&pane));
     let before = child.state.surfaces[&pane].session.size().unwrap();
     let size = PhysicalSize::new(700, 340);
-    child.state.window = Arc::new(TestWindow { size });
+    child.state.window = Arc::new(TestWindow::new(size));
     child.state.resized(size);
     let surface = &child.state.surfaces[&pane];
     let after = surface.session.size().unwrap();

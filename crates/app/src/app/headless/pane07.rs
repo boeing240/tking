@@ -134,7 +134,7 @@ fn pane_07_tab_04_local_measurement() {
             type_text(&mut child.state, &format!("{text}\r"));
 
             let size = PhysicalSize::new(if i % 2 == 0 { 900 } else { 800 }, 400);
-            child.state.window = Arc::new(TestWindow { size });
+            child.state.window = Arc::new(TestWindow::new(size));
             child.state.resized(size);
             child.state.redraw();
             frame_times.push(tick.elapsed());
