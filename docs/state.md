@@ -4,20 +4,21 @@
 
 ## Goal
 
-Стабилизация tking 0.14.x (выпущен 0.14.2). ADRs 0004–0029, `ROADMAP.md`.
+Стабилизация tking 0.14.x: M20 закрыт, 0.14.2 выпущен. ADRs 0004–0030,
+`ROADMAP.md`.
 
 ## Now
 
 - [Планы](plans/README.md) — индекс; планы агента — в `tking-agent/docs/plans`.
 - [Ревью 0.14.0](plans/review-0.14.md) 1–7 в 0.14.1, спорные решения открыты.
 - [Копирование/вставка](decisions/0028-copy-paste-selection.md) в 0.14.2.
-- [M20](plans/integration-regression.md#приоритеты-m20): WIN-09 и EXT-06
-  проверены, PANE-07/TAB-04 измерены локально; очередь и закрытие без правок.
-  WIN-01/WIN-08: пользователь подтвердил чистую VM для `main` (`64261c5`).
-  Далее: изоляция окон, ввод/буфер, закрытие и agent mode на кандидате.
-  Оконный CLIP-01: локально 10/10, не на VM.
-  Прогон `64261c5`: 374 passed, 0 failed. Новые проверки — на актуальном
-  `origin/main`, не на релизном теге (`AGENTS.md`).
+- [M20](plans/integration-regression.md) закрыт 2026-12-27: `2dea1ca`
+  зелёный (workspace 368 + VM 4 + оконный `agent_tests` 1); WIN-01/WIN-08
+  подтверждены на чистой VM (`64261c5`); сборка и публикация разделены
+  черновиком ([ADR 0030](decisions/0030-release-draft-publication.md)).
+  Далее: 0.14.3 (фиксы WIN-09, EXT-06) — bump, dispatch `release.yml` на
+  `main`, проверить ассеты черновика на чистой VM, `workflow_dispatch` с
+  `publish`.
 - Не коммитить: `tking-agent/docs_alias/`, `tking/.tmp-agent/`, `tking/.omo/`.
 
 ## Pitfalls
