@@ -4,18 +4,13 @@
 
 ## Goal
 
-Стабилизация tking 0.14.x: M20 закрыт, 0.14.4–0.14.5 выпущены
-(ADR 0031 — окно без redirection bitmap). ADRs 0004–0031.
+[M21 — Glass UI](plans/glass-ui.md) → 0.15.0. Согласованы G1–G11.
 
 ## Now
 
-- [Фиксы окна и агента](plans/bugfix-0.14.4.md) — done: п. 1–3, 0.14.4
-  (`a6da3db`, `v0.14.4`), agent 0.11.2 (`a7841b7`), каталог — 0.11.2.
-- [Пятно после увеличения окна](plans/bugfix-0.14.5.md) — done: 0.14.5
-  (`e82ea42`, `v0.14.5`), окно без redirection bitmap (ADR 0031).
-- [Планы](plans/README.md) — индекс; планы агента — `tking-agent/docs/plans`.
-- Закрыто: [M20](plans/integration-regression.md), [ревью 0.14.0](plans/review-0.14.md);
-  детали — history.
+- Далее G1: геометрия шапки и вкладок. Реализация не начата.
+- M20 закрыт; выпущены tking 0.14.5 (`e82ea42`, ADR 0031), agent 0.11.2.
+- [Планы](plans/README.md); агент — `tking-agent/docs/plans`.
 - Не коммитить: `tking-agent/docs_alias/`, `tking/.tmp-agent/`, `tking/.omo/`.
 
 ## Pitfalls
