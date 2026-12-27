@@ -4,6 +4,11 @@ on:
   push:
     tags: ["v*"]
   workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish the verified draft release without rebuilding
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -14,6 +19,7 @@ concurrency:
 
 jobs:
   windows:
+    if: ${{ github.event_name != 'workflow_dispatch' || !inputs.publish }}
     runs-on: windows-latest
     timeout-minutes: 60
     env:
@@ -77,11 +83,13 @@ jobs:
             dist/SHA256SUMS
           if-no-files-found: error
 
-      # A tag push publishes that tag; a manual run publishes the version in
-      # Cargo.toml (vX.Y.Z), creating or updating that release. Published
-      # assets are immutable: a re-run uploads only the missing ones, so a
+      # A tag push builds that tag; a manual run builds the version in
+      # Cargo.toml (vX.Y.Z). Either way the release stays a draft so the
+      # downloaded ZIP and installer can be verified before publication:
+      # `workflow_dispatch` with `publish` publishes these same assets.
+      # Assets are immutable: a re-run uploads only the missing ones, so a
       # changed build needs a new version and tag.
-      - name: GitHub Release
+      - name: Draft release
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
@@ -104,12 +112,51 @@ jobs:
             foreach ($file in $files) {
               $name = Split-Path $file -Leaf
               if ($published -contains $name) {
-                Write-Host "$name is already published under $tag; keeping it"
+                Write-Host "$name is already in $tag; keeping it"
                 continue
               }
               gh release upload $tag $file
               if ($LASTEXITCODE -ne 0) { throw "uploading $name failed" }
             }
           } else {
-            gh release create $tag @files --generate-notes --title $tag @target
+            gh release create $tag @files --draft --generate-notes --title $tag @target
           }
+
+  publish:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.publish }}
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Publishes the assets built by the draft run without rebuilding: a
+      # tag push uses that tag, a manual run the version in Cargo.toml.
+      - name: Publish verified draft
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ($env:GITHUB_REF_TYPE -eq 'tag') {
+            $tag = $env:GITHUB_REF_NAME
+            $version = $tag -replace '^v', ''
+          } else {
+            $version = (Select-String -Path Cargo.toml -Pattern '^version\s*=\s*"([^"]+)"').Matches[0].Groups[1].Value
+            $tag = "v$version"
+          }
+          $release = gh release view $tag --json isDraft,assets | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0) { throw "release $tag not found" }
+          if (-not $release.isDraft) { throw "$tag is already published" }
+          $names = @($release.assets | ForEach-Object { $_.name })
+          $required = @(
+            "tking-$version-x86_64-pc-windows-gnu.zip",
+            "tking-setup-$version.exe",
+            'SHA256SUMS'
+          )
+          foreach ($name in $required) {
+            if ($names -notcontains $name) { throw "$tag is missing $name" }
+          }
+          gh release edit $tag --draft=false
+          if ($LASTEXITCODE -ne 0) { throw "publishing $tag failed" }
+          Write-Host "published $tag ($($names -join ', '))"
