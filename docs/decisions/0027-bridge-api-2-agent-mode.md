@@ -2,6 +2,10 @@
 
 Status: accepted, 2026-12-19 (implemented in 0.14.0).
 
+The shell output behavior below describes the original implementation.
+[ADR 0029](0029-live-shell-behind-agent.md) supersedes that part without
+changing bridge API 2.
+
 ## Context
 
 The extension bridge spoke api 1: request/response only

@@ -193,9 +193,10 @@ requests `{"id":N,"method":"...","params":{...}}`, replies
 `{"id":N,"result":{...}}` / `{"id":N,"error":"..."}` and events
 `{"event":"...","params":{...}}`. The first request must be
 `hello { token, api }`; `authorize` checks `known_method` and `allows`
-against the manifest permissions. A reader thread frames lines and posts
-`UserEvent::Bridge` to the UI thread (the owner of `Session`), which answers
-and sends the reply back; a writer thread sends queued events. Methods:
+against the manifest permissions. The bridge I/O thread frames lines and
+posts pane events with the window lifetime ID and `PaneId` to the UI
+thread (the owner of `Session`), which answers and sends the reply back.
+The same I/O thread sends queued events. Methods:
 `context.pane`, `pane.type`, `pane.run`, `pane.keys`, `workspace.list`,
 `workspace.open`, `workspace.focus`, `workspace.close`, `workspace.zoom`,
 `dialog.confirm`, `dialog.message`, `notify`, `events.subscribe`
@@ -208,6 +209,11 @@ permissions through `dialog.confirm`, JSONL sessions, MCP and LSP stdio
 clients, subagents, skills and memory. Its bridge client keeps all pipe I/O
 in one thread because a synchronous Windows named pipe serializes reads and
 writes per file object.
+
+During agent mode the pane shows a separate VT for agent frames while the
+original shell VT continues to receive its PTY output and answer queries.
+The shell screen becomes visible again when the agent leaves
+([ADR 0029](decisions/0029-live-shell-behind-agent.md)).
 
 ## State, scrollbar and translucency
 

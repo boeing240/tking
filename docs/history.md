@@ -3612,3 +3612,26 @@ Windows 11 Pro 22631, локальный рабочий стол, разовая
 и clippy для `tking-app --all-targets --features vm-tests -- -D warnings`.
 Чистая VM и релизные артефакты не проверялись: доступен только `local`,
 а локальный `Get-VM` вернул отказ в доступе.
+
+### 2026-12-27 — EXT-06: вывод живой оболочки в режиме агента
+
+До фикса `cargo test -p tking-app --lib ext_06_local` получил
+`background shell marker` из ConPTY, но не нашёл его после выхода из
+agent mode: `background shell output was lost`. По
+[ADR 0029](decisions/0029-live-shell-behind-agent.md) кадры агента идут
+в отдельный VT; исходный VT непрерывно принимает вывод и отвечает PTY.
+Локальные тесты проверили синхронный resize обоих VT, отсутствие
+фонового маркера на экране агента, сохранение вывода и PID исходной
+оболочки, а также изоляцию ответов PTY от запросов в кадрах агента.
+
+Разовая проверка `tking-gui` на Windows 11 Pro 22631, временный профиль,
+тестовый агент без сети: `Ctrl+Shift+A`, реальный `hello` и `agent.frame`
+по bridge, затем вывод оболочки по сигналу, `agent.exit` и ввод `ok`.
+В кадре агента только `AGENT-ONLY-FRAME`; после возвращения видны
+`BACKGROUND-SHELL-MARKER` и `GOT:ok (11380)` от исходного PowerShell.
+Снимки `%TEMP%\tking-ext06-agent-14516.bmp` и
+`%TEMP%\tking-ext06-shell-14516.bmp`. Разовая проба и тестовый агент
+удалены из рабочего дерева; буфер не тронут. Workspace без
+`TKING_SHELL_INTEGRATION`: 368 passed, 0 failed, 1 ignored.
+Формат и clippy с `vm-tests` прошли. Полный VM-набор и оконный
+`agent_tests` с настоящим агентом не запускались.

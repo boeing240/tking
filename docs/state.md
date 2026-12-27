@@ -1,19 +1,19 @@
 # State
 
 > Current position; evidence `docs/history.md`. Keep under 10 KB.
-> Last updated: 2026-12-27 (WIN-09)
+> Last updated: 2026-12-27 (EXT-06)
 
 ## Goal
 
-Стабилизация tking 0.14.x (выпущен 0.14.2). ADRs 0004–0028, `ROADMAP.md`.
+Стабилизация tking 0.14.x (выпущен 0.14.2). ADRs 0004–0029, `ROADMAP.md`.
 
 ## Now
 
 - [Планы](plans/README.md) — индекс; планы агента — в `tking-agent/docs/plans`.
 - [Ревью 0.14.0](plans/review-0.14.md) 1–7 в 0.14.1, спорные решения открыты.
 - [Копирование/вставка](decisions/0028-copy-paste-selection.md) в 0.14.2.
-- [M20](plans/integration-regression.md#приоритеты-m20): WIN-09 проверен
-  локально в двух окнах; дальше EXT-06 и замеры PANE-07/TAB-04.
+- [M20](plans/integration-regression.md#приоритеты-m20): WIN-09 и EXT-06
+  проверены локально; в новой сессии — замеры PANE-07/TAB-04.
   Чистая VM недоступна: WIN-01/WIN-08 для 0.14.2 ждут её.
   Оконный CLIP-01: локально 10/10, не на VM.
 - Не коммитить: `tking-agent/docs_alias/`, `tking/.tmp-agent/`, `tking/.omo/`.
@@ -41,8 +41,7 @@
   closes pane/tab/window; live child → close dialog, exited keeps pane
   `(exited)`. Закрытие не ждёт процессы: `Reaper` (`pty.kill()`+`drop`,
   `agent.kill()`+`wait()`); `Surface.closed` → `pump_output` дренирует до
-  EOF без пересылки; `shutdown` → `reaper.drain()`. `Surface.pty`
-  stays in agent mode (shell alive behind alt-screen, its `Output` dropped).
+  EOF без пересылки; `shutdown` → `reaper.drain()`.
   Glyph atlas is shared: overflow clears and rebuilds the frame or UVs go
   stale.
 - Scenes paint base solids, base glyphs, then overlays (`begin_overlay` for
@@ -106,12 +105,11 @@
   `{key, mods, text, action, unshifted}`; `State::route_key`,
   `ime_commit`/`paste_from_clipboard` → `paste`, `apply_layout` → `resize`;
   только при `agent_target` (Running). `AgentPane.status`: Starting до hello —
-  ввод глотается, `Output` отброшен; `about_to_wait` → `poll_agent_starts`
+  ввод глотается; `about_to_wait` → `poll_agent_starts`
   (10 s) снимает режим; hello → Running. `agent.frame {ansi}` →
   `agent_frame` (feed в VT + refresh, только при `agent_panes`), `agent.exit`
-  → `leave_agent_mode`. Alt-screen `ESC[?1049h`/`l` в `Session::feed`; вход не
-  убивает shell-PTY, запускает `agent.exe --agent-mode` без PTY; выход
-  возвращает шелл.
+  → `leave_agent_mode`. Отдельный VT рисует кадры; живой shell VT
+  получает свой вывод и отвечает PTY в фоне (ADR 0029).
 - Named pipes: один handle не переносит одновременные `ReadFile`/`WriteFile`
   (`ERROR_PIPE_CLOSING`/232). Обе стороны — один I/O-поток: `PeekNamedPipe`
   (2 мс) → `ReadFile`, запись между опросами (`events.try_recv`/

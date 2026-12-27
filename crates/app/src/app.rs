@@ -425,7 +425,10 @@ fn pump_output(
 
 /// One terminal surface: its VT state and the child it drives.
 struct Surface {
+    /// The VT currently shown in the pane.
     session: Session,
+    /// The original PTY session, parked here while the agent VT is visible.
+    hidden_shell: Option<Box<Session>>,
     /// The pane's pty while it runs the shell or an extension surface.
     pty: Option<Box<dyn Pty>>,
     /// Set when the pane closes: the pty reader keeps draining its pipe
@@ -442,6 +445,22 @@ struct Surface {
     linked: Option<PaneId>,
     /// The last finished command: `(command, exit, duration_ms)`.
     last_command: Option<(String, i32, u64)>,
+}
+
+impl Surface {
+    fn pty_session(&self) -> &Session {
+        self.hidden_shell.as_deref().unwrap_or(&self.session)
+    }
+
+    fn pty_session_mut(&mut self) -> &mut Session {
+        self.hidden_shell
+            .as_deref_mut()
+            .unwrap_or(&mut self.session)
+    }
+
+    fn sessions_mut(&mut self) -> impl Iterator<Item = &mut Session> {
+        std::iter::once(&mut self.session).chain(self.hidden_shell.as_deref_mut())
+    }
 }
 
 /// Hands the teardown of closed panes to a background thread: dropping a
@@ -515,8 +534,8 @@ struct AgentPane {
 /// Whether the agent of a pane has taken over yet.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum AgentStatus {
-    /// The process was spawned and its pane already shows the alternate
-    /// screen, but the agent has not connected and said hello yet. It gives
+    /// The process was spawned and its pane already shows the agent VT,
+    /// but the agent has not connected and said hello yet. It gives
     /// up waiting at `deadline`.
     Starting { deadline: Instant },
     /// The agent said hello: it owns the pane's input and frames.
@@ -536,9 +555,8 @@ struct AgentChild {
 /// or return a stand-in child.
 type AgentSpawn = Box<dyn FnMut(&CommandSpec) -> std::io::Result<std::process::Child>>;
 
-/// The bytes that enter and leave the terminal's alternate screen.
+/// The agent uses a non-scrolling alternate screen in its own VT.
 const ENTER_ALT_SCREEN: &[u8] = b"\x1b[?1049h";
-const LEAVE_ALT_SCREEN: &[u8] = b"\x1b[?1049l\x1b[?25h";
 
 /// Desktop shell that runs `agent.exe` for `--agent-mode`.
 #[cfg(windows)]
@@ -1124,19 +1142,19 @@ impl State {
                 let pane = target.pane;
                 match event {
                     PaneEvent::Output(bytes) => {
-                        // The shell keeps running behind the alternate screen while
-                        // the agent owns the pane: its output must not land on the
-                        // agent's screen.
-                        if self.agent_panes.contains_key(&pane) {
-                            return;
-                        }
                         let Some(surface) = self.surfaces.get_mut(&pane) else {
                             return;
                         };
-                        surface.session.feed(&bytes);
-                        let events = surface.session.take_events();
+                        let visible = surface.hidden_shell.is_none();
+                        let session = surface.pty_session_mut();
+                        session.feed(&bytes);
+                        let events = session.take_events();
+                        let update_window = visible || !events.is_empty();
                         self.handle_events(pane, events);
-                        if self.find.is_some() {
+                        if !update_window {
+                            return;
+                        }
+                        if visible && self.find.is_some() {
                             self.search_pending = true;
                         }
                     }
@@ -1490,33 +1508,30 @@ impl State {
             );
             titlebar::set_dark(self.hwnd, new.theme.is_dark());
             titlebar::set_colors(self.hwnd, new.theme.background, new.theme.foreground);
-            for surface in self.surfaces.values_mut() {
-                if let Err(err) = surface.session.apply_theme(&new.theme) {
+            for session in self.surfaces.values_mut().flat_map(Surface::sessions_mut) {
+                if let Err(err) = session.apply_theme(&new.theme) {
                     eprintln!("tking: {err}");
                 }
             }
             self.emit_event("theme_changed", theme_value(&new.theme));
         }
         if old.cursor_style != new.cursor_style || old.cursor_blink != new.cursor_blink {
-            for surface in self.surfaces.values_mut() {
-                if let Err(err) = surface
-                    .session
-                    .set_cursor(new.cursor_style, new.cursor_blink)
-                {
+            for session in self.surfaces.values_mut().flat_map(Surface::sessions_mut) {
+                if let Err(err) = session.set_cursor(new.cursor_style, new.cursor_blink) {
                     eprintln!("tking: {err}");
                 }
             }
         }
         if old.scrollback_lines != new.scrollback_lines {
-            for surface in self.surfaces.values_mut() {
-                if let Err(err) = surface.session.set_scrollback_lines(new.scrollback_lines) {
+            for session in self.surfaces.values_mut().flat_map(Surface::sessions_mut) {
+                if let Err(err) = session.set_scrollback_lines(new.scrollback_lines) {
                     eprintln!("tking: {err}");
                 }
             }
         }
         if old.kitty_graphics != new.kitty_graphics {
-            for surface in self.surfaces.values_mut() {
-                if let Err(err) = surface.session.set_kitty_graphics(new.kitty_graphics) {
+            for session in self.surfaces.values_mut().flat_map(Surface::sessions_mut) {
+                if let Err(err) = session.set_kitty_graphics(new.kitty_graphics) {
                     eprintln!("tking: {err}");
                 }
             }
@@ -1527,11 +1542,8 @@ impl State {
                 read: new.clipboard_read,
             };
             let clipboard = Arc::clone(&self.clipboard);
-            for surface in self.surfaces.values_mut() {
-                if let Err(err) = surface
-                    .session
-                    .set_clipboard(Arc::clone(&clipboard), policy)
-                {
+            for session in self.surfaces.values_mut().flat_map(Surface::sessions_mut) {
+                if let Err(err) = session.set_clipboard(Arc::clone(&clipboard), policy) {
                     eprintln!("tking: {err}");
                 }
             }
@@ -2593,6 +2605,8 @@ impl State {
             return;
         };
         surface.session.feed(ansi.as_bytes());
+        // Frame-side window events must not be attributed to the shell.
+        let _ = surface.session.take_events();
         let _ = surface.session.refresh();
     }
 
@@ -2609,17 +2623,16 @@ impl State {
         } else {
             self.enter_agent_mode(pane);
         }
-        self.refresh();
     }
 
     /// Hand the pane over to the agent: the agent drives the pane's VT
     /// through the pane's bridge, and the shell keeps running behind the
     /// alternate screen until the agent leaves.
     fn enter_agent_mode(&mut self, pane: PaneId) {
-        let Some(surface) = self.surfaces.get_mut(&pane) else {
+        let Some(surface) = self.surfaces.get(&pane) else {
             return;
         };
-        if surface.kind.extension_id().is_some() {
+        if surface.kind.extension_id().is_some() || surface.hidden_shell.is_some() {
             return;
         }
         // Check the program before anything on screen changes: a pane whose
@@ -2645,6 +2658,20 @@ impl State {
                 return;
             }
             Some(program)
+        };
+        let cell = self.ui.cell_metrics();
+        let agent_session = surface.session.size().and_then(|(cols, rows)| {
+            let mut session = self.new_pane_session(cols, rows)?;
+            session.resize(cols, rows, cell.cell_width, cell.cell_height)?;
+            session.feed(ENTER_ALT_SCREEN);
+            Ok(session)
+        });
+        let agent_session = match agent_session {
+            Ok(session) => session,
+            Err(err) => {
+                self.agent_error(&format!("The agent screen could not be created: {err}"));
+                return;
+            }
         };
         // The bridge first: a pane whose pipe cannot start keeps its shell.
         let had_bridge = self.bridges.contains_key(&pane);
@@ -2687,8 +2714,17 @@ impl State {
         let Some(surface) = self.surfaces.get_mut(&pane) else {
             return;
         };
-        surface.progress = None;
-        surface.session.feed(ENTER_ALT_SCREEN);
+        if let Err(err) = surface.session.clear_selection() {
+            eprintln!("tking: {err}");
+        }
+        if let Err(err) = surface.session.search_clear() {
+            eprintln!("tking: {err}");
+        }
+        surface.hidden_shell = Some(Box::new(std::mem::replace(
+            &mut surface.session,
+            agent_session,
+        )));
+        surface.images = 0;
         self.agent_panes.insert(
             pane,
             AgentPane {
@@ -2701,6 +2737,7 @@ impl State {
         if let Some(child) = child {
             self.agent_children.insert(pane, AgentChild { child });
         }
+        self.refresh_swapped_screen(pane);
     }
 
     /// Tell the user why agent mode did not start; the shell stays visible.
@@ -2767,22 +2804,33 @@ impl State {
         Ok(())
     }
 
-    /// Leave agent mode: the agent dies, the shell's screen comes back and
-    /// the shell that waited behind the alternate screen takes input again.
+    /// Leave agent mode: the agent dies and the live shell's VT takes over
+    /// the pane again, including anything it drew while hidden.
     /// A shell that exited meanwhile is replaced by a fresh one.
     fn leave_agent_mode(&mut self, pane: PaneId) {
         self.end_agent_mode(pane);
         let Some(surface) = self.surfaces.get_mut(&pane) else {
             return;
         };
-        surface.session.feed(LEAVE_ALT_SCREEN);
-        if surface.pty.is_some() && !surface.exited {
+        let Some(shell) = surface.hidden_shell.take() else {
             return;
+        };
+        surface.session = *shell;
+        surface.images = 0;
+        if (surface.pty.is_none() || surface.exited)
+            && let Ok((cols, rows)) = surface.session.size()
+            && let Err(err) = self.spawn_surface(pane, cols, rows)
+        {
+            eprintln!("tking: {err}");
         }
-        if let Ok((cols, rows)) = surface.session.size() {
-            if let Err(err) = self.spawn_surface(pane, cols, rows) {
-                eprintln!("tking: {err}");
-            }
+        self.refresh_swapped_screen(pane);
+    }
+
+    fn refresh_swapped_screen(&mut self, pane: PaneId) {
+        if pane == self.workspace.focused_pane() && self.find.is_some() {
+            self.restart_search();
+        } else {
+            self.refresh();
         }
     }
 
@@ -3002,12 +3050,12 @@ impl State {
             Value::Null
         };
         let cwd = surface
-            .session
+            .pty_session()
             .working_dir()
             .map(Value::String)
             .unwrap_or(Value::Null);
         let title = surface
-            .session
+            .pty_session()
             .title()
             .map(Value::String)
             .unwrap_or(Value::Null);
@@ -3042,15 +3090,12 @@ impl State {
         let Some(surface) = self.surfaces.get_mut(&pane) else {
             return Err(format!("no pane {}", pane.0));
         };
-        surface
-            .session
+        let session = surface.pty_session_mut();
+        session
             .write(text.as_bytes())
             .map_err(|err| err.to_string())?;
         if run {
-            surface
-                .session
-                .write(b"\r")
-                .map_err(|err| err.to_string())?;
+            session.write(b"\r").map_err(|err| err.to_string())?;
         }
         self.refresh();
         Ok(Value::Object(vec![(
@@ -3087,7 +3132,7 @@ impl State {
             return Err(format!("no pane {}", pane.0));
         };
         surface
-            .session
+            .pty_session_mut()
             .write(&bytes)
             .map_err(|err| err.to_string())?;
         self.refresh();
@@ -3107,12 +3152,12 @@ impl State {
                 let (cwd, title) = match self.surfaces.get(&pane) {
                     Some(surface) => (
                         surface
-                            .session
+                            .pty_session()
                             .working_dir()
                             .map(Value::String)
                             .unwrap_or(Value::Null),
                         surface
-                            .session
+                            .pty_session()
                             .title()
                             .filter(|title| !title.is_empty())
                             .or_else(|| self.extension_title(&kind))
@@ -3405,7 +3450,7 @@ impl State {
                     |pane| {
                         self.surfaces
                             .get(&pane)
-                            .and_then(|surface| surface.session.working_dir())
+                            .and_then(|surface| surface.pty_session().working_dir())
                             .or_else(|| self.restore_cwds.get(&pane).cloned())
                     },
                     |pane| self.kinds.get(&pane).cloned().unwrap_or(SurfaceRef::Shell),
@@ -3418,13 +3463,25 @@ impl State {
         }
     }
 
-    fn spawn_surface(&mut self, pane: PaneId, cols: u16, rows: u16) -> Result<(), Box<dyn Error>> {
+    fn new_pane_session(&self, cols: u16, rows: u16) -> tking_vt_sys::Result<Session> {
         let mut session = Session::new(cols, rows)?;
         session.set_resize_pull_scrollback(false)?;
         session.set_scrollback_lines(self.config.scrollback_lines)?;
         session.apply_theme(&self.config.theme)?;
         session.set_cursor(self.config.cursor_style, self.config.cursor_blink)?;
         session.set_kitty_graphics(self.config.kitty_graphics)?;
+        session.set_clipboard(
+            Arc::clone(&self.clipboard),
+            ClipboardPolicy {
+                write: self.config.clipboard_write,
+                read: self.config.clipboard_read,
+            },
+        )?;
+        Ok(session)
+    }
+
+    fn spawn_surface(&mut self, pane: PaneId, cols: u16, rows: u16) -> Result<(), Box<dyn Error>> {
+        let mut session = self.new_pane_session(cols, rows)?;
 
         let system = WinPtySystem;
         let size = PtySize { cols, rows };
@@ -3479,13 +3536,6 @@ impl State {
         };
         let writer = pty.take_writer()?;
         session.attach_writer(writer)?;
-        session.set_clipboard(
-            Arc::clone(&self.clipboard),
-            ClipboardPolicy {
-                write: self.config.clipboard_write,
-                read: self.config.clipboard_read,
-            },
-        )?;
 
         let closed = Arc::new(AtomicBool::new(false));
         let reader_closed = Arc::clone(&closed);
@@ -3510,6 +3560,7 @@ impl State {
             pane,
             Surface {
                 session,
+                hidden_shell: None,
                 pty: Some(pty),
                 closed,
                 exited: false,
@@ -3568,7 +3619,7 @@ impl State {
             && let Some(dir) = self
                 .surfaces
                 .get(linked)
-                .and_then(|surface| surface.session.working_dir())
+                .and_then(|surface| surface.pty_session().working_dir())
         {
             let path = PathBuf::from(dir);
             if path.is_dir() {
@@ -3756,11 +3807,10 @@ impl State {
                 continue;
             }
             let cell = self.ui.cell_metrics();
-            if let Err(err) = surface
-                .session
-                .resize(cols, rows, cell.cell_width, cell.cell_height)
-            {
-                eprintln!("tking: {err}");
+            for session in surface.sessions_mut() {
+                if let Err(err) = session.resize(cols, rows, cell.cell_width, cell.cell_height) {
+                    eprintln!("tking: {err}");
+                }
             }
             if let Some(pty) = surface.pty.as_mut()
                 && let Err(err) = pty.resize(PtySize { cols, rows })
@@ -4530,12 +4580,12 @@ impl State {
         let tab = &self.workspace.tabs()[index];
         let surface = self.surfaces.get(&tab.focused);
         let mut title = surface
-            .and_then(|surface| surface.session.title())
+            .and_then(|surface| surface.pty_session().title())
             .filter(|title| !title.is_empty() && !names_the_shell(title))
             .or_else(|| surface.and_then(|surface| self.extension_title(&surface.kind)))
             .or_else(|| {
                 surface
-                    .and_then(|surface| surface.session.working_dir())
+                    .and_then(|surface| surface.pty_session().working_dir())
                     .and_then(|dir| {
                         dir.rsplit(['\\', '/'])
                             .next()
@@ -4555,7 +4605,7 @@ impl State {
             let pane = self.workspace.focused_pane();
             self.surfaces
                 .get(&pane)
-                .and_then(|surface| surface.session.title())
+                .and_then(|surface| surface.pty_session().title())
                 .filter(|title| !title.is_empty())
                 .unwrap_or_else(|| self.config.title.clone())
         } else {

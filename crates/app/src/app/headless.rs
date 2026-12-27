@@ -3,6 +3,7 @@
 //! real ConPTY and VT, with no window, pointer or system clipboard.
 
 mod clipboard;
+mod ext06;
 mod pane06;
 mod panes;
 mod tabs;
