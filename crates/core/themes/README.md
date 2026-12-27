@@ -1,6 +1,7 @@
 # Theme files
 
-Every `.conf` here is a copy of a Ghostty theme from
+`tking-glass.conf` is tking's own default theme. The other `.conf` files are
+copies of Ghostty themes from
 [mbadolato/iTerm2-Color-Schemes](https://github.com/mbadolato/iTerm2-Color-Schemes)
 at commit `fc1d21af4bdca222fcff1ec7f0e65c97094edd4e` (2026-12-10), directory
 `ghostty/`, licensed MIT (see `LICENSE-iTerm2-Color-Schemes`). The file name is

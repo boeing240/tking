@@ -404,9 +404,10 @@ app layer, since `crates/core` must not touch OS APIs) and
 `Config::resolve_system_theme` picks the pair member and re-applies the color
 lines kept in `ThemeOverrides`.
 
-Themes are files. `crates/core/themes/*.conf` (75 Ghostty themes vendored
-from iTerm2-Color-Schemes, MIT, commit recorded in its README) are compiled
-into a table by `build.rs`; `%APPDATA%\tking\themes` holds user themes,
+Themes are files. `build.rs` compiles `crates/core/themes/*.conf` into a
+table: tking's default `tking-glass` and 75 Ghostty themes vendored from
+iTerm2-Color-Schemes (MIT, commit recorded in the catalog README).
+`%APPDATA%\tking\themes` holds user themes,
 resolved first and named by file name. `theme::parse_theme` understands
 `background`, `foreground`, `cursor-color`, `selection-*` and
 `palette = N=#rrggbb`, ignores `cursor-text`, and takes omitted keys from

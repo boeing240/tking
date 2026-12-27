@@ -92,11 +92,11 @@ update-url = https://api.github.com/repos/boeing240/tking/releases/latest
 
 ## Appearance
 
-The config file also sets the look; the default is Dracula at 16 px with
+The config file also sets the look; the default is Tking Glass at 16 px with
 8 px padding and a bar cursor:
 
 ```
-theme = dracula                 # any name from `tking --list-themes`
+theme = tking-glass             # any name from `tking --list-themes`
 theme = light:catppuccin-latte,dark:catppuccin-mocha   # follow Windows
 font-family = Cascadia Mono, Consolas   # tried in order; defaults when missing
 font-family-bold = Cascadia Code       # optional per-style overrides
@@ -126,8 +126,8 @@ strings: Windows 11 24H2 and later. The
 window frame takes the theme colors too: border and header, with rounded
 corners on Windows 11.
 
-`tking --list-themes` prints the 75 built-in Ghostty themes (vendored from
-iTerm2-Color-Schemes, MIT) and any theme in `%APPDATA%\tking\themes`. A user
+`tking --list-themes` prints `tking-glass`, the 75 Ghostty themes vendored
+from iTerm2-Color-Schemes (MIT), and any theme in `%APPDATA%\tking\themes`. A user
 theme is a file named `my-theme.conf` (or `my-theme`) holding `background`,
 `foreground`, `cursor-color`, `selection-background`, `selection-foreground`
 and `palette = N=#rrggbb`; keys it omits come from Dracula, and the file name
@@ -182,8 +182,8 @@ the grid, and a scrollbar appears at the right edge of a pane with
 scrollback (drag the thumb or click the track):
 
 ```
-background-opacity = 1.0      # 0.0..1.0, alpha of the window background
-background-blur = false       # DWM blur-behind behind the window
+background-opacity = 0.94     # 0.0..1.0, use 1.0 for an opaque background
+background-blur = true        # system acrylic where Windows provides it
 background-image = C:\Pictures\bg.png   # cover-fitted picture behind the grid
 background-image-opacity = 1.0
 scrollbar = true

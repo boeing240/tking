@@ -8,8 +8,10 @@
 
 ## Now
 
-- G1–G2 готовы: шапка на общем фоне терминала, Segoe UI 14, мягкая
-  заливка активной вкладки, тонкие глифы. Далее G3: тема Glass и прозрачность.
+- G1–G3 готовы: единая шапка, Segoe UI 14, тема `tking-glass`,
+  opacity 0.94 и blur по умолчанию. Далее G4: рабочая область и типографика.
+- G10: проверить Glass над светлыми/тёмными обоями; `PrintWindow`
+  подтвердил resize G3, но не показывает фон рабочего стола.
 - M20 закрыт; выпущены tking 0.14.5 (`e82ea42`, ADR 0031), agent 0.11.2.
 - [Планы](plans/README.md); агент — `tking-agent/docs/plans`.
 - Не коммитить: `tking-agent/docs_alias/`, `tking/.tmp-agent/`, `tking/.omo/`.
@@ -18,17 +20,13 @@
 
 ### Window and desktop
 
-- Frameless window owns drag, resize (5 px band), double-click maximize;
-  DWM shadow via `DwmExtendFrameIntoClientArea` 1 px. Окно —
-  `with_no_redirection_bitmap(true)` (ADR 0031): без GDI-поверхности,
-  иначе при увеличении остаётся белый прямоугольник старого размера;
-  `DwmEnableBlurBehindWindow` с этим стилем делает окно непрозрачным,
-  `background-blur` ставит `DWMWA_SYSTEMBACKDROP_TYPE`. После `drag_window()`
-  winit шлёт фиктивный `CursorMoved(0,0)` — гасить `ignore_origin_cursor`,
-  иначе следующий press = `NorthWest`-resize. `winit` caches `VISIBLE`: toggle the
-  quick window via `Window::set_visible`, not `ShowWindow`. State saves on
-  clean exit only; tests post `WM_CLOSE`. `--release` builds libs only;
-  окно — `-p tking-app`.
+- Frameless: 5 px resize band, drag, double-click maximize; DWM shadow:
+  `DwmExtendFrameIntoClientArea` (1 px). ADR 0031: no GDI redirection bitmap
+  (stale resize rectangle); system backdrop only, no `DwmEnableBlurBehindWindow`.
+  `drag_window()` emits fake `CursorMoved(0,0)` → `ignore_origin_cursor`,
+  or next click starts `NorthWest` resize. Quick window: `Window::set_visible`,
+  not `ShowWindow` (winit caches `VISIBLE`). Only a clean exit saves state
+  (tests use `WM_CLOSE`). Build the window with `-p tking-app`.
 
 ### Panes, rendering, search
 
@@ -71,7 +69,8 @@
 
 - `theme = X` replaces the theme at its line; later color lines live in
   `ThemeOverrides`. `build.rs` builds the catalog from
-  `crates/core/themes/*.conf`; `%APPDATA%\tking\themes` wins.
+  `crates/core/themes/*.conf`; `%APPDATA%\tking\themes` wins for named themes.
+  Partial theme files still use Dracula colors for omitted keys.
   `ConfigLoad.watched` (root + includes, read or not);
   `ConfigWatch.record` before error check keeps working config.
   `global:` keybind names only `toggle_quick_terminal`.

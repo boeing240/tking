@@ -257,8 +257,8 @@ impl Default for Config {
             padding: 8,
             scrollback_lines: DEFAULT_SCROLLBACK_LINES,
             scrollbar: true,
-            background_opacity: 1.0,
-            background_blur: false,
+            background_opacity: 0.94,
+            background_blur: true,
             background_image: None,
             background_image_opacity: 1.0,
             save_window_state: true,
@@ -2524,17 +2524,17 @@ notify-on-command-finish-after = soon
     #[test]
     fn background_settings_parse_and_reject_bad_values() {
         let config = Config::default();
-        assert_eq!(config.background_opacity, 1.0);
-        assert!(!config.background_blur);
+        assert_eq!(config.background_opacity, 0.94);
+        assert!(config.background_blur);
         assert!(config.background_image.is_none());
         assert_eq!(config.background_image_opacity, 1.0);
 
         let (config, errors) = Config::parse(
-            "background-opacity = 0.75\nbackground-blur = true\nbackground-image = \"C:\\Pictures\\bg.png\"\nbackground-image-opacity = 0.4\n",
+            "background-opacity = 0.75\nbackground-blur = false\nbackground-image = \"C:\\Pictures\\bg.png\"\nbackground-image-opacity = 0.4\n",
         );
         assert!(errors.is_empty(), "{errors:?}");
         assert_eq!(config.background_opacity, 0.75);
-        assert!(config.background_blur);
+        assert!(!config.background_blur);
         assert_eq!(
             config.background_image.as_deref(),
             Some(std::path::Path::new("C:\\Pictures\\bg.png"))

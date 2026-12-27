@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use tking_vt_sys::Rgb;
 
 /// The theme used when the config does not name one.
-pub const DEFAULT_THEME: &str = "dracula";
+pub const DEFAULT_THEME: &str = "tking-glass";
 
 include!(concat!(env!("OUT_DIR"), "/builtin_themes.rs"));
 
@@ -53,8 +53,7 @@ const fn rgb(hex: u32) -> Rgb {
     }
 }
 
-/// The values a theme file does not set, and the theme a missing one falls
-/// back to.
+/// The Dracula colors used for keys a theme file does not set.
 fn base(name: &str) -> Theme {
     Theme {
         name: name.to_owned(),
