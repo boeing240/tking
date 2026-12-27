@@ -108,13 +108,22 @@ fn grid_size_follows_cell_metrics_and_padding() {
     assert_eq!(ui.grid_size(1, 1), (1, 1), "never smaller than one cell");
 
     let padded = Ui::new(UiConfig {
-        padding: 4,
+        padding: (4, 8),
         ..Default::default()
     })
     .expect("ui");
     assert_eq!(
-        padded.grid_size(10 * cell.cell_width, 4 * cell.cell_height),
-        (10 - 1, 4 - 1)
+        padded.grid_size(10 * cell.cell_width + 7, 4 * cell.cell_height + 15),
+        (9, 3)
+    );
+    assert_eq!(
+        padded.grid_size(10 * cell.cell_width + 8, 4 * cell.cell_height + 16),
+        (10, 4)
+    );
+    assert_eq!(
+        padded.pane_padding(cell.cell_width + 2, cell.cell_height + 4),
+        (1, 2),
+        "a tight pane keeps its first cell inside the pane"
     );
 }
 
@@ -378,13 +387,25 @@ fn selection_uses_the_configured_colors() {
 #[test]
 fn padding_is_logical_and_follows_the_scale() {
     let mut ui = Ui::new(UiConfig {
-        padding: 4,
+        padding: (4, 6),
         ..Default::default()
     })
     .expect("ui");
-    assert_eq!(ui.padding(), 4);
+    assert_eq!(ui.padding(), (4, 6));
     ui.set_scale(2.0).expect("scale");
-    assert_eq!(ui.padding(), 8, "logical padding scales with the DPI");
+    assert_eq!(ui.padding(), (8, 12), "logical padding scales with the DPI");
+    let cell = ui.cell_metrics();
+    let (width, height) = ui.grid_area_size(3, 3);
+    assert_eq!(
+        ui.cell_at(
+            f64::from(8 + cell.cell_width),
+            f64::from(12 + cell.cell_height),
+            width,
+            height,
+        ),
+        (1, 1),
+        "hit-testing shares the scaled row and column boundaries"
+    );
 }
 
 #[test]
@@ -1023,7 +1044,7 @@ fn an_unknown_font_family_falls_back_to_the_default() {
 #[test]
 fn a_failed_command_paints_the_gutter_mark() {
     let mut ui = Ui::new(UiConfig {
-        padding: 8,
+        padding: (8, 8),
         ..Default::default()
     })
     .expect("ui");
@@ -1043,16 +1064,16 @@ fn a_failed_command_paints_the_gutter_mark() {
         .find(|quad| quad.color == red && quad.height == cell.cell_height as f32)
         .expect("a red gutter mark for the failed command");
     assert!(
-        mark.x + mark.width <= ui.padding() as f32,
+        mark.x + mark.width <= ui.padding().0 as f32,
         "the mark stays in the left padding: {mark:?}"
     );
-    assert_eq!(mark.y, ui.padding() as f32, "on the prompt row");
+    assert_eq!(mark.y, ui.padding().1 as f32, "on the prompt row");
 }
 
 #[test]
 fn a_prompt_without_a_command_gets_the_neutral_mark() {
     let mut ui = Ui::new(UiConfig {
-        padding: 8,
+        padding: (8, 8),
         ..Default::default()
     })
     .expect("ui");
@@ -1064,10 +1085,10 @@ fn a_prompt_without_a_command_gets_the_neutral_mark() {
     let bars: Vec<_> = scene
         .solids
         .iter()
-        .filter(|quad| quad.height == cell.cell_height as f32 && quad.x < ui.padding() as f32)
+        .filter(|quad| quad.height == cell.cell_height as f32 && quad.x < ui.padding().0 as f32)
         .collect();
     assert_eq!(bars.len(), 1, "one prompt mark: {bars:?}");
-    assert_eq!(bars[0].y, ui.padding() as f32);
+    assert_eq!(bars[0].y, ui.padding().1 as f32);
 }
 
 #[test]

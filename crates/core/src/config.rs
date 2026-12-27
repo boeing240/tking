@@ -132,7 +132,8 @@ pub struct Config {
     pub title_from_shell: bool,
     /// Shell to launch; `None` means the platform default.
     pub command: Option<CommandSpec>,
-    pub padding: u32,
+    padding_x: Option<u32>,
+    padding_y: Option<u32>,
     pub scrollback_lines: usize,
     /// Show a scrollbar in panes with scrollback.
     pub scrollbar: bool,
@@ -254,7 +255,8 @@ impl Default for Config {
             title: DEFAULT_TITLE.to_owned(),
             title_from_shell: false,
             command: None,
-            padding: 8,
+            padding_x: None,
+            padding_y: None,
             scrollback_lines: DEFAULT_SCROLLBACK_LINES,
             scrollbar: true,
             background_opacity: 0.94,
@@ -313,8 +315,11 @@ impl Config {
             "title" => parse_title(value).map(|title| config.title = title),
             "title-from-shell" => parse_bool(value).map(|follow| config.title_from_shell = follow),
             "command" => parse_command(value).map(|spec| config.command = Some(spec)),
-            "window-padding-x" | "window-padding-y" => {
-                parse_padding(value).map(|padding| config.padding = padding)
+            "window-padding-x" => {
+                parse_padding(value).map(|padding| config.padding_x = Some(padding))
+            }
+            "window-padding-y" => {
+                parse_padding(value).map(|padding| config.padding_y = Some(padding))
             }
             "scrollback-lines" => parse_count(value).map(|lines| config.scrollback_lines = lines),
             "scrollbar" => parse_bool(value).map(|show| config.scrollbar = show),
@@ -394,6 +399,13 @@ impl Config {
         }
     }
 
+    /// Horizontal and vertical padding in logical pixels.
+    pub fn padding(&self) -> (u32, u32) {
+        // Old configs could use either key to set both axes.
+        let x = self.padding_x.or(self.padding_y).unwrap_or(26);
+        (x, self.padding_y.unwrap_or(x))
+    }
+
     /// Parse config text, collecting one error per unusable line.
     pub fn parse(text: &str) -> (Config, Vec<ConfigError>) {
         let mut load = ConfigLoad::default();
@@ -465,7 +477,12 @@ impl Config {
         if let Some(spec) = &self.command {
             push_line(&mut text, "command", &command_text(spec));
         }
-        push_line(&mut text, "window-padding-x", &self.padding.to_string());
+        if let Some(padding) = self.padding_x {
+            push_line(&mut text, "window-padding-x", &padding.to_string());
+        }
+        if let Some(padding) = self.padding_y {
+            push_line(&mut text, "window-padding-y", &padding.to_string());
+        }
         push_line(
             &mut text,
             "scrollback-lines",
@@ -1849,7 +1866,7 @@ keybind = shift+page_up=scroll_lines:-10
         let (config, errors) = Config::parse(text);
         assert!(errors.is_empty(), "{errors:?}");
         assert_eq!(config.font_size, 16.0);
-        assert_eq!(config.padding, 4);
+        assert_eq!(config.padding(), (4, 4));
         assert_eq!(config.scrollback_lines, 5000);
         assert_eq!(
             config.action_for(GhosttyKey::PageUp, GHOSTTY_MODS_SHIFT),
@@ -1962,7 +1979,7 @@ window-padding-y = 3
         assert_eq!(config.cursor_style, CursorStyle::Bar);
         assert!(config.cursor_blink);
         assert_eq!(config.font_families, ["Consolas"]);
-        assert_eq!(config.padding, 3);
+        assert_eq!(config.padding(), (3, 3));
     }
 
     #[test]
@@ -2561,6 +2578,7 @@ title = my shell
 title-from-shell = true
 command = pwsh -NoLogo -WorkingDirectory \"C:\\Program Files\\x\"
 window-padding-x = 3
+window-padding-y = 7
 scrollback-lines = 4000
 scrollbar = false
 background-opacity = 0.5
@@ -2594,6 +2612,7 @@ keybind = ctrl+alt+a=extension:agent.chat
 ";
         let (config, errors) = Config::parse(text);
         assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(config.padding(), (3, 7));
         let printed = config.to_text();
         let (again, errors) = Config::parse(&printed);
         assert!(errors.is_empty(), "{errors:?}\n{printed}");
@@ -2603,6 +2622,7 @@ keybind = ctrl+alt+a=extension:agent.chat
     #[test]
     fn to_text_round_trips_the_defaults() {
         let config = Config::default();
+        assert_eq!(config.padding(), (26, 26));
         let printed = config.to_text();
         let (again, errors) = Config::parse(&printed);
         assert!(errors.is_empty(), "{errors:?}\n{printed}");

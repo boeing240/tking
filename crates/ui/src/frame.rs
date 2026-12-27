@@ -77,7 +77,7 @@ pub struct SuggestionAnchor {
     pub row: u32,
     pub cell_width: u32,
     pub cell_height: u32,
-    pub padding: u32,
+    pub padding: (u32, u32),
 }
 
 /// Lay the suggestion popup out near the cursor, above the input row when
@@ -93,7 +93,7 @@ pub fn suggestion_layout(
         row,
         cell_width,
         cell_height,
-        padding,
+        padding: (padding_x, padding_y),
     } = anchor;
     let pad = scaled(SUGGESTION_PAD, scale);
     let gap = scaled(SUGGESTION_GAP, scale);
@@ -106,11 +106,11 @@ pub fn suggestion_layout(
         .saturating_add(2 * pad);
     let anchor_x = pane
         .x
-        .saturating_add(padding)
+        .saturating_add(padding_x)
         .saturating_add(col as u32 * cell_width);
     let input_top = pane
         .y
-        .saturating_add(padding)
+        .saturating_add(padding_y)
         .saturating_add(row * cell_height);
     let input_bottom = input_top.saturating_add(cell_height);
     let mut y = if input_top >= pane.y.saturating_add(height).saturating_add(gap) {

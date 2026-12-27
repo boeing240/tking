@@ -8,10 +8,10 @@
 
 ## Now
 
-- G1–G3 готовы: единая шапка, Segoe UI 14, тема `tking-glass`,
-  opacity 0.94 и blur по умолчанию. Далее G4: рабочая область и типографика.
-- G10: проверить Glass над светлыми/тёмными обоями; `PrintWindow`
-  подтвердил resize G3, но не показывает фон рабочего стола.
+- G1–G4 готовы: шапка, тема Glass, blur, отступы X/Y и высота строки.
+  Далее G5: курсор и выделение.
+- G10: проверить светлые/тёмные обои и масштабы DPI. `PrintWindow`
+  показывает только окно; G4 проверяли при 100%.
 - M20 закрыт; выпущены tking 0.14.5 (`e82ea42`, ADR 0031), agent 0.11.2.
 - [Планы](plans/README.md); агент — `tking-agent/docs/plans`.
 - Не коммитить: `tking-agent/docs_alias/`, `tking/.tmp-agent/`, `tking/.omo/`.
@@ -71,6 +71,7 @@
   `ThemeOverrides`. `build.rs` builds the catalog from
   `crates/core/themes/*.conf`; `%APPDATA%\tking\themes` wins for named themes.
   Partial theme files still use Dracula colors for omitted keys.
+  Один `window-padding-x/y` задаёт обе оси; два ключа работают независимо.
   `ConfigLoad.watched` (root + includes, read or not);
   `ConfigWatch.record` before error check keeps working config.
   `global:` keybind names only `toggle_quick_terminal`.
@@ -118,9 +119,8 @@
   флаг + `CancelIoEx`, `CloseHandle` в `drop`. `BridgeClosed` снимает bridge,
   если `Bridge::is_closed()`. `WinHttpReadData` блокирует до заполнения
   буфера: 512 → ~0.3 s батчи; SSE — UTF-8 per line.
-- Scrollbar: `ui::frame::scrollbar_visible` — одно условие для отрисовки и
-  мыши; скрытая полоса не берёт мышь, `scroll_drag` чистят `apply_layout`/
-  `cursor_moved`.
+- Scrollbar: `ui::frame::scrollbar_visible` — для отрисовки и мыши;
+  скрытая полоса не берёт мышь, `apply_layout`/`cursor_moved` очищают drag.
 - Extension env: `vars_os()` has hidden `=C:` entries; `merge_env` drops `=` keys.
 - Agent persistent shell: `cmd /Q /D /V:ON /K "chcp 866>nul"` +
   `CREATE_NO_WINDOW`; CP866 in, UTF-8 else CP866 out; `shell_input` →

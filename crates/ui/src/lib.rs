@@ -85,8 +85,8 @@ pub struct UiConfig {
     pub font_size: f32,
     /// Physical pixels per logical pixel.
     pub scale: f32,
-    /// Space kept free around the grid, in logical pixels.
-    pub padding: u32,
+    /// Horizontal and vertical space around the grid, in logical pixels.
+    pub padding: (u32, u32),
     /// Preferred font families in fallback order; the built-in list applies
     /// when empty.
     pub font_families: Vec<String>,
@@ -122,7 +122,7 @@ impl Default for UiConfig {
         UiConfig {
             font_size: 16.0,
             scale: 1.0,
-            padding: 0,
+            padding: (0, 0),
             font_families: Vec::new(),
             font_family_bold: None,
             font_family_italic: None,
@@ -170,8 +170,8 @@ pub struct Ui {
     atlas_generation: u64,
     font_size: f32,
     scale: f32,
-    padding_logical: u32,
-    padding: u32,
+    padding_logical: (u32, u32),
+    padding: (u32, u32),
     selection_background: Option<Rgb>,
     selection_foreground: Option<Rgb>,
     background: Rgb,
@@ -212,7 +212,7 @@ impl Ui {
                 UiError::Font(err)
             }
         })?;
-        let cell = fonts.cell_metrics();
+        let cell = terminal_cell_metrics(&fonts, scale);
         let ui_fonts = load_ui_fonts(&db, scale)?;
         let features: Vec<FeatureOverride> = config
             .font_features
@@ -234,7 +234,7 @@ impl Ui {
             font_size: config.font_size,
             scale,
             padding_logical: config.padding,
-            padding: physical_padding(config.padding, scale),
+            padding: scale_grid_padding(config.padding, scale),
             selection_background: config.selection_background,
             selection_foreground: config.selection_foreground,
             background: config.background,
@@ -255,9 +255,18 @@ impl Ui {
         self.cell
     }
 
-    /// Space kept free around the grid, in physical pixels.
-    pub fn padding(&self) -> u32 {
+    /// Horizontal and vertical space around the grid, in physical pixels.
+    pub fn padding(&self) -> (u32, u32) {
         self.padding
+    }
+
+    /// Physical padding for a pane, reduced if necessary to fit its first cell.
+    pub fn pane_padding(&self, width: u32, height: u32) -> (u32, u32) {
+        let (x, y) = self.padding;
+        (
+            x.min(width.saturating_sub(self.cell.cell_width) / 2),
+            y.min(height.saturating_sub(self.cell.cell_height) / 2),
+        )
     }
 
     /// Header height in physical pixels.
@@ -343,11 +352,11 @@ impl Ui {
         }
         let fonts = FontStack::load(&self.db, &self.families, self.font_size * scale)?;
         let ui_fonts = load_ui_fonts(&self.db, scale)?;
-        self.cell = fonts.cell_metrics();
+        self.cell = terminal_cell_metrics(&fonts, scale);
         self.fonts = fonts;
         self.ui_fonts = ui_fonts;
         self.scale = scale;
-        self.padding = physical_padding(self.padding_logical, scale);
+        self.padding = scale_grid_padding(self.padding_logical, scale);
         self.header_height = physical_padding(self.header_height_logical, scale);
         self.atlas.clear();
         self.color_atlas.clear();
@@ -394,7 +403,7 @@ impl Ui {
             .iter()
             .map(|feature| (feature.tag, feature.value))
             .collect();
-        self.cell = fonts.cell_metrics();
+        self.cell = terminal_cell_metrics(&fonts, self.scale);
         self.fonts = fonts;
         self.ui_fonts = ui_fonts;
         self.families = families;
@@ -408,9 +417,9 @@ impl Ui {
     }
 
     /// Reload the grid padding for the current scale.
-    pub fn set_padding(&mut self, padding: u32) {
+    pub fn set_padding(&mut self, padding: (u32, u32)) {
         self.padding_logical = padding;
-        self.padding = physical_padding(padding, self.scale);
+        self.padding = scale_grid_padding(padding, self.scale);
     }
 
     /// Repaint with new theme colors; the atlas is unaffected.
@@ -432,10 +441,26 @@ impl Ui {
         self.font_size
     }
 
+    /// Physical space needed for a grid, including padding but not the header.
+    pub fn grid_area_size(&self, cols: u16, rows: u16) -> (u32, u32) {
+        let (x, y) = self.padding;
+        (
+            self.cell
+                .cell_width
+                .saturating_mul(cols.into())
+                .saturating_add(x.saturating_mul(2)),
+            self.cell
+                .cell_height
+                .saturating_mul(rows.into())
+                .saturating_add(y.saturating_mul(2)),
+        )
+    }
+
     /// How many whole cells fit in a `width` x `height` physical-pixel area.
     pub fn grid_size(&self, width: u32, height: u32) -> (u16, u16) {
-        let inner_w = width.saturating_sub(self.padding * 2).max(1);
-        let inner_h = height.saturating_sub(self.padding * 2).max(1);
+        let (padding_x, padding_y) = self.pane_padding(width, height);
+        let inner_w = width - padding_x * 2;
+        let inner_h = height - padding_y * 2;
         (
             (inner_w / self.cell.cell_width).max(1) as u16,
             (inner_h / self.cell.cell_height).max(1) as u16,
@@ -447,11 +472,11 @@ impl Ui {
         let (cols, rows) = self.grid_size(width, height);
         let cell_w = self.cell.cell_width as f64;
         let cell_h = self.cell.cell_height as f64;
-        let padding = self.padding as f64;
-        let col = ((x - padding) / cell_w)
+        let (padding_x, padding_y) = self.pane_padding(width, height);
+        let col = ((x - padding_x as f64) / cell_w)
             .floor()
             .clamp(0.0, (cols - 1) as f64);
-        let row = ((y - padding) / cell_h)
+        let row = ((y - padding_y as f64) / cell_h)
             .floor()
             .clamp(0.0, (rows - 1) as f64);
         (col as u16, row as u32)
@@ -600,8 +625,9 @@ impl Ui {
         let placements = pane.session.images()?;
         let cell_w = self.cell.cell_width as f32;
         let cell_h = self.cell.cell_height as f32;
-        let origin_x = pane.rect.x as f32 + self.padding as f32;
-        let origin_y = pane.rect.y as f32 + self.padding as f32;
+        let (padding_x, padding_y) = self.pane_padding(pane.rect.width, pane.rect.height);
+        let origin_x = pane.rect.x as f32 + padding_x as f32;
+        let origin_y = pane.rect.y as f32 + padding_y as f32;
 
         for placement in placements {
             let key = (placement.image_id, placement.generation);
@@ -667,7 +693,15 @@ impl Ui {
             let row_top = origin_y + y as f32 * cell_h;
             if let Some(kind) = prompt_rows.get(y as usize).copied().flatten() {
                 self.push_prompt_mark(
-                    scene, kind, origin_x, row_top, cell_h, &palette, default_bg, default_fg,
+                    scene,
+                    kind,
+                    origin_x,
+                    pane.rect.x as f32,
+                    row_top,
+                    cell_h,
+                    &palette,
+                    default_bg,
+                    default_fg,
                 );
             }
             let mut run: Option<Run> = None;
@@ -814,6 +848,7 @@ impl Ui {
         scene: &mut Scene,
         kind: PromptMarkKind,
         origin_x: f32,
+        pane_x: f32,
         row_top: f32,
         cell_h: f32,
         palette: &[Rgb; 256],
@@ -823,7 +858,7 @@ impl Ui {
         let width = (self.scale * 3.0).round().max(2.0);
         let gap = (self.scale * 2.0).round().max(1.0);
         let x = origin_x - width - gap;
-        if x < 0.0 {
+        if x < pane_x {
             return;
         }
         let color = match kind {
@@ -963,7 +998,7 @@ impl Ui {
                 row: popup.row,
                 cell_width: self.cell.cell_width,
                 cell_height: self.cell.cell_height,
-                padding: self.padding,
+                padding: self.pane_padding(popup.pane.width, popup.pane.height),
             },
             popup.items.len(),
             self.scale,
@@ -1523,6 +1558,19 @@ fn continues_cluster(text: &str, ch: char) -> bool {
         return false;
     };
     is_emoji_modifier(ch) || last == '\u{200d}'
+}
+
+fn terminal_cell_metrics(fonts: &FontStack, scale: f32) -> CellMetrics {
+    let mut cell = fonts.cell_metrics();
+    // Keep glyphs on whole pixels and add leading around the natural font box.
+    let leading = physical_padding(1, scale);
+    cell.cell_height = cell.cell_height.saturating_add(leading);
+    cell.baseline = cell.baseline.saturating_add(leading / 2);
+    cell
+}
+
+fn scale_grid_padding((x, y): (u32, u32), scale: f32) -> (u32, u32) {
+    (physical_padding(x, scale), physical_padding(y, scale))
 }
 
 fn physical_padding(padding: u32, scale: f32) -> u32 {

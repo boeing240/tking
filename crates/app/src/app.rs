@@ -427,6 +427,8 @@ fn pump_output(
 struct Surface {
     /// The VT currently shown in the pane.
     session: Session,
+    /// Physical cell size last applied to the pane's VT sessions.
+    cell_pixels: (u32, u32),
     /// The original PTY session, parked here while the agent VT is visible.
     hidden_shell: Option<Box<Session>>,
     /// The pane's pty while it runs the shell or an extension surface.
@@ -926,10 +928,9 @@ impl State {
         }
         ui.set_background_image(load_background(config.background_image.as_deref()));
 
-        let cell = ui.cell_metrics();
-        let default_width = INITIAL_COLS as u32 * cell.cell_width + ui.padding() * 2;
-        let default_height =
-            INITIAL_ROWS as u32 * cell.cell_height + ui.padding() * 2 + ui.header_height();
+        let (default_width, grid_height) = ui.grid_area_size(INITIAL_COLS, INITIAL_ROWS);
+        let default_height = grid_height.saturating_add(ui.header_height());
+        let (min_width, min_grid_height) = ui.grid_area_size(2, 2);
 
         let hwnd = match window.window_handle()?.as_raw() {
             RawWindowHandle::Win32(handle) => handle.hwnd.get(),
@@ -945,8 +946,8 @@ impl State {
             tking_core::state::fit_to_work_area(
                 &saved,
                 work,
-                cell.cell_width * 2 + ui.padding() * 2,
-                cell.cell_height * 2 + ui.padding() * 2 + ui.header_height(),
+                min_width,
+                min_grid_height.saturating_add(ui.header_height()),
             )
         });
         let (width, height) = match placement {
@@ -1497,8 +1498,8 @@ impl State {
                 eprintln!("tking: {err}");
             }
         }
-        if old.padding != new.padding {
-            self.ui.set_padding(new.padding);
+        if old.padding() != new.padding() {
+            self.ui.set_padding(new.padding());
         }
         if old.theme != new.theme {
             self.ui.set_colors(
@@ -2659,12 +2660,10 @@ impl State {
             }
             Some(program)
         };
-        let cell = self.ui.cell_metrics();
-        let agent_session = surface.session.size().and_then(|(cols, rows)| {
-            let mut session = self.new_pane_session(cols, rows)?;
-            session.resize(cols, rows, cell.cell_width, cell.cell_height)?;
-            Ok(session)
-        });
+        let agent_session = surface
+            .session
+            .size()
+            .and_then(|(cols, rows)| self.new_pane_session(cols, rows));
         let agent_session = match agent_session {
             Ok(session) => session,
             Err(err) => {
@@ -3464,6 +3463,8 @@ impl State {
 
     fn new_pane_session(&self, cols: u16, rows: u16) -> tking_vt_sys::Result<Session> {
         let mut session = Session::new(cols, rows)?;
+        let cell = self.ui.cell_metrics();
+        session.resize(cols, rows, cell.cell_width, cell.cell_height)?;
         session.set_resize_pull_scrollback(false)?;
         session.set_scrollback_lines(self.config.scrollback_lines)?;
         session.apply_theme(&self.config.theme)?;
@@ -3555,10 +3556,12 @@ impl State {
 
         let linked = self.pending_links.remove(&pane);
         let kind = self.kinds.get(&pane).cloned().unwrap_or(SurfaceRef::Shell);
+        let cell = self.ui.cell_metrics();
         let replaced = self.surfaces.insert(
             pane,
             Surface {
                 session,
+                cell_pixels: (cell.cell_width, cell.cell_height),
                 hidden_shell: None,
                 pty: Some(pty),
                 closed,
@@ -3743,7 +3746,6 @@ impl State {
 
     fn split_area(&self) -> (Rect, u32, u32) {
         let size = self.window.inner_size();
-        let cell = self.ui.cell_metrics();
         let header = self.ui.header_height();
         let area = Rect {
             x: 0,
@@ -3751,7 +3753,8 @@ impl State {
             width: size.width,
             height: size.height.saturating_sub(header),
         };
-        (area, cell.cell_width * 2, cell.cell_height * 2)
+        let (min_width, min_height) = self.ui.grid_area_size(2, 2);
+        (area, min_width, min_height)
     }
 
     fn apply_layout(&mut self) {
@@ -3760,19 +3763,11 @@ impl State {
             self.scroll_drag = None;
             return;
         }
-        let size = self.window.inner_size();
-        let header = self.ui.header_height();
         let tabs = self.workspace.tab_count();
-        self.header_layout = self.ui.header_layout(size.width, tabs);
+        let (area, min_width, min_height) = self.split_area();
+        self.header_layout = self.ui.header_layout(area.width, tabs);
         let cell = self.ui.cell_metrics();
-        let area = Rect {
-            x: 0,
-            y: header,
-            width: size.width,
-            height: size.height.saturating_sub(header),
-        };
-        let min_width = cell.cell_width * 2;
-        let min_height = cell.cell_height * 2;
+        let cell_pixels = (cell.cell_width, cell.cell_height);
         self.pane_rects = self.workspace.visible_rects(area, min_width, min_height);
         if !self.scrollbars_shown() {
             self.scroll_drag = None;
@@ -3802,14 +3797,22 @@ impl State {
                 }
                 continue;
             };
-            if surface.session.size().ok() == Some((cols, rows)) {
+            let grid_changed = surface.session.size().ok() != Some((cols, rows));
+            if !grid_changed && surface.cell_pixels == cell_pixels {
                 continue;
             }
-            let cell = self.ui.cell_metrics();
+            let mut updated = true;
             for session in surface.sessions_mut() {
                 if let Err(err) = session.resize(cols, rows, cell.cell_width, cell.cell_height) {
                     eprintln!("tking: {err}");
+                    updated = false;
                 }
+            }
+            if updated {
+                surface.cell_pixels = cell_pixels;
+            }
+            if !grid_changed {
+                continue;
             }
             if let Some(pty) = surface.pty.as_mut()
                 && let Err(err) = pty.resize(PtySize { cols, rows })
@@ -5023,7 +5026,7 @@ fn ui_config(config: &Config, scale: f32) -> UiConfig {
     UiConfig {
         scale,
         font_size: config.font_size,
-        padding: config.padding,
+        padding: config.padding(),
         font_families: config.font_families.clone(),
         font_family_bold: config.font_family_bold.clone(),
         font_family_italic: config.font_family_italic.clone(),

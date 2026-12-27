@@ -66,6 +66,10 @@
   `baseline = ceil(ascent)`. Width and height are ceiled to whole pixels so
   the grid stays pixel-aligned. The stack takes its cell metrics from the
   regular face of the first family.
+- `Ui` adds 1 logical pixel of leading to terminal rows, rounded to
+  physical pixels, and shifts the baseline by half the added space,
+  rounded down. Rendering, pane sizing, VT pixel metrics and mouse
+  hit-testing use these same cell dimensions; the header font is unchanged.
 - `Shaper` and `Rasterizer` hold the reusable `swash` contexts; keep one of
   each per thread. Shaping is one run at the font's size, always inside one
   face; itemization by script/direction belongs to the row renderer. The
@@ -394,6 +398,12 @@ including file, `~` and `%VAR%` expanded, a visited set for cycles and a
 depth cap of 16) and returns the config, `ConfigError { file, line, message }`
 and the files it touched. `Config::to_text` prints the same syntax back and
 round-trips through `parse`.
+
+`window-padding-x` and `window-padding-y` default to 26 logical pixels.
+An unset axis inherits the other axis when it is set, preserving older
+single-key configs. The UI scales these values, then uses them for pane
+minimums, grid origins, hit-testing and popup placement. If a pane is too
+small to fit its first cell with the configured padding, it uses less padding.
 
 Later lines win, the theme included: `theme = X` resolves and replaces the
 whole theme at its line, so a `background` after it overrides the theme and

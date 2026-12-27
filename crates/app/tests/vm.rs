@@ -469,7 +469,7 @@ fn ui_metrics(config: &tking_core::Config, scale: f32) -> Ui {
     Ui::new(UiConfig {
         scale,
         font_size: config.font_size,
-        padding: config.padding,
+        padding: config.padding(),
         font_families: config.font_families.clone(),
         font_family_bold: config.font_family_bold.clone(),
         font_family_italic: config.font_family_italic.clone(),
@@ -490,8 +490,8 @@ fn cell_center(ui: &Ui, col: u16, row: u32) -> (i32, i32) {
     let cell = ui.cell_metrics();
     let cw = cell.cell_width as i32;
     let ch = cell.cell_height as i32;
-    let x = ui.padding() as i32 + i32::from(col) * cw + cw / 2;
-    let y = ui.header_height() as i32 + ui.padding() as i32 + row as i32 * ch + ch / 2;
+    let x = ui.padding().0 as i32 + i32::from(col) * cw + cw / 2;
+    let y = ui.header_height() as i32 + ui.padding().1 as i32 + row as i32 * ch + ch / 2;
     (x, y)
 }
 
@@ -588,8 +588,8 @@ fn word_inked(window: HWND, ui: &Ui, client: (i32, i32)) -> bool {
     if cw <= 0 || ch <= 0 {
         return false;
     }
-    let padding = ui.padding() as i32;
-    let top = ui.header_height() as i32 + padding;
+    let (padding_x, padding_y) = ui.padding();
+    let top = ui.header_height() as i32 + padding_y as i32;
     let (bg_x, bg_y) = cell_center(ui, 20, 2);
     if bg_x >= client.0 || bg_y >= client.1 {
         return false;
@@ -597,7 +597,7 @@ fn word_inked(window: HWND, ui: &Ui, client: (i32, i32)) -> bool {
     let background = capture.client_pixel(bg_x, bg_y);
     let mut inked = 0;
     for col in 0..6 {
-        let x0 = padding + col * cw;
+        let x0 = padding_x as i32 + col * cw;
         let mut count = 0;
         for y in top..(top + ch).min(client.1) {
             for x in x0..(x0 + cw).min(client.0) {
@@ -861,8 +861,8 @@ fn cell_highlighted(
     let cell = ui.cell_metrics();
     let cw = cell.cell_width as i32;
     let ch = cell.cell_height as i32;
-    let x0 = ui.padding() as i32 + i32::from(col) * cw;
-    let y0 = ui.header_height() as i32 + ui.padding() as i32 + row as i32 * ch;
+    let x0 = ui.padding().0 as i32 + i32::from(col) * cw;
+    let y0 = ui.header_height() as i32 + ui.padding().1 as i32 + row as i32 * ch;
     let mut hits = 0;
     let mut total = 0;
     for y in (y0 + 1).max(0)..(y0 + ch - 1).min(client.1) {

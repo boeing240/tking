@@ -320,10 +320,10 @@ fn cell_position(state: &State, pane: PaneId, col: u16, row: u32) -> PhysicalPos
         .find(|(id, _)| *id == pane)
         .expect("pane rect");
     let cell = state.ui.cell_metrics();
-    let padding = state.ui.padding() as f64;
+    let (padding_x, padding_y) = state.ui.pane_padding(rect.width, rect.height);
     PhysicalPosition::new(
-        rect.x as f64 + padding + (f64::from(col) + 0.5) * f64::from(cell.cell_width),
-        rect.y as f64 + padding + (f64::from(row) + 0.5) * f64::from(cell.cell_height),
+        rect.x as f64 + f64::from(padding_x) + (f64::from(col) + 0.5) * f64::from(cell.cell_width),
+        rect.y as f64 + f64::from(padding_y) + (f64::from(row) + 0.5) * f64::from(cell.cell_height),
     )
 }
 
