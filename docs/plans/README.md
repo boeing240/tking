@@ -6,7 +6,7 @@
 
 | План | Статус | Что это |
 |---|---|---|
-| [integration-regression.md](integration-regression.md) | done | Windows-регресс: матрица сценариев; M20 закрыт, приёмка и полный набор на `main` зелёные, публикация из черновика (ADR 0030) |
+| [integration-regression.md](integration-regression.md) | done | Windows-регресс: все 56 сценариев матрицы закрыты; M20 закрыт, приёмка и полный набор на `main` зелёные, черновик и публикация исполнены на 0.14.3 (ADR 0030) |
 | [review-0.14.md](review-0.14.md) | done | ревью 0.14.0: п. 1–7 в 0.14.1; «Спорные решения» открыты |
 | [agent-mode.md](agent-mode.md) | done | agent fullscreen (1B, 0.13.0) и agent-mode в панели (2A, tking 0.14.0 / agent 0.11.1) |
 | [ghostty-parity.md](ghostty-parity.md) | superseded | срез пробелов к Ghostty на 2026-12-12; закрыт M8–M15, остаток — в ROADMAP |

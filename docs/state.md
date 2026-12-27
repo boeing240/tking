@@ -4,7 +4,7 @@
 
 ## Goal
 
-Стабилизация tking 0.14.x: M20 закрыт, 0.14.2 выпущен. ADRs 0004–0030,
+Стабилизация tking 0.14.x: M20 закрыт, 0.14.3 выпущен. ADRs 0004–0030,
 `ROADMAP.md`.
 
 ## Now
@@ -12,13 +12,13 @@
 - [Планы](plans/README.md) — индекс; планы агента — в `tking-agent/docs/plans`.
 - [Ревью 0.14.0](plans/review-0.14.md) 1–7 в 0.14.1, спорные решения открыты.
 - [Копирование/вставка](decisions/0028-copy-paste-selection.md) в 0.14.2.
-- [M20](plans/integration-regression.md) закрыт 2026-12-27: `2dea1ca`
-  зелёный (workspace 368 + VM 4 + оконный `agent_tests` 1); WIN-01/WIN-08
-  подтверждены на чистой VM (`64261c5`); сборка и публикация разделены
-  черновиком ([ADR 0030](decisions/0030-release-draft-publication.md)).
-  Далее: 0.14.3 (фиксы WIN-09, EXT-06) — bump, dispatch `release.yml` на
-  `main`, проверить ассеты черновика на чистой VM, `workflow_dispatch` с
-  `publish`.
+- [M20](plans/integration-regression.md) закрыт: все 56 сценариев матрицы
+  закрыты; `3dd646d` зелёный (workspace 368 + VM 4 + оконный `agent_tests` 1);
+  WIN-01/WIN-08 — чистая VM (`64261c5`); черновик и публикация
+  ([ADR 0030](decisions/0030-release-draft-publication.md)) исполнены 0.14.3.
+- 0.14.3 выпущен 2026-12-27 (`3dd646d`, тег `v0.14.3`, run 52119064430):
+  фиксы WIN-09, EXT-06; ZIP `dd9a8106…`, установщик `781c0a9c…`. Ассеты на
+  чистой VM не проверялись — пользователь выбрал «Публикуй сразу».
 - Не коммитить: `tking-agent/docs_alias/`, `tking/.tmp-agent/`, `tking/.omo/`.
 
 ## Pitfalls

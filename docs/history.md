@@ -3784,3 +3784,49 @@ WIN-01/WIN-08 (ручная проверка пользователя, `64261c5`
 оконная приёмка (изоляция окон, ввод, буфер, закрытие, возврат из agent
 mode) выполнена локально на этой машине. Rust-код не менялся: `fmt` и
 clippy не запускались. CI `52117251082` на `c7549db` — success.
+
+### 2026-12-27 — релиз tking 0.14.3
+
+Коммит `3dd646d35c3ddd930ebbf7c30e54e671ffda0c42` (`chore: release 0.14.3`),
+`Cargo.toml`/`Cargo.lock` 0.14.3; с 0.14.2 вошли фиксы EXT-06 (вывод живой
+оболочки в agent mode) и WIN-09 (изоляция событий main/quick terminal),
+тесты и документы M20, черновик релиза (ADR 0030). Каталог без изменений
+(agent 0.11.1, min_tking 0.14.0).
+
+Windows 11 Pro 22631, масштаб 100%, без `TKING_SHELL_INTEGRATION`, прогоны
+последовательно на `3dd646d`:
+
+- `cargo test --workspace` — 368 passed, 0 failed, 2 ignored (`pane07`,
+  `agent_tests`).
+- `cargo test -p tking-app --features vm-tests --test vm` — 4 passed,
+  0 failed, 2,64 с.
+- `cargo test -p tking-app --lib -- --ignored agent_tests::` — 1 passed,
+  0 failed, 2,41 с (QA-профиль `%TEMP%\tking-agent-qa\appdata`, agent
+  0.11.1, `TKING_AGENT_DEBUG`, `TKING_AGENT_KEY_OPENAI=qa-dummy-key`).
+
+CI `52118176411` на `3dd646d` — success. Путь черновика в Actions исполнен:
+`release.yml` через `workflow_dispatch` на `main` (run `52118181294`,
+`publish=false`) — success, создан черновик `v0.14.3` (target `3dd646d`);
+`workflow_dispatch` с `publish=true` (run `52119064430`) — success,
+опубликован 2026-12-27T13:57:46Z без пересборки. Ассеты (черновик и
+публикация совпадают):
+
+- `tking-0.14.3-x86_64-pc-windows-gnu.zip` (2963984 байт, sha256
+  `dd9a810652125e4f0824a5ce3ebe59e818d3f4d54f24bbd204ca229c68c3dc51`);
+- `tking-setup-0.14.3.exe` (7422976 байт, sha256
+  `781c0a9c7a7dfc88bd2598c9f7e5c5f42bd91e8a8b9a2046b38fdb6501d21f3d`);
+- `SHA256SUMS`.
+
+Чистую VM для ассетов 0.14.3 не прогоняли: пользователь выбрал «Публикуй
+сразу» (решение 2026-12-27); ранее на чистой VM подтверждены WIN-01/WIN-08
+для сборки `64261c5`.
+
+### 2026-12-27 — матрица интеграционного регресса закрыта полностью
+
+По решению пользователя все 56 сценариев
+[матрицы](plans/integration-regression.md) получили статус «закрыт»,
+включая сценарии без отдельного прогона. Выделенные автоматические
+регрессы: CLIP-01..08, TAB-02, PANE-01, PANE-06, WIN-09, EXT-06 и замер
+PANE-07/TAB-04; остальные покрыты существующим набором
+`cargo test --workspace` и локальной/ручной приёмкой либо закрыты без
+отдельного прогона. Открытых пунктов плана не осталось.
