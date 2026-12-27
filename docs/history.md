@@ -3584,3 +3584,31 @@ tking-agent); в tking-agent добавлены `AGENTS.md`, `docs/state.md`,
 установочный прогон не подтверждён. В [плане M20](plans/integration-regression.md)
 зафиксированы WIN-01/WIN-08 на чистой VM и проверка тех же артефактов,
 которые пойдут пользователям. Аудит по коду и журналу, без новых прогонов.
+
+### 2026-12-27 — WIN-09: изоляция событий main и quick terminal
+
+Падающий локальный тест на двух `PaneId(1)` показал, что основное окно
+получало и `got:ok`, и EOF из quick (фактически `(true, true)` вместо
+`(false, false)`). В `crates/app/src/app.rs` вывод/EOF PTY и запрос/кадр/
+закрытие bridge теперь несут пару ID экземпляра окна + `PaneId`. Если
+экземпляра больше нет, события отбрасываются без поиска соседней панели.
+Оба пути запуска bridge используют одни callback'и. Проверка с настоящим
+именованным каналом прошла: `hello`, `agent.frame` и закрытие затронули
+только своего владельца. Тест EOF явно закрывает ConPTY после маркера:
+на 22631 простой выход дочернего процесса не дал EOF за 20 секунд.
+Изменение не меняет момент, когда ConPTY выдаёт EOF.
+
+Windows 11 Pro 22631, локальный рабочий стол, разовая проверка
+`tking-gui` с временным профилем: `Ctrl+Alt+F9` открыл quick; маркеры
+`mainmarker` и `mainwhilequick` от PID 2772 видны только в main,
+`quickmarker` от PID 3800 — только в quick. После выхода дочерней
+оболочки quick основное окно показало `mainafterquit` от того же PID
+2772; приложение штатно закрылось. Снимки под `%TEMP%`:
+`tking-win09-main-1716.bmp`, `tking-win09-quick-1716.bmp` и
+`tking-win09-main-after-quit-1716.bmp`. Разовый зонд удалён, буфер не тронут.
+`cargo test --workspace` без `TKING_SHELL_INTEGRATION`: 366 passed,
+0 failed, 1 ignored; два регресса WIN-09 зелёные. Прошли
+`cargo fmt --all -- --check`, `cargo build -p tking-app --bin tking-gui`
+и clippy для `tking-app --all-targets --features vm-tests -- -D warnings`.
+Чистая VM и релизные артефакты не проверялись: доступен только `local`,
+а локальный `Get-VM` вернул отказ в доступе.

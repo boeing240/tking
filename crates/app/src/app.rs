@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::error::Error;
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant, SystemTime};
 
@@ -59,12 +59,27 @@ const FALLBACK_SHELL: &str = "cmd.exe";
 /// icon instead of a generic one.
 const APP_USER_MODEL_ID: &str = "boeing240.tking";
 
-/// What the PTY reader threads send to the UI thread.
+/// The lifetime of one window state, independent of its native handle.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct WindowOwner(u64);
+
+impl WindowOwner {
+    fn new() -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        Self(NEXT.fetch_add(1, Ordering::Relaxed))
+    }
+}
+
+/// Pane IDs are local to a workspace; asynchronous events need both IDs.
+#[derive(Clone, Copy)]
+struct PaneTarget {
+    owner: WindowOwner,
+    pane: PaneId,
+}
+
+/// What background threads send to the UI thread.
 enum UserEvent {
-    /// Bytes produced by the child of `pane`.
-    Output(PaneId, Vec<u8>),
-    /// The child of `pane` closed its output stream.
-    Exited(PaneId),
+    Pane(PaneTarget, PaneEvent),
     /// A newer release is available.
     Update(update::Update),
     /// A verified installer is downloaded and ready to run.
@@ -77,19 +92,22 @@ enum UserEvent {
     Catalog(Result<tking_core::Catalog, String>),
     /// A background extension install or remove finished.
     ExtensionOp(ExtensionOp),
+}
+
+enum PaneEvent {
+    /// Bytes produced by the pane's child.
+    Output(Vec<u8>),
+    /// The pane's child closed its output stream.
+    Exited,
     /// A request from an extension surface's bridge.
     Bridge {
-        pane: PaneId,
         request: bridge::BridgeRequest,
         reply: mpsc::Sender<Value>,
     },
     /// An extension surface's bridge pipe closed.
-    BridgeClosed(PaneId),
+    BridgeClosed,
     /// A command an extension pushed on its own over its bridge.
-    BridgeCommand {
-        pane: PaneId,
-        command: bridge::BridgeCommand,
-    },
+    BridgeCommand(bridge::BridgeCommand),
 }
 
 /// The outcome of a background extension operation.
@@ -185,23 +203,8 @@ impl ApplicationHandler<UserEvent> for App {
 
     fn user_event(&mut self, event_loop: &ActiveEventLoop, event: UserEvent) {
         match event {
-            UserEvent::Output(pane, bytes) => {
-                if let Some(state) = self
-                    .windows
-                    .values_mut()
-                    .find(|state| state.surfaces.contains_key(&pane))
-                {
-                    state.user_event(UserEvent::Output(pane, bytes));
-                }
-            }
-            UserEvent::Exited(pane) => {
-                if let Some(state) = self
-                    .windows
-                    .values_mut()
-                    .find(|state| state.surfaces.contains_key(&pane))
-                {
-                    state.user_event(UserEvent::Exited(pane));
-                }
+            UserEvent::Pane(target, event) => {
+                dispatch_pane_event(self.windows.values_mut(), target, event);
             }
             UserEvent::Update(update) => {
                 if let Some(state) = self.main_state() {
@@ -227,37 +230,6 @@ impl ApplicationHandler<UserEvent> for App {
             UserEvent::ExtensionOp(op) => {
                 if let Some(state) = self.main_state() {
                     state.user_event(UserEvent::ExtensionOp(op));
-                }
-            }
-            UserEvent::Bridge {
-                pane,
-                request,
-                reply,
-            } => {
-                if let Some(state) = self.windows.values_mut().find(|state| {
-                    state.bridges.contains_key(&pane) || state.surfaces.contains_key(&pane)
-                }) {
-                    state.user_event(UserEvent::Bridge {
-                        pane,
-                        request,
-                        reply,
-                    });
-                }
-            }
-            UserEvent::BridgeClosed(pane) => {
-                if let Some(state) = self.windows.values_mut().find(|state| {
-                    state.surfaces.contains_key(&pane) || state.bridges.contains_key(&pane)
-                }) {
-                    state.user_event(UserEvent::BridgeClosed(pane));
-                }
-            }
-            UserEvent::BridgeCommand { pane, command } => {
-                if let Some(state) = self
-                    .windows
-                    .values_mut()
-                    .find(|state| state.bridges.contains_key(&pane))
-                {
-                    state.user_event(UserEvent::BridgeCommand { pane, command });
                 }
             }
         }
@@ -407,6 +379,19 @@ impl App {
         {
             state.shutdown();
         }
+    }
+}
+
+fn dispatch_pane_event<'a>(
+    windows: impl IntoIterator<Item = &'a mut State>,
+    target: PaneTarget,
+    event: PaneEvent,
+) {
+    if let Some(state) = windows
+        .into_iter()
+        .find(|state| state.owner == target.owner)
+    {
+        state.user_event(UserEvent::Pane(target, event));
     }
 }
 
@@ -751,6 +736,7 @@ impl Proxy {
 
 struct State {
     proxy: Proxy,
+    owner: WindowOwner,
     role: Role,
     window: Arc<dyn WindowHost>,
     gpu: Option<SwapChain>,
@@ -1027,6 +1013,7 @@ impl State {
         let window: Arc<dyn WindowHost> = window;
         let mut state = State {
             proxy,
+            owner: WindowOwner::new(),
             role,
             window,
             gpu: Some(gpu),
@@ -1121,28 +1108,54 @@ impl State {
         Ok(state)
     }
 
+    fn pane_target(&self, pane: PaneId) -> PaneTarget {
+        PaneTarget {
+            owner: self.owner,
+            pane,
+        }
+    }
+
     fn user_event(&mut self, event: UserEvent) {
         match event {
-            UserEvent::Output(pane, bytes) => {
-                // The shell keeps running behind the alternate screen while
-                // the agent owns the pane: its output must not land on the
-                // agent's screen.
-                if self.agent_panes.contains_key(&pane) {
+            UserEvent::Pane(target, event) => {
+                if target.owner != self.owner {
                     return;
                 }
-                let mut events = Vec::new();
-                if let Some(surface) = self.surfaces.get_mut(&pane) {
-                    surface.session.feed(&bytes);
-                    events = surface.session.take_events();
-                }
-                self.handle_events(pane, events);
-                if self.find.is_some() {
-                    self.search_pending = true;
-                }
-            }
-            UserEvent::Exited(pane) => {
-                if let Some(surface) = self.surfaces.get_mut(&pane) {
-                    surface.exited = true;
+                let pane = target.pane;
+                match event {
+                    PaneEvent::Output(bytes) => {
+                        // The shell keeps running behind the alternate screen while
+                        // the agent owns the pane: its output must not land on the
+                        // agent's screen.
+                        if self.agent_panes.contains_key(&pane) {
+                            return;
+                        }
+                        let Some(surface) = self.surfaces.get_mut(&pane) else {
+                            return;
+                        };
+                        surface.session.feed(&bytes);
+                        let events = surface.session.take_events();
+                        self.handle_events(pane, events);
+                        if self.find.is_some() {
+                            self.search_pending = true;
+                        }
+                    }
+                    PaneEvent::Exited => {
+                        let Some(surface) = self.surfaces.get_mut(&pane) else {
+                            return;
+                        };
+                        surface.exited = true;
+                    }
+                    PaneEvent::Bridge { request, reply } => {
+                        self.handle_bridge(pane, request, reply)
+                    }
+                    PaneEvent::BridgeClosed => self.bridge_closed(pane),
+                    PaneEvent::BridgeCommand(command) => {
+                        if !self.bridges.contains_key(&pane) {
+                            return;
+                        }
+                        self.handle_bridge_command(pane, command);
+                    }
                 }
             }
             UserEvent::Update(update) => {
@@ -1163,37 +1176,6 @@ impl State {
             UserEvent::UpdateReady(ready) => self.prompt_update(ready),
             UserEvent::Catalog(result) => self.catalog_ready(result),
             UserEvent::ExtensionOp(op) => self.extension_op(op),
-            UserEvent::Bridge {
-                pane,
-                request,
-                reply,
-            } => {
-                self.handle_bridge(pane, request, reply);
-            }
-            UserEvent::BridgeClosed(pane) => {
-                // A closed notification from a bridge this pane has already
-                // replaced must not take the fresh one down.
-                if self
-                    .bridges
-                    .get(&pane)
-                    .is_some_and(|bridge| bridge.is_closed())
-                {
-                    self.bridges.remove(&pane);
-                    // The agent died while the pane was still in agent mode
-                    // (crash, killed, pipe gone): hand the pane back to a
-                    // shell instead of a frozen screen that swallows keys.
-                    if let Some(agent) = self.agent_panes.get(&pane) {
-                        let before_hello = matches!(agent.status, AgentStatus::Starting { .. });
-                        self.leave_agent_mode(pane);
-                        if before_hello {
-                            self.agent_error("The agent closed its connection before connecting.");
-                        }
-                    }
-                }
-            }
-            UserEvent::BridgeCommand { pane, command } => {
-                self.handle_bridge_command(pane, command);
-            }
             UserEvent::Instance(command) => match command {
                 InstanceCommand::Activate => self.activate_window(),
                 InstanceCommand::NewTab => {
@@ -1205,6 +1187,27 @@ impl State {
         }
         self.dirty = true;
         self.window.request_redraw();
+    }
+
+    fn bridge_closed(&mut self, pane: PaneId) {
+        // A closed notification from a bridge this pane has already
+        // replaced must not take the fresh one down.
+        if self
+            .bridges
+            .get(&pane)
+            .is_some_and(|bridge| bridge.is_closed())
+        {
+            self.bridges.remove(&pane);
+            // The agent died while the pane was still in agent mode
+            // (crash, killed, pipe gone): unfreeze the shell.
+            if let Some(agent) = self.agent_panes.get(&pane) {
+                let before_hello = matches!(agent.status, AgentStatus::Starting { .. });
+                self.leave_agent_mode(pane);
+                if before_hello {
+                    self.agent_error("The agent closed its connection before connecting.");
+                }
+            }
+        }
     }
 
     /// Apply what the terminal reported for `pane`.
@@ -2728,37 +2731,40 @@ impl State {
             .surface(None)
             .cloned()
             .ok_or_else(|| "the agent manifest has no surface".to_owned())?;
+        let endpoint = bridge::Endpoint::new();
+        self.start_pane_bridge(pane, endpoint.clone(), &manifest, &surface)?;
+        Ok(endpoint)
+    }
+
+    fn start_pane_bridge(
+        &mut self,
+        pane: PaneId,
+        endpoint: bridge::Endpoint,
+        manifest: &tking_core::Manifest,
+        surface: &tking_core::Surface,
+    ) -> Result<(), String> {
+        let target = self.pane_target(pane);
         let proxy = self.proxy.clone();
         let on_request = move |request: bridge::BridgeRequest, reply: mpsc::Sender<Value>| {
-            let _ = proxy.send_event(UserEvent::Bridge {
-                pane,
-                request,
-                reply,
-            });
+            let _ = proxy.send_event(UserEvent::Pane(
+                target,
+                PaneEvent::Bridge { request, reply },
+            ));
         };
         let closed_proxy = self.proxy.clone();
         let on_closed = move || {
-            let _ = closed_proxy.send_event(UserEvent::BridgeClosed(pane));
+            let _ = closed_proxy.send_event(UserEvent::Pane(target, PaneEvent::BridgeClosed));
         };
         let command_proxy = self.proxy.clone();
         let on_command = move |command: bridge::BridgeCommand| {
-            let _ = command_proxy.send_event(UserEvent::BridgeCommand { pane, command });
+            let _ = command_proxy
+                .send_event(UserEvent::Pane(target, PaneEvent::BridgeCommand(command)));
         };
-        let endpoint = bridge::Endpoint::new();
-        match bridge::Bridge::start_with_commands(
-            endpoint.clone(),
-            &manifest,
-            &surface,
-            on_request,
-            on_command,
-            on_closed,
-        ) {
-            Ok(handle) => {
-                self.bridges.insert(pane, handle);
-                Ok(endpoint)
-            }
-            Err(err) => Err(err),
-        }
+        let handle = bridge::Bridge::start_with_commands(
+            endpoint, manifest, surface, on_request, on_command, on_closed,
+        )?;
+        self.bridges.insert(pane, handle);
+        Ok(())
     }
 
     /// Leave agent mode: the agent dies, the shell's screen comes back and
@@ -3485,13 +3491,16 @@ impl State {
         let reader_closed = Arc::clone(&closed);
         let mut reader = pty.try_clone_reader()?;
         let proxy = self.proxy.clone();
+        let target = self.pane_target(pane);
         std::thread::spawn(move || {
             let exited = {
-                let send = |bytes: &[u8]| proxy.send_event(UserEvent::Output(pane, bytes.to_vec()));
+                let send = |bytes: &[u8]| {
+                    proxy.send_event(UserEvent::Pane(target, PaneEvent::Output(bytes.to_vec())))
+                };
                 pump_output(&mut *reader, &reader_closed, send)
             };
             if exited {
-                let _ = proxy.send_event(UserEvent::Exited(pane));
+                let _ = proxy.send_event(UserEvent::Pane(target, PaneEvent::Exited));
             }
         });
 
@@ -3519,31 +3528,10 @@ impl State {
                 self.reaper.pty(pty);
             }
         }
-        if let Some((endpoint, manifest, surface)) = pending_bridge {
-            let proxy = self.proxy.clone();
-            let on_request = move |request: bridge::BridgeRequest, reply: mpsc::Sender<Value>| {
-                let _ = proxy.send_event(UserEvent::Bridge {
-                    pane,
-                    request,
-                    reply,
-                });
-            };
-            let closed_proxy = self.proxy.clone();
-            let on_closed = move || {
-                let _ = closed_proxy.send_event(UserEvent::BridgeClosed(pane));
-            };
-            let command_proxy = self.proxy.clone();
-            let on_command = move |command: bridge::BridgeCommand| {
-                let _ = command_proxy.send_event(UserEvent::BridgeCommand { pane, command });
-            };
-            match bridge::Bridge::start_with_commands(
-                endpoint, &manifest, &surface, on_request, on_command, on_closed,
-            ) {
-                Ok(handle) => {
-                    self.bridges.insert(pane, handle);
-                }
-                Err(err) => eprintln!("tking: {err}"),
-            }
+        if let Some((endpoint, manifest, surface)) = pending_bridge
+            && let Err(err) = self.start_pane_bridge(pane, endpoint, &manifest, &surface)
+        {
+            eprintln!("tking: {err}");
         }
         Ok(())
     }
@@ -5562,7 +5550,7 @@ mod agent_tests {
                     closed.close();
                     assert!(closed.is_closed());
                     state.bridges.insert(pane, closed);
-                    state.user_event(UserEvent::BridgeClosed(pane));
+                    state.bridge_closed(pane);
                     assert!(!state.agent_panes.contains_key(&pane), "agent-mode left");
                     assert!(!state.bridges.contains_key(&pane), "bridge forgotten");
                     assert!(state.surfaces.get(&pane).is_some_and(|s| s.pty.is_some()));
@@ -5571,7 +5559,7 @@ mod agent_tests {
                     state.toggle_agent_mode();
                     assert!(state.agent_panes.contains_key(&pane));
                     assert!(state.bridges.contains_key(&pane));
-                    state.user_event(UserEvent::BridgeClosed(pane));
+                    state.bridge_closed(pane);
                     assert!(state.agent_panes.contains_key(&pane), "fresh agent kept");
                     assert!(state.bridges.contains_key(&pane), "fresh bridge kept");
                     state.toggle_agent_mode();
@@ -6033,7 +6021,7 @@ mod agent_tests {
                         "agent mode entered again"
                     );
                     assert!(state.agent_target(pane).is_none(), "not ready before hello");
-                    state.user_event(UserEvent::BridgeClosed(pane));
+                    state.bridge_closed(pane);
                     assert!(
                         state.agent_panes.contains_key(&pane),
                         "a late close is ignored"
@@ -6118,7 +6106,7 @@ mod agent_tests {
                     state.toggle_agent_mode();
                     assert!(state.agent_panes.contains_key(&pane), "re-entered");
                     state.bridges.get(&pane).unwrap().close();
-                    state.user_event(UserEvent::BridgeClosed(pane));
+                    state.bridge_closed(pane);
                     assert!(
                         !state.agent_panes.contains_key(&pane),
                         "a closed bridge leaves agent mode"

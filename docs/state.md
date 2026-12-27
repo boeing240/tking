@@ -1,7 +1,7 @@
 # State
 
 > Current position; evidence `docs/history.md`. Keep under 10 KB.
-> Last updated: 2026-12-27 (приоритеты аудита M20)
+> Last updated: 2026-12-27 (WIN-09)
 
 ## Goal
 
@@ -12,10 +12,10 @@
 - [Планы](plans/README.md) — индекс; планы агента — в `tking-agent/docs/plans`.
 - [Ревью 0.14.0](plans/review-0.14.md) 1–7 в 0.14.1, спорные решения открыты.
 - [Копирование/вставка](decisions/0028-copy-paste-selection.md) в 0.14.2.
-- [M20](plans/integration-regression.md#приоритеты-m20): новых фич нет.
-  Следующий фикс — WIN-09 (PTY/bridge между main и quick); затем EXT-06
-  и замеры PANE-07/TAB-04. На чистой VM начать с WIN-01/WIN-08 для
-  0.14.2. Оконный CLIP-01: локально 10/10, не на VM.
+- [M20](plans/integration-regression.md#приоритеты-m20): WIN-09 проверен
+  локально в двух окнах; дальше EXT-06 и замеры PANE-07/TAB-04.
+  Чистая VM недоступна: WIN-01/WIN-08 для 0.14.2 ждут её.
+  Оконный CLIP-01: локально 10/10, не на VM.
 - Не коммитить: `tking-agent/docs_alias/`, `tking/.tmp-agent/`, `tking/.omo/`.
 
 ## Pitfalls
@@ -80,7 +80,7 @@
 
 - **`windows` stays 0.58**, `windows-sys` 0.60.x (0.61+ needs
   `windows-link`/`dlltool`; wgpu is out — ADR 0008). `Session` is `!Send`:
-  UI thread only; PTY reader forwards bytes via `EventLoopProxy`. Release
+  UI thread only; PTY/bridge events carry window lifetime ID + `PaneId`. Release
   needs `ghostty-vt.dll` beside `tking.exe`; `tking.exe` is console CLI,
   `tking-gui.exe` window-subsystem.
 

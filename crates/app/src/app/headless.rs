@@ -6,6 +6,7 @@ mod clipboard;
 mod pane06;
 mod panes;
 mod tabs;
+mod win09;
 
 use std::collections::HashMap;
 use std::fs;
@@ -30,7 +31,7 @@ use winit::window::{CursorIcon, ResizeDirection, WindowId};
 
 use super::{
     BLINK_INTERVAL, CONFIG_POLL, ConfigWatch, Proxy, Reaper, Role, State, UserEvent, WindowHost,
-    notify, taskbar, ui_config,
+    WindowOwner, notify, taskbar, ui_config,
 };
 use crate::input;
 
@@ -150,6 +151,7 @@ fn state(
     let header_layout = ui.header_layout(size.width, 1);
     let mut state = State {
         proxy: Proxy::Channel(tx),
+        owner: WindowOwner::new(),
         role: Role::Main,
         window,
         gpu: None,
