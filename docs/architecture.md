@@ -324,7 +324,14 @@ The shell screen becomes visible again when the agent leaves
 - Copy formats the selection with the library formatter (plain text,
   trimmed), and the clipboard write is a platform concern.
 - The scene builder asks the session which viewport cells are inside the
-  selection and inverts their resolved colors.
+  selection: it paints the selection background and switches default text to
+  the selection foreground. Explicitly colored text keeps its hue while its
+  contrast on the fill is at least 4.5:1; otherwise it takes the most readable
+  of the selection foreground, white and black. Search matches use a softer
+  cursor-tinted fill, and the selected match uses the selection pair plus a
+  cursor-colored box. A block cursor draws the glyph under it in `cursor-text`
+  (contrast-guarded), so the character stays readable; bar, underline and
+  hollow cursors use a 2 logical px stroke.
 - The wheel, `Shift+PageUp/PageDown` and `Ctrl+Shift+Home/End` move the
   viewport with `ghostty_terminal_scroll_viewport`; input returns it to the
   active area.
@@ -338,9 +345,9 @@ The shell screen becomes visible again when the agent leaves
   keeps asking the loop back with `WaitUntil` while the status is not
   `COMPLETE`, so a 10k-line scrollback is scanned over several frames.
 - `Session::search_cells` turns `VIEWPORT_MATCHES` and the selected match
-  into a `Vec<u8>` of 0/1/2 per viewport cell; the scene builder swaps the
-  selection colors for 1 and 2 and boxes the selected run in the cursor
-  color. The selected match is captured as viewport coordinates right after
+  into a `Vec<u8>` of 0/1/2 per viewport cell; the scene builder gives 1 the
+  soft cursor-tinted fill and 2 the selection colors with a cursor-colored
+  box. The selected match is captured as viewport coordinates right after
   a selection or a feed, because a `GhosttySelection` snapshot dies on the
   next mutating terminal call.
 - `ui::frame::find_bar_layout` owns the bar's geometry (360 × 30 logical px,
@@ -419,9 +426,8 @@ table: tking's default `tking-glass` and 75 Ghostty themes vendored from
 iTerm2-Color-Schemes (MIT, commit recorded in the catalog README).
 `%APPDATA%\tking\themes` holds user themes,
 resolved first and named by file name. `theme::parse_theme` understands
-`background`, `foreground`, `cursor-color`, `selection-*` and
-`palette = N=#rrggbb`, ignores `cursor-text`, and takes omitted keys from
-Dracula.
+`background`, `foreground`, `cursor-color`, `cursor-text`, `selection-*` and
+`palette = N=#rrggbb`, and takes omitted keys from Dracula.
 
 `crates/app` reads `%APPDATA%\tking\config` (or `--config-file`), prints
 `file:line: message` for bad lines and keeps the running config. While the

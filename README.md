@@ -134,10 +134,11 @@ corners on Windows 11.
 `tking --list-themes` prints `tking-glass`, the 75 Ghostty themes vendored
 from iTerm2-Color-Schemes (MIT), and any theme in `%APPDATA%\tking\themes`. A user
 theme is a file named `my-theme.conf` (or `my-theme`) holding `background`,
-`foreground`, `cursor-color`, `selection-background`, `selection-foreground`
-and `palette = N=#rrggbb`; keys it omits come from Dracula, and the file name
-is the theme name. `theme = light:X,dark:Y` picks the member that matches the
-Windows app theme and switches when that setting flips.
+`foreground`, `cursor-color`, `cursor-text`, `selection-background`,
+`selection-foreground` and `palette = N=#rrggbb`; keys it omits come from
+Dracula, and the file name is the theme name. `theme = light:X,dark:Y` picks
+the member that matches the Windows app theme and switches when that setting
+flips.
 
 `config-file = path` includes another file. `?path` keeps a missing file
 silent, a relative path resolves against the including file, `~` and `%VAR%`

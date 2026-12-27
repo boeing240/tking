@@ -8,11 +8,10 @@
 
 ## Now
 
-- G1–G4 готовы: шапка, тема Glass, blur, отступы X/Y и высота строки.
-  Далее G5: курсор и выделение.
-- G10: проверить светлые/тёмные обои и масштабы DPI. `PrintWindow`
-  показывает только окно; G4 проверяли при 100%.
-- M20 закрыт; выпущены tking 0.14.5 (`e82ea42`, ADR 0031), agent 0.11.2.
+- G1–G5 готовы (шапка, тема Glass, отступы, курсор/выделение/поиск).
+  Далее G6: полоса прокрутки. G10: обои и DPI; `PrintWindow` показывает
+  только окно, G4–G5 проверяли при 100%.
+- M20 закрыт; tking 0.14.5 (`e82ea42`, ADR 0031), agent 0.11.2.
 - [Планы](plans/README.md); агент — `tking-agent/docs/plans`.
 - Не коммитить: `tking-agent/docs_alias/`, `tking/.tmp-agent/`, `tking/.omo/`.
 
@@ -48,6 +47,9 @@
   `GhosttySelection` to viewport at once; `search_set` never under a render
   borrow. Clipboard callbacks run inside `vt_write`: reply once, no
   re-entry. OSC 8/URLs untrusted: cap length, allow `http`/`https`/`mailto`.
+- Highlight text: ANSI color kept only at contrast ≥ 4.5:1, else fallback
+  selection fg/white/black; search 1 soft cursor tint, 2 selection + cursor
+  box; `cursor-text` colors glyph under block cursor; stroke 2 logical px.
 
 ### Input and vt
 
@@ -58,8 +60,7 @@
   `ghostty_key_event_set_consumed_mods`, иначе Ghostty шлёт `CSI u`
   вместо utf8. Numpad Enter — `KeyCode::Enter`
   (`input::numpad_code`) → `\x1b[57414u`; plain Enter — `\r`. Empty cells
-  have no text (style runs break). Selection highlight swaps **resolved**
-  colors (both `None` → nothing). `ghostty_tracked_grid_ref_snapshot` takes
+  have no text (style runs break). `ghostty_tracked_grid_ref_snapshot` takes
   no terminal; a drag anchor must be tracked. Выделение: библиотека
   трекает ячейки (скролл, resize), но не перерисовку; `Session` фиксирует
   текст в `end_selection`/`select_word_at`/`select_line_at`; `Ctrl+C` без
@@ -70,7 +71,7 @@
 - `theme = X` replaces the theme at its line; later color lines live in
   `ThemeOverrides`. `build.rs` builds the catalog from
   `crates/core/themes/*.conf`; `%APPDATA%\tking\themes` wins for named themes.
-  Partial theme files still use Dracula colors for omitted keys.
+  Omitted theme keys use Dracula.
   Один `window-padding-x/y` задаёт обе оси; два ключа работают независимо.
   `ConfigLoad.watched` (root + includes, read or not);
   `ConfigWatch.record` before error check keeps working config.
@@ -121,7 +122,7 @@
   буфера: 512 → ~0.3 s батчи; SSE — UTF-8 per line.
 - Scrollbar: `ui::frame::scrollbar_visible` — для отрисовки и мыши;
   скрытая полоса не берёт мышь, `apply_layout`/`cursor_moved` очищают drag.
-- Extension env: `vars_os()` has hidden `=C:` entries; `merge_env` drops `=` keys.
+- Extension env: drop hidden `=C:` keys in `merge_env`.
 - Agent persistent shell: `cmd /Q /D /V:ON /K "chcp 866>nul"` +
   `CREATE_NO_WINDOW`; CP866 in, UTF-8 else CP866 out; `shell_input` →
   `status: idle|running|exited`; interrupt/kill kill-tree. CI clippy
@@ -134,9 +135,9 @@
 ### Process and verification
 
 - Проверки отдельно. `cargo test --workspace` без `TKING_SHELL_INTEGRATION`
-  (иначе нет `OSC 9;9`). Обычный прогон буфер не трогает; VM-набор и
-  `-- --ignored agent_tests::` — только на VM. Перед релизом — полный
-  набор. Без foreground `SendInput` даёт 5; снимок — `PrintWindow(hwnd, hdc, 2)`.
+  (иначе нет `OSC 9;9`). VM-набор и `-- --ignored agent_tests::` — только
+  на VM. Перед релизом — полный набор. Без foreground `SendInput` даёт 5;
+  снимок — `PrintWindow(hwnd, hdc, 2)`.
 - Headless-тесты (`app/headless.rs`): `State` с `TestWindow` и реальным
   ConPTY; `CommandSpec.env` заменяет окружение целиком; PS 5.1 читает
   `.ps1` без BOM как ANSI, `UTF8Encoding($false)` — без BOM. Фикстура:

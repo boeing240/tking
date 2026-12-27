@@ -477,6 +477,7 @@ fn ui_metrics(config: &tking_core::Config, scale: f32) -> Ui {
         font_features: config.font_features.clone(),
         selection_background: Some(config.theme.selection_background),
         selection_foreground: Some(config.theme.selection_foreground),
+        cursor_text: config.theme.cursor_text,
         background: config.theme.background,
         foreground: config.theme.foreground,
         background_opacity: config.background_opacity,

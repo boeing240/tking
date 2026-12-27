@@ -62,10 +62,15 @@ fn styled_cells_use_palette_colors_and_a_real_bold_face() {
 
 #[test]
 fn cursor_is_drawn_as_a_cell_sized_block() {
-    let mut ui = ui();
+    let cursor_text = Rgb { r: 1, g: 2, b: 3 };
+    let mut ui = Ui::new(UiConfig {
+        cursor_text,
+        ..Default::default()
+    })
+    .expect("ui");
     let cell = ui.cell_metrics();
     let mut session = Session::new(20, 4).expect("session");
-    session.feed(b"abc");
+    session.feed(b"abc\x1b[1G");
 
     let scene = ui.build(&mut session, 200, 100).expect("scene");
     let cursor = scene
@@ -73,8 +78,15 @@ fn cursor_is_drawn_as_a_cell_sized_block() {
         .iter()
         .find(|quad| quad.width == cell.cell_width as f32 && quad.height == cell.cell_height as f32)
         .expect("a full-cell cursor block");
-    assert_eq!(cursor.x, 3.0 * cell.cell_width as f32);
+    assert_eq!(cursor.x, 0.0);
     assert_eq!(cursor.y, 0.0);
+    assert!(
+        scene
+            .glyphs
+            .iter()
+            .any(|quad| quad.x == 0.0 && quad.color == cursor_text),
+        "the glyph under a block cursor takes the cursor text color"
+    );
 }
 
 #[test]
@@ -357,7 +369,11 @@ fn bold_and_italic_cells_take_their_own_atlas_entries() {
 #[test]
 fn selection_uses_the_configured_colors() {
     let selection_bg = Rgb { r: 1, g: 2, b: 3 };
-    let selection_fg = Rgb { r: 9, g: 8, b: 7 };
+    let selection_fg = Rgb {
+        r: 255,
+        g: 255,
+        b: 255,
+    };
     let mut ui = Ui::new(UiConfig {
         selection_background: Some(selection_bg),
         selection_foreground: Some(selection_fg),
@@ -366,7 +382,7 @@ fn selection_uses_the_configured_colors() {
     .expect("ui");
     let cell = ui.cell_metrics();
     let mut session = Session::new(20, 4).expect("session");
-    session.feed(b"ab");
+    session.feed(b"\x1b[38;2;1;2;3ma\x1b[0mb");
     session.begin_selection(0, 0).expect("selection anchor");
     session.extend_selection(1, 0).expect("selection end");
 
@@ -380,7 +396,7 @@ fn selection_uses_the_configured_colors() {
     assert_eq!(selected[0].width, cell.cell_width as f32);
     assert!(
         scene.glyphs.iter().all(|quad| quad.color == selection_fg),
-        "default-colored text takes the selection foreground"
+        "default and low-contrast colored text take the selection foreground"
     );
 }
 
@@ -941,15 +957,20 @@ fn the_find_bar_paints_in_the_overlay_layer() {
 }
 
 #[test]
-fn search_matches_take_the_selection_colors() {
+fn search_matches_get_a_soft_highlight_distinct_from_selection() {
     let selection_bg = Rgb { r: 1, g: 2, b: 3 };
-    let selection_fg = Rgb { r: 9, g: 8, b: 7 };
+    let selection_fg = Rgb {
+        r: 255,
+        g: 255,
+        b: 255,
+    };
     let mut ui = Ui::new(UiConfig {
         selection_background: Some(selection_bg),
         selection_foreground: Some(selection_fg),
         ..Default::default()
     })
     .expect("ui");
+    let cell = ui.cell_metrics();
     let mut session = Session::new(20, 4).expect("session");
     session.feed(b"abab");
     settled_search(&mut session, "ab");
@@ -978,9 +999,15 @@ fn search_matches_take_the_selection_colors() {
     let matched = scene
         .solids
         .iter()
-        .filter(|quad| quad.color == selection_bg)
+        .filter(|quad| {
+            quad.width == cell.cell_width as f32
+                && quad.height == cell.cell_height as f32
+                && quad.color != scene.background
+                && quad.color != selection_fg
+                && quad.color != selection_bg
+        })
         .count();
-    assert_eq!(matched, 4, "every match cell gets the selection fill");
+    assert_eq!(matched, 4, "every match cell gets a soft highlight fill");
 }
 
 #[test]

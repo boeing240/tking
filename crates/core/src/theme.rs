@@ -17,6 +17,7 @@ pub struct Theme {
     pub background: Rgb,
     pub foreground: Rgb,
     pub cursor: Rgb,
+    pub cursor_text: Rgb,
     pub selection_background: Rgb,
     pub selection_foreground: Rgb,
     pub ansi: [Rgb; 16],
@@ -60,6 +61,7 @@ fn base(name: &str) -> Theme {
         background: rgb(0x282a36),
         foreground: rgb(0xf8f8f2),
         cursor: rgb(0xf8f8f2),
+        cursor_text: rgb(0x282a36),
         selection_background: rgb(0x44475a),
         selection_foreground: rgb(0xffffff),
         ansi: [
@@ -102,6 +104,7 @@ pub fn parse_theme(name: &str, text: &str) -> Result<Theme, String> {
             "background" => theme.background = color()?,
             "foreground" => theme.foreground = color()?,
             "cursor-color" => theme.cursor = color()?,
+            "cursor-text" => theme.cursor_text = color()?,
             "selection-background" => theme.selection_background = color()?,
             "selection-foreground" => theme.selection_foreground = color()?,
             "palette" => {
@@ -118,9 +121,6 @@ pub fn parse_theme(name: &str, text: &str) -> Result<Theme, String> {
                     .set_ansi(index, color)
                     .ok_or_else(|| format!("line {line}: palette index {index} is outside 0-15"))?;
             }
-            // Ghostty theme files carry the text color drawn inside the
-            // cursor; tking has no field for it.
-            "cursor-text" => {}
             other => return Err(format!("line {line}: unknown theme key `{other}`")),
         }
     }
@@ -331,13 +331,14 @@ mod tests {
     }
 
     #[test]
-    fn a_theme_file_parses_palette_entries_and_ignores_cursor_text() {
+    fn a_theme_file_parses_palette_entries_and_cursor_text() {
         let theme = parse_theme(
             "mine",
             "palette = 1=#aabbcc\ncursor-text = #ffffff\nselection-background = #123456\n",
         )
         .expect("theme");
         assert_eq!(theme.ansi[1], parse_color("#aabbcc").unwrap());
+        assert_eq!(theme.cursor_text, parse_color("#ffffff").unwrap());
         assert_eq!(theme.selection_background, parse_color("#123456").unwrap());
     }
 

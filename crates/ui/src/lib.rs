@@ -38,6 +38,13 @@ use tking_vt_sys::{
 /// Reserved texture id of the window background picture.
 const BACKGROUND_IMAGE_ID: u32 = u32::MAX;
 
+/// Stroke width of bar, underline and hollow cursors, in logical pixels.
+const CURSOR_STROKE: f32 = 2.0;
+/// Minimum contrast between highlighted text and its fill.
+const MIN_HIGHLIGHT_CONTRAST: f32 = 4.5;
+/// How far a search match moves from the background toward the cursor color.
+const SEARCH_MATCH_MIX: f32 = 0.24;
+
 /// Face index offset of the interface font stack in the shared glyph atlas.
 /// `FontStack` loads at most 36 faces (8 families, four styles each), well
 /// below this offset.
@@ -102,6 +109,8 @@ pub struct UiConfig {
     pub selection_background: Option<Rgb>,
     /// Foreground of selected default-colored cells.
     pub selection_foreground: Option<Rgb>,
+    /// Text color drawn inside a block cursor.
+    pub cursor_text: Rgb,
     /// Side of the square glyph atlas, in pixels.
     pub atlas_size: u32,
     /// Background behind the panes; the active tab is filled with it too.
@@ -130,6 +139,7 @@ impl Default for UiConfig {
             font_features: Vec::new(),
             selection_background: None,
             selection_foreground: None,
+            cursor_text: Rgb::default(),
             atlas_size: 1024,
             background: Rgb::default(),
             foreground: Rgb {
@@ -174,6 +184,7 @@ pub struct Ui {
     padding: (u32, u32),
     selection_background: Option<Rgb>,
     selection_foreground: Option<Rgb>,
+    cursor_text: Rgb,
     background: Rgb,
     foreground: Rgb,
     header_height_logical: u32,
@@ -237,6 +248,7 @@ impl Ui {
             padding: scale_grid_padding(config.padding, scale),
             selection_background: config.selection_background,
             selection_foreground: config.selection_foreground,
+            cursor_text: config.cursor_text,
             background: config.background,
             foreground: config.foreground,
             header_height_logical: config.header_height,
@@ -429,11 +441,13 @@ impl Ui {
         foreground: Rgb,
         selection_background: Option<Rgb>,
         selection_foreground: Option<Rgb>,
+        cursor_text: Rgb,
     ) {
         self.background = background;
         self.foreground = foreground;
         self.selection_background = selection_background;
         self.selection_foreground = selection_foreground;
+        self.cursor_text = cursor_text;
     }
 
     /// Font size in logical pixels at scale 1.0.
@@ -687,6 +701,13 @@ impl Ui {
         let palette = render.palette()?;
         let cursor = render.cursor()?;
         let cursor_color = render.cursor_color()?.unwrap_or(default_fg);
+        let cursor_drawn = pane.focused && self.cursor_visible;
+        let cursor_block = cursor
+            .filter(|cursor| cursor_drawn && cursor.visible && cursor.in_viewport)
+            .filter(|cursor| cursor.style == CursorStyle::Block)
+            .map(|cursor| (cursor.x, cursor.y));
+        let cursor_text = ensure_contrast(self.cursor_text, cursor_color, default_bg);
+        let search_match_bg = blend(default_bg, cursor_color, SEARCH_MATCH_MIX);
 
         for y in 0..rows {
             let cells = render.row_cells(y)?;
@@ -725,7 +746,7 @@ impl Ui {
                     .get(y as usize * cols as usize + x)
                     .copied()
                     .unwrap_or(0);
-                if mark != 0 {
+                if mark == 2 {
                     (fg, bg) = selected_colors(
                         fg,
                         bg,
@@ -733,6 +754,13 @@ impl Ui {
                         self.selection_background,
                         self.selection_foreground,
                     );
+                } else if mark != 0 {
+                    let preferred = self.selection_foreground.unwrap_or(default_fg);
+                    fg = ensure_contrast(fg, search_match_bg, preferred);
+                    bg = search_match_bg;
+                }
+                if cursor_block == Some((x as u16, y)) {
+                    fg = cursor_text;
                 }
                 if bg != default_bg {
                     scene.solids.push(SolidQuad {
@@ -1086,7 +1114,7 @@ impl Ui {
         cell_h: f32,
         color: Rgb,
     ) {
-        let stroke = (self.scale * 2.0).round().max(1.0);
+        let stroke = (self.scale * CURSOR_STROKE).round().max(1.0);
         let base = row as usize * cols as usize;
         let mut x = 0usize;
         while x < cols as usize {
@@ -1629,7 +1657,8 @@ fn truncate(title: &str, max_chars: usize) -> String {
 }
 
 /// Colors of a selected cell: the theme's selection pair replaces the default
-/// background, while explicitly colored text keeps its foreground.
+/// background, while explicitly colored text keeps its foreground when it
+/// stays readable on the selection fill.
 fn selected_colors(
     fg: Rgb,
     bg: Rgb,
@@ -1640,10 +1669,51 @@ fn selected_colors(
     match (selection_background, selection_foreground) {
         (Some(selection_bg), Some(selection_fg)) => {
             let fg = if fg == default_fg { selection_fg } else { fg };
-            (fg, selection_bg)
+            (
+                ensure_contrast(fg, selection_bg, selection_fg),
+                selection_bg,
+            )
         }
         _ => (bg, fg),
     }
+}
+
+/// Keep `fg` on `bg` when it is readable; otherwise take the most readable
+/// of `preferred`, white and black.
+fn ensure_contrast(fg: Rgb, bg: Rgb, preferred: Rgb) -> Rgb {
+    if contrast_ratio(fg, bg) >= MIN_HIGHLIGHT_CONTRAST {
+        return fg;
+    }
+    let white = Rgb {
+        r: 255,
+        g: 255,
+        b: 255,
+    };
+    let black = Rgb { r: 0, g: 0, b: 0 };
+    [preferred, white, black]
+        .into_iter()
+        .max_by(|a, b| contrast_ratio(*a, bg).total_cmp(&contrast_ratio(*b, bg)))
+        .unwrap_or(fg)
+}
+
+fn contrast_ratio(a: Rgb, b: Rgb) -> f32 {
+    let (hi, lo) = {
+        let (la, lb) = (luminance(a), luminance(b));
+        if la >= lb { (la, lb) } else { (lb, la) }
+    };
+    (hi + 0.05) / (lo + 0.05)
+}
+
+fn luminance(color: Rgb) -> f32 {
+    let linear = |value: u8| {
+        let value = f32::from(value) / 255.0;
+        if value <= 0.03928 {
+            value / 12.92
+        } else {
+            ((value + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    0.2126 * linear(color.r) + 0.7152 * linear(color.g) + 0.0722 * linear(color.b)
 }
 
 fn resolve_pair(
@@ -1711,7 +1781,7 @@ fn push_cursor(
 ) {
     let x = origin.0 + cursor.x as f32 * cell_w;
     let y = origin.1 + cursor.y as f32 * cell_h;
-    let stroke = (scale * 2.0).round().max(1.0);
+    let stroke = (scale * CURSOR_STROKE).round().max(1.0);
     let mut push = |x: f32, y: f32, width: f32, height: f32| {
         scene.solids.push(SolidQuad {
             x,

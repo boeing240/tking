@@ -1507,6 +1507,7 @@ impl State {
                 new.theme.foreground,
                 Some(new.theme.selection_background),
                 Some(new.theme.selection_foreground),
+                new.theme.cursor_text,
             );
             titlebar::set_dark(self.hwnd, new.theme.is_dark());
             titlebar::set_colors(self.hwnd, new.theme.background, new.theme.foreground);
@@ -5034,6 +5035,7 @@ fn ui_config(config: &Config, scale: f32) -> UiConfig {
         font_features: config.font_features.clone(),
         selection_background: Some(config.theme.selection_background),
         selection_foreground: Some(config.theme.selection_foreground),
+        cursor_text: config.theme.cursor_text,
         background: config.theme.background,
         foreground: config.theme.foreground,
         background_opacity: config.background_opacity,

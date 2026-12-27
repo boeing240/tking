@@ -11,6 +11,6 @@ working.
 
 `crates/core/build.rs` reads this directory and writes the catalog table, so a
 new file is a new theme. Keys the theme parser understands: `background`,
-`foreground`, `cursor-color`, `selection-background`, `selection-foreground`
-and `palette = INDEX=#RRGGBB`; `cursor-text` is accepted and ignored, and any
-other key is an error.
+`foreground`, `cursor-color`, `cursor-text`, `selection-background`,
+`selection-foreground` and `palette = INDEX=#RRGGBB`; any other key is an
+error.
