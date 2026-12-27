@@ -3698,3 +3698,49 @@ cargo test -p tking-app --lib pane_07_tab_04_local_measurement -- --ignored --no
 прочитал как `?`. Явный Unicode-ввод до первого чтения устранил оба
 падения даже при исходной CP437 (`clip_0`: 8/8). Сценарии, ожидаемые
 строки и путь вставки приложения не менялись.
+
+### 2026-12-27 — WIN-01: локальная оконная проверка `main`
+
+`git ls-remote origin refs/heads/main` и `HEAD` совпали на
+`64261c51b0633702440921087fdf147fbb19405b`. Локально, без тега, подписи
+и публикации, `cargo xtask package` и `cargo xtask setup` собрали:
+
+- `tking-0.14.2-x86_64-pc-windows-gnu.zip`, SHA-256
+  `1ebe8fcff2c52b00c8e2b9dd7dd22735f95412b08da7d215bfd9a123d852db2c`;
+- `tking-setup-0.14.2.exe`, SHA-256
+  `cee8a7662c3b17de1c9d2f7b83b585cdb4054d8568532ea3a965b97dc4cf8028`.
+
+Windows 11 Pro 22631, ZIP распакован во временный каталог, профиль
+и имя экземпляра изолированы. CLI печатает `tking 0.14.2`; GUI показывает
+одно окно терминала (ещё один HWND — служебный `Winit Thread Event Target`
+размером 6×6 без заголовка). Команда PowerShell `21*37` дала `777`,
+приглашение вернулось. Повтор с `confirm-close-surface = false`
+закрылся с кодом 0. Снимок:
+`%TEMP%\tking-main-64261c5-8988\main-window.png`.
+
+Установщик не запускался: даже `--dir` меняет общие запись удаления и
+пользовательский `PATH`, где уже установлен 0.12.0. WIN-08 и полный
+прогон на чистой VM остаются открытыми.
+
+### 2026-12-27 — полный локальный тестовый прогон `main`
+
+Коммит `64261c5`, Windows 11 Pro 22631, масштаб 100%, без
+`TKING_SHELL_INTEGRATION`. Прогоны шли последовательно; исходники не
+менялись.
+
+- `cargo test --workspace` — 368 passed, 0 failed, 2 ignored
+  (`pane07` и `agent_tests`); 28 test-бинарников и doc-tests.
+- `cargo test -p tking-app --lib pane_07_tab_04_local_measurement --
+  --ignored --nocapture` — 1 passed, 0 failed, 23,19 с.
+- `cargo test -p tking-app --lib -- --ignored agent_tests::` — 1 passed,
+  0 failed, 2,36 с. Использован временный профиль с собранным из
+  `tking-agent` 0.11.1 и фиктивным `TKING_AGENT_KEY_OPENAI`; первый
+  запуск упал из-за опечатки `TKNG_*` в окружении тестового скрипта,
+  после исправления прошёл.
+- `cargo test -p tking-app --features vm-tests --test vm` — 4 passed,
+  0 failed, 2,81 с: три теста системного буфера и оконный CLIP-01.
+  Формат буфера и foreground-окно после прогона совпали с исходными,
+  процессов tking/agent не осталось.
+
+Итого 374 теста прошли, падений нет. Чистая VM, установка пакета
+(WIN-08) и необязательный feature `static` не проверялись.

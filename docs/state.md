@@ -1,7 +1,7 @@
 # State
 
 > Current position; evidence `docs/history.md`. Keep under 10 KB.
-> Last updated: 2026-12-27 (PANE-07/TAB-04)
+> Last updated: 2026-12-27 (полный тестовый прогон)
 
 ## Goal
 
@@ -14,8 +14,10 @@
 - [Копирование/вставка](decisions/0028-copy-paste-selection.md) в 0.14.2.
 - [M20](plans/integration-regression.md#приоритеты-m20): WIN-09 и EXT-06
   проверены, PANE-07/TAB-04 измерены локально; очередь и закрытие без правок.
-  Чистая VM недоступна: WIN-01/WIN-08 для 0.14.2 ждут её.
+  WIN-01 локально прошёл из ZIP `main` (`64261c5`); WIN-08 и приёмка
+  кандидата на чистой VM не выполнены.
   Оконный CLIP-01: локально 10/10, не на VM.
+  Полный прогон 64261c5: workspace 368, PANE-07 1, agent_tests 1, VM 4; 0 failed.
 - Не коммитить: `tking-agent/docs_alias/`, `tking/.tmp-agent/`, `tking/.omo/`.
 
 ## Pitfalls
