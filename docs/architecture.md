@@ -133,8 +133,10 @@ reaper.
 
 The window has no native caption (ADR 0015): `crates/app` creates it with
 `with_decorations(false)` and lets DWM extend a 1 px frame for the shadow.
-`crates/ui::frame::header_layout` splits the top `36 * scale` px into tabs, the
-new-tab button and the minimize/maximize/close controls, and
+`crates/ui::frame::header_layout` splits the top `52 * scale` px into tabs, the
+new-tab button and the minimize/maximize/close controls. Tabs are centred
+vertically (34 logical px tall, up to 170 wide, radius 10); each slot
+includes a trailing gap of up to 5 logical px that shrinks under pressure.
 `HeaderLayout::hit` is the one hit-test the app uses for clicks, hover and the
 pointer shape. The app turns those hits into workspace actions, drags the
 window from empty header space (`Window::drag_window`), resizes from its own

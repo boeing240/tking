@@ -548,7 +548,7 @@ fn the_header_draws_each_title_inside_its_tab() {
     session.feed(b"x");
     let titles = vec!["one".to_owned(), "two".to_owned()];
     let header = ui.header_height();
-    assert_eq!(header, 36);
+    assert_eq!(header, 52);
 
     let mut frame = Frame {
         width: 800,
@@ -580,7 +580,7 @@ fn the_header_draws_each_title_inside_its_tab() {
 
     let layout = ui.header_layout(800, 2);
     assert_eq!(
-        layout.tabs[0].width, 220,
+        layout.tabs[0].width, 170,
         "tabs stop growing at the maximum"
     );
     let title_quads: Vec<_> = scene
@@ -603,7 +603,7 @@ fn the_header_draws_each_title_inside_its_tab() {
     let active: Vec<_> = scene
         .solids
         .iter()
-        .filter(|quad| quad.y == 4.0 && quad.height == 32.0 && quad.width > 100.0)
+        .filter(|quad| quad.y == 9.0 && quad.height == 34.0 && quad.width == 150.0)
         .collect();
     assert!(
         active.iter().any(|quad| quad.color
@@ -612,7 +612,7 @@ fn the_header_draws_each_title_inside_its_tab() {
                 g: 42,
                 b: 54
             }),
-        "the active tab merges with the terminal background"
+        "the active tab uses the terminal background color"
     );
     assert!(
         active.iter().any(|quad| quad.color

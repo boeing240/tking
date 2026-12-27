@@ -188,12 +188,13 @@ pub struct HeaderLayout {
 }
 
 /// Header metrics in logical pixels; the app and the drawing share them.
-pub(crate) const HEADER_INSET: f32 = 8.0;
-pub(crate) const TAB_GAP: f32 = 2.0;
-pub(crate) const TAB_TOP: f32 = 4.0;
-pub(crate) const TAB_MAX_WIDTH: f32 = 220.0;
+pub(crate) const HEADER_HEIGHT: u32 = 52;
+pub(crate) const HEADER_INSET: f32 = 10.0;
+pub(crate) const TAB_GAP: f32 = 5.0;
+pub(crate) const TAB_HEIGHT: f32 = 34.0;
+pub(crate) const TAB_MAX_WIDTH: f32 = 170.0;
 pub(crate) const TAB_TEXT_INSET: f32 = 8.0;
-pub(crate) const TAB_RADIUS: f32 = 6.0;
+pub(crate) const TAB_RADIUS: f32 = 10.0;
 pub(crate) const CLOSE_SIZE: f32 = 18.0;
 pub(crate) const CLOSE_INSET: f32 = 5.0;
 pub(crate) const NEW_TAB_SIZE: f32 = 30.0;
@@ -221,28 +222,31 @@ pub(crate) fn scaled(value: f32, scale: f32) -> u32 {
 /// right edge.
 pub fn header_layout(width: u32, height: u32, count: usize, scale: f32) -> HeaderLayout {
     let inset = scaled(HEADER_INSET, scale);
-    let gap = scaled(TAB_GAP, scale);
-    let top = scaled(TAB_TOP, scale);
+    let tab_height = scaled(TAB_HEIGHT, scale).min(height);
+    let top = (height - tab_height) / 2;
     let caption = scaled(CAPTION_WIDTH, scale);
-    let new_tab_size = scaled(NEW_TAB_SIZE, scale);
     let caption_width = caption * 3;
     let caption_start = width.saturating_sub(caption_width);
-
-    let tab_area = caption_start.saturating_sub(inset + new_tab_size + gap * 2);
-    let tab_width = if count == 0 {
+    let available = caption_start.saturating_sub(inset);
+    let new_tab_size = if available < scaled(CLOSE_SIZE, scale) {
         0
     } else {
-        let count = count as u32;
-        let fit = tab_area.saturating_sub(gap * count.saturating_sub(1)) / count;
-        fit.min(scaled(TAB_MAX_WIDTH, scale)).max(1)
+        scaled(NEW_TAB_SIZE, scale).min(available)
     };
+
+    // Each slot includes its trailing gap. Compress gaps on crowded headers
+    // rather than pushing the new-tab button into the window controls.
+    let tab_area = available.saturating_sub(new_tab_size);
+    let slot = (tab_area as usize / count.max(1)) as u32;
+    let gap = scaled(TAB_GAP, scale).min(slot / 2);
+    let tab_width = (slot - gap).min(scaled(TAB_MAX_WIDTH, scale));
 
     let tabs: Vec<Rect> = (0..count)
         .map(|index| Rect {
             x: inset + index as u32 * (tab_width + gap),
             y: top,
             width: tab_width,
-            height: height.saturating_sub(top),
+            height: tab_height,
         })
         .collect();
 

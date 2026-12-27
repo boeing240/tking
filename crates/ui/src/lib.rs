@@ -127,7 +127,7 @@ impl Default for UiConfig {
                 g: 255,
                 b: 255,
             },
-            header_height: 36,
+            header_height: frame::HEADER_HEIGHT,
             background_opacity: 1.0,
             background_image_opacity: 1.0,
         }
@@ -1078,7 +1078,7 @@ impl Ui {
         let stroke = self.scale.round().max(1.0);
         let cross_stroke = scaled(2.0, self.scale).max(1) as f32;
         let radius = scaled(TAB_RADIUS, self.scale);
-        let text_inset = scaled(TAB_TEXT_INSET, self.scale);
+        let preferred_inset = scaled(TAB_TEXT_INSET, self.scale);
         let close_space = scaled(CLOSE_INSET, self.scale) + scaled(CLOSE_SIZE, self.scale);
 
         scene.solids.push(SolidQuad {
@@ -1102,9 +1102,12 @@ impl Ui {
             } else {
                 inactive_bg
             };
-            push_rounded_top(scene, *rect, radius, fill);
+            push_rounded(scene, *rect, radius, fill);
 
             let close = layout.closes[index];
+            // Keep room for an ellipsis even when a crowded tab loses its close button.
+            let text_inset =
+                preferred_inset.min(rect.width.saturating_sub(self.cell.cell_width) / 2);
             let right = if close.width > 0 {
                 close_space
             } else {
@@ -1599,68 +1602,6 @@ const CLOSE_HOVER: Rgb = Rgb {
     b: 35,
 };
 
-fn push_rounded_top(scene: &mut Scene, rect: Rect, radius: u32, color: Rgb) {
-    let width = rect.width as f32;
-    let height = rect.height as f32;
-    if width <= 0.0 || height <= 0.0 {
-        return;
-    }
-    let radius = radius.min(rect.width / 2).min(rect.height) as f32;
-    if radius < 1.0 {
-        scene.solids.push(SolidQuad {
-            x: rect.x as f32,
-            y: rect.y as f32,
-            width,
-            height,
-            color,
-        });
-        return;
-    }
-    let x = rect.x as f32;
-    let y = rect.y as f32;
-    scene.solids.push(SolidQuad {
-        x: x + radius,
-        y,
-        width: width - 2.0 * radius,
-        height,
-        color,
-    });
-    scene.solids.push(SolidQuad {
-        x,
-        y: y + radius,
-        width: radius,
-        height: height - radius,
-        color,
-    });
-    scene.solids.push(SolidQuad {
-        x: x + width - radius,
-        y: y + radius,
-        width: radius,
-        height: height - radius,
-        color,
-    });
-    for row in 0..radius as u32 {
-        let fill = radius - corner_inset(radius, row);
-        if fill <= 0.0 {
-            continue;
-        }
-        scene.solids.push(SolidQuad {
-            x: x + radius - fill,
-            y: y + row as f32,
-            width: fill,
-            height: 1.0,
-            color,
-        });
-        scene.solids.push(SolidQuad {
-            x: x + width - radius,
-            y: y + row as f32,
-            width: fill,
-            height: 1.0,
-            color,
-        });
-    }
-}
-
 fn push_rounded(scene: &mut Scene, rect: Rect, radius: u32, color: Rgb) {
     let width = rect.width as f32;
     let height = rect.height as f32;
@@ -1827,6 +1768,9 @@ fn push_cross_of(scene: &mut Scene, rect: Rect, size: f32, stroke: f32, color: R
 }
 
 fn push_plus(scene: &mut Scene, rect: Rect, stroke: f32, color: Rgb) {
+    if rect.width == 0 {
+        return;
+    }
     let size = (rect.width as f32 * 0.36).round().max(4.0);
     let cx = (rect.x as f32 + rect.width as f32 / 2.0).round();
     let cy = (rect.y as f32 + rect.height as f32 / 2.0).round();
