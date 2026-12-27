@@ -322,9 +322,10 @@ fn type_text(state: &mut State, text: &str) {
 }
 
 /// Prints a ready marker, then echoes every input line back with a `got:`
-/// prefix, so a test can tell which pane received which text.
+/// prefix, reading Unicode independent of the runner's console code page.
 const READY_ECHO_SCRIPT: &str = "\
 $ErrorActionPreference = 'Stop'
+[Console]::InputEncoding = [System.Text.Encoding]::Unicode
 Write-Output 'ready'
 while ($true) {
     $line = [Console]::ReadLine()

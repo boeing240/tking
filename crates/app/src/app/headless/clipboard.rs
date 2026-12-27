@@ -62,9 +62,11 @@ $line = [Console]::ReadLine()
 ";
 
 /// Enables bracketed paste, prints `ready`, then reads raw input until the
-/// paste end marker and writes the received text into the observation file.
+/// paste end marker without the runner's console code page and writes the
+/// received text into the observation file.
 const BRACKETED_PASTE_SCRIPT: &str = "\
 $ErrorActionPreference = 'Stop'
+[Console]::InputEncoding = [System.Text.Encoding]::Unicode
 Add-Type @\"
 using System;
 using System.Runtime.InteropServices;
