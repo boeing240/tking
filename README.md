@@ -15,13 +15,13 @@ chain, programming ligatures with `font-feature`, colour emoji with grapheme
 clusters, and Kitty graphics images — the desktop extras: scrollbar,
 translucency/blur/background picture, saved geometry and session restore,
 single instance and a quick terminal — the command-suggestion popup, the
-optional `agent` extension in its own repository (tking-agent 0.2–0.11:
+optional `agent` extension in its own repository (tking-agent 0.2–0.11.2:
 instructions, memory, compaction, persistent shell, interactive TUI, plan
 mode, subagents, bridge API 2) and agent mode inside a shell pane
-(`ctrl+shift+a`, 0.14.0). Current release 0.14.2 fixes copy/paste in TUIs
-like omo (ADR 0028); 0.14.1 carries the 0.14.0 review fixes. The active work
-is the Windows integration regression
-([`docs/plans/integration-regression.md`](docs/plans/integration-regression.md)).
+(`ctrl+shift+a`, 0.14.0). Current release 0.14.4 fixes header dragging,
+agent pane sizing and chat scrollback, and ships agent 0.11.2 in the
+catalog; 0.14.3 fixed live shell output in agent mode and window pane
+isolation. The Windows integration regression is closed (M20).
 See [`docs/ROADMAP.md`](docs/ROADMAP.md),
 [`docs/state.md`](docs/state.md), [`docs/plans/`](docs/plans/README.md) and
 the per-milestone evidence in [`docs/history.md`](docs/history.md).

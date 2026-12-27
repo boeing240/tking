@@ -3883,3 +3883,43 @@ press без движения мыши попадал в `resize_direction((0,0)
 `cargo test --workspace` — 371 passed, 0 failed, 2 ignored (tking-app
 lib 90); `cargo clippy --workspace --all-targets -- -D warnings` и
 `cargo fmt --all --check` зелёные. Оконную приёмку вживую не делали.
+
+### 2026-12-27 — релиз tking 0.14.4
+
+Коммит `a6da3dbc558110fc906d26e5d60a19d381c6cb24` (`chore: release 0.14.4`),
+`Cargo.toml`/`Cargo.lock` 0.14.4; `extensions/index.json` переведён на
+agent 0.11.2 (`agent-0.11.2.zip`, sha256
+`2f4941e085574ea3dfa8d57bed09cc42d15b29211ad3e71cc6ad885f15515c22`).
+С 0.14.3 вошли три фикса: окно не сжимается при перетаскивании шапки
+(WIN-10), агент занимает всю панель и перерисовывается при resize
+(agent 0.11.2), скролл чата в agent-mode сохраняет scrollback. План
+[bugfix-0.14.4](plans/bugfix-0.14.4.md) закрыт.
+
+Windows 11 Pro 22631, масштаб 100%, без `TKING_SHELL_INTEGRATION`, прогоны
+последовательно на `a6da3db`:
+
+- `cargo fmt --all --check` — зелёный.
+- `cargo clippy --workspace --all-targets -- -D warnings` и то же с
+  `-p tking-app --features vm-tests` — зелёные.
+- `cargo test --workspace` — 371 passed, 0 failed, 2 ignored (`pane07`,
+  `agent_tests`).
+- `cargo test -p tking-app --features vm-tests --test vm` — 4 passed,
+  0 failed, 3,14 с.
+- `cargo test -p tking-app --lib -- --ignored agent_tests::` — 1 passed,
+  0 failed, 2,81 с (QA-профиль `%TEMP%\tking-agent-qa\appdata`, agent
+  0.11.2, `TKING_AGENT_DEBUG`, `TKING_AGENT_KEY_OPENAI=qa-dummy-key`).
+
+CI: `release.yml` run `52135916048` (`workflow_dispatch`, `publish=false`)
+на `a6da3db` — success, создан черновик `v0.14.4`; ассеты черновика
+скачаны и сверены с `SHA256SUMS` (оба OK); `workflow_dispatch` с
+`publish=true` (run `52136623709`) — success, релиз опубликован
+2026-12-27T16:20:00Z без пересборки; тег `v0.14.4` указывает на `a6da3db`.
+Ассеты:
+
+- `tking-0.14.4-x86_64-pc-windows-gnu.zip` (2963796 байт, sha256
+  `2c5108bc9ab9e59abd369d22a8ee04c5788fa76cfd852262203ebd751de7fead`);
+- `tking-setup-0.14.4.exe` (7423488 байт, sha256
+  `01f1cc202b1ea6fb49b9b118e85a140a532e88b65629b0556397b9b92812ac68`);
+- `SHA256SUMS`.
+
+Чистую VM для ассетов 0.14.4 не прогоняли; проверены SHA-256 черновика.
