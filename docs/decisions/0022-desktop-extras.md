@@ -1,7 +1,6 @@
-# 0022 — Desktop extras: state, scrollbar, translucency, quick terminal, updates
+# ADR 0022 — Desktop extras: state, scrollbar, translucency, quick terminal, updates
 
-Date: 2026-12-14
-Status: accepted
+Status: accepted, 2026-12-14.
 
 ## Context
 

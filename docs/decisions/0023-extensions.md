@@ -1,7 +1,6 @@
-# 0023 — Extensions and the agent
+# ADR 0023 — Extensions and the agent
 
-Date: 2026-12-14
-Status: accepted (implemented in M15, `docs/plans/m15.md`)
+Status: accepted, 2026-12-14 (implemented in M15, `docs/plans/m15.md`).
 
 ## Context
 

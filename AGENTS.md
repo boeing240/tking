@@ -36,7 +36,12 @@ the repository are the source of truth.
   `docs/history.md`. Preserve the evidence that explains past milestones.
 - Keep implementation plans in `docs/plans/` and decisions in
   `docs/decisions/` in the repository that owns them. Link to the owning
-  repository for plans maintained elsewhere.
+  repository for plans maintained elsewhere. Every plan is listed in
+  `docs/plans/README.md`.
+- Headers are fixed: a plan starts with `# Title`, a blank line, then
+  `Status: active|done|superseded, YYYY-MM-DD.` followed by the details; an
+  ADR starts with `# ADR NNNN — Title`, a blank line, then
+  `Status: accepted, YYYY-MM-DD.` followed by optional details.
 
 ## Work cycle
 

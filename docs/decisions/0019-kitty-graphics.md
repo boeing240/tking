@@ -1,7 +1,6 @@
-# 0019 — Kitty graphics, and where Windows stops them
+# ADR 0019 — Kitty graphics, and where Windows stops them
 
-Date: 2026-12-13
-Status: accepted
+Status: accepted, 2026-12-13.
 
 ## Context
 

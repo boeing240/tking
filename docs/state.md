@@ -1,7 +1,7 @@
 # State
 
 > Current position; evidence `docs/history.md`. Keep under 10 KB.
-> Last updated: 2026-12-27 (порядок в документации и планах)
+> Last updated: 2026-12-27 (единый стандарт документации и планов)
 
 ## Goal
 

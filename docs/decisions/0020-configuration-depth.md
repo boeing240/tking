@@ -1,7 +1,6 @@
-# 0020 — Configuration depth: one parser, includes, theme files, hot reload
+# ADR 0020 — Configuration depth: one parser, includes, theme files, hot reload
 
-Date: 2026-12-13
-Status: accepted
+Status: accepted, 2026-12-13.
 
 ## Context
 

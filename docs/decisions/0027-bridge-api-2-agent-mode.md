@@ -1,7 +1,6 @@
-# 0027 — Bridge api 2 and agent-mode in the pane
+# ADR 0027 — Bridge api 2 and agent-mode in the pane
 
-Date: 2026-12-19
-Status: accepted (implemented in 0.14.0)
+Status: accepted, 2026-12-19 (implemented in 0.14.0).
 
 ## Context
 

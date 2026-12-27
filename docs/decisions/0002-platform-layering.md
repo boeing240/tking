@@ -1,7 +1,6 @@
-# ADR 0002: Platform layering
+# ADR 0002 — Platform layering
 
-- **Status:** accepted
-- **Date:** 2026-12-12
+Status: accepted, 2026-12-12.
 
 ## Context
 

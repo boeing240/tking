@@ -1,7 +1,6 @@
-# 0017 — Search, links and clipboard policy
+# ADR 0017 — Search, links and clipboard policy
 
-Date: 2026-12-13
-Status: accepted
+Status: accepted, 2026-12-13.
 
 ## Context
 

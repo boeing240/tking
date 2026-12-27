@@ -1,7 +1,6 @@
-# 0026 — Bridge `dialog.choose`
+# ADR 0026 — Bridge `dialog.choose`
 
-Date: 2026-12-16
-Status: accepted (implemented in 0.12.0)
+Status: accepted, 2026-12-16 (implemented in 0.12.0).
 
 ## Context
 

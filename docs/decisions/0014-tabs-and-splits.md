@@ -1,7 +1,6 @@
-# 0014 — Tabs, splits and several surfaces
+# ADR 0014 — Tabs, splits and several surfaces
 
-Date: 2026-12-12
-Status: accepted
+Status: accepted, 2026-12-12.
 
 ## Context
 

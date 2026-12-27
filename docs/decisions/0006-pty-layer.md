@@ -1,7 +1,6 @@
-# ADR 0006: PTY layer — own Win32 ConPTY behind a core trait
+# ADR 0006 — PTY layer — own Win32 ConPTY behind a core trait
 
-- Status: accepted
-- Date: 2026-12-12
+Status: accepted, 2026-12-12.
 
 ## Context
 

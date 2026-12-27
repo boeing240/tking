@@ -1,7 +1,6 @@
-# ADR 0004: Toolchain, vendor layout and DLL linking
+# ADR 0004 — Toolchain, vendor layout and DLL linking
 
-- Status: accepted
-- Date: 2026-12-12
+Status: accepted, 2026-12-12.
 
 ## Context
 

@@ -1,7 +1,6 @@
-# ADR 0007: Fonts — fontdb discovery, swash shaping and rasterization
+# ADR 0007 — Fonts — fontdb discovery, swash shaping and rasterization
 
-- Status: accepted
-- Date: 2026-12-12
+Status: accepted, 2026-12-12.
 
 ## Context
 

@@ -1,7 +1,6 @@
-# 0021 — Themed modal dialogs and a header without a rule
+# ADR 0021 — Themed modal dialogs and a header without a rule
 
-Date: 2026-12-14
-Status: accepted
+Status: accepted, 2026-12-14.
 
 ## Context
 

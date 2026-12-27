@@ -3559,3 +3559,16 @@ M0–M19 и текущую стабилизацию; в `state.md` — ссыл�
 ссылка на несуществующий `state.md` tking-agent, размер 9902 байта.
 Ссылки на планы в записях `history.md` до этой даты указывают на прежнее
 место файлов.
+
+### 2026-12-27 — единый стандарт документации
+
+Структура разъехалась: ADR-заголовки имели 4 формата (`# ADR NNNN:`,
+`# ADR-NNNN:`, `# NNNN —`, `# ADR NNNN —`) и 4 варианта записи статуса и
+даты; планы — `Date: … Status: …`, `Status: …` без даты или статус только
+в тексте; у tking-agent не было скелета `docs/`. Приведено к стандарту:
+ADR — `# ADR NNNN — Title` и `Status: accepted, YYYY-MM-DD.` (все 28);
+планы — `Status: active|done|superseded, YYYY-MM-DD.` (15 в tking, 7 в
+tking-agent); в tking-agent добавлены `AGENTS.md`, `docs/state.md`,
+`docs/ROADMAP.md`, `docs/architecture.md`, `docs/history.md`,
+`docs/decisions/README.md`, `docs/plans/README.md`; правило шапок внесено
+в `AGENTS.md` обоих репозиториев.

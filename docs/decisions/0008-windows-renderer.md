@@ -1,7 +1,6 @@
-# ADR 0008: Windows window and renderer — winit + D3D11
+# ADR 0008 — Windows window and renderer — winit + D3D11
 
-- Status: accepted
-- Date: 2026-12-12
+Status: accepted, 2026-12-12.
 
 ## Context
 

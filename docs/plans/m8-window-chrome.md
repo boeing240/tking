@@ -1,6 +1,6 @@
 # M8 — Window chrome and identity (`0.3.0`)
 
-Status: done — milestone closed (`docs/ROADMAP.md`, M8).
+Status: done, 2026-12-12. Milestone M8 closed; see `docs/ROADMAP.md`.
 
 The window works but looks like a bare frame: the title bar shows the shell's
 exe path (`C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe`), there

@@ -1,7 +1,6 @@
-# 0018 — Shell integration, notifications and progress
+# ADR 0018 — Shell integration, notifications and progress
 
-Date: 2026-12-13
-Status: accepted
+Status: accepted, 2026-12-13.
 
 ## Context
 

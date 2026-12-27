@@ -1,7 +1,6 @@
-# 0025 — Command suggestions at the terminal prompt
+# ADR 0025 — Command suggestions at the terminal prompt
 
-Date: 2026-12-15
-Status: accepted (implemented in 0.11.4; key handling amended in 0.11.6)
+Status: accepted, 2026-12-15 (implemented in 0.11.4; key handling amended in 0.11.6).
 
 ## Context
 

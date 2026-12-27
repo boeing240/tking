@@ -1,7 +1,6 @@
-# ADR-0003: GitHub remote and tooling access
+# ADR 0003 — GitHub remote and tooling access
 
-- Status: accepted
-- Date: 2026-12-12
+Status: accepted, 2026-12-12.
 
 ## Context
 

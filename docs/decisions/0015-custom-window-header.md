@@ -1,7 +1,6 @@
-# 0015 — Custom window header with tabs
+# ADR 0015 — Custom window header with tabs
 
-Date: 2026-12-12
-Status: accepted
+Status: accepted, 2026-12-12.
 
 ## Context
 

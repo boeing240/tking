@@ -1,6 +1,6 @@
 # Ghostty parity — what tking lacks and in which order to add it
 
-Status: superseded — proposal 2026-12-12; the gap table is the snapshot of
+Status: superseded, 2026-12-12. Proposal: the gap table is the snapshot of
 that date. M8–M15 shipped (see `docs/ROADMAP.md`); what remains is in the
 ROADMAP backlog. Grounded in
 <https://ghostty.org/docs/features> and <https://ghostty.org/docs/config/reference>

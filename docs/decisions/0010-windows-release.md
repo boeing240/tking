@@ -1,7 +1,6 @@
-# ADR-0010: Windows release packaging, signing and updates
+# ADR 0010 — Windows release packaging, signing and updates
 
-- Status: accepted
-- Date: 2026-12-12
+Status: accepted, 2026-12-12.
 
 ## Context
 

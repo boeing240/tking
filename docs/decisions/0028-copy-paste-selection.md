@@ -1,7 +1,6 @@
-# 0028 — Copy, paste and selection in a TUI
+# ADR 0028 — Copy, paste and selection in a TUI
 
-Date: 2026-12-22
-Status: accepted (implemented in 0.14.2)
+Status: accepted, 2026-12-22 (implemented in 0.14.2).
 
 ## Context
 

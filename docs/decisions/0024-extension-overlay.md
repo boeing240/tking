@@ -1,7 +1,6 @@
-# 0024 — Extension surfaces as overlay panes
+# ADR 0024 — Extension surfaces as overlay panes
 
-Date: 2026-12-15
-Status: accepted (implemented in 0.11.2)
+Status: accepted, 2026-12-15 (implemented in 0.11.2).
 
 ## Context
 

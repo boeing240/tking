@@ -1,7 +1,6 @@
-# ADR 0001: Approach and stack
+# ADR 0001 — Approach and stack
 
-- **Status:** accepted
-- **Date:** 2026-12-12
+Status: accepted, 2026-12-12.
 
 ## Context
 

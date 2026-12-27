@@ -1,7 +1,6 @@
-# ADR 0005: Diagnosing native crashes without a debugger install
+# ADR 0005 — Diagnosing native crashes without a debugger install
 
-- Status: accepted
-- Date: 2026-12-12
+Status: accepted, 2026-12-12.
 
 ## Context
 
