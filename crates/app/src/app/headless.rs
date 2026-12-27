@@ -5,6 +5,7 @@
 mod clipboard;
 mod ext06;
 mod pane06;
+mod pane07;
 mod panes;
 mod tabs;
 mod win09;
