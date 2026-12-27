@@ -69,6 +69,10 @@ the repository are the source of truth.
 - Do not edit or delete files that look like uncommitted user work without
   investigating first.
 - Platform code lives behind traits; `crates/core` must not import OS APIs.
+- Run all project checks against the current tip of `origin/main`, not the
+  latest release or tag. Before testing, fetch `main` and verify the checkout
+  matches the fetched commit; record the tested commit in `docs/history.md`.
+  For package acceptance, use the ZIP and installer built from that commit.
 - Every fix gets a release tag: a hotfix bumps the patch (`vX.Y.Z+1`), a
   feature bumps the minor (`vX.Y+1.0`); the tag sits on the release commit.
 - Before releasing a new version, always run the full test suite: `cargo
