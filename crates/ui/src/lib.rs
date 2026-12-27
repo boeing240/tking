@@ -18,12 +18,17 @@ pub use frame::{
 };
 pub use scene::{BackgroundQuad, GlyphQuad, ImageQuad, Scene, SolidQuad};
 
-use frame::{CLOSE_INSET, CLOSE_SIZE, TAB_RADIUS, TAB_TEXT_INSET, scaled};
+use frame::{
+    CAPTION_GLYPH, CLOSE_INSET, CLOSE_SIZE, GLYPH_STROKE, NEW_TAB_RADIUS, PLUS_SIZE,
+    TAB_ACTIVE_BLEND, TAB_ACTIVE_HOVER_BLEND, TAB_CROSS_SIZE, TAB_HOVER_BLEND, TAB_RADIUS,
+    TAB_TEXT_DIM, TAB_TEXT_HOVER, TAB_TEXT_INSET, TAB_TEXT_UNFOCUSED, UI_FAMILY, UI_FONT_SIZE,
+    scaled,
+};
 
 use tking_core::{FontFeature, PaneId, PromptMarkKind, Rect, Session};
 use tking_font::{
     AtlasEntry, CellMetrics, FamilySet, FeatureOverride, FontDatabase, FontError, FontStack,
-    FontStyle, GlyphAtlas, GlyphContent, GlyphImage, GlyphKey, Rasterizer, Shaper,
+    FontStyle, GlyphAtlas, GlyphContent, GlyphImage, GlyphKey, Rasterizer, ShapedText, Shaper,
 };
 use tking_vt_sys::{
     CursorStyle, Error as VtError, GhosttySgrUnderline, Image, Rgb, Scrollbar, Style, StyleColor,
@@ -32,6 +37,11 @@ use tking_vt_sys::{
 
 /// Reserved texture id of the window background picture.
 const BACKGROUND_IMAGE_ID: u32 = u32::MAX;
+
+/// Face index offset of the interface font stack in the shared glyph atlas.
+/// `FontStack` loads at most 36 faces (8 families, four styles each), well
+/// below this offset.
+const UI_FACE_BASE: u16 = 128;
 
 /// Why a scene could not be built.
 #[derive(Debug)]
@@ -151,6 +161,7 @@ pub struct Ui {
     families: FamilySet,
     features: Vec<FontFeature>,
     fonts: FontStack,
+    ui_fonts: FontStack,
     cell: CellMetrics,
     shaper: Shaper,
     rasterizer: Rasterizer,
@@ -202,6 +213,7 @@ impl Ui {
             }
         })?;
         let cell = fonts.cell_metrics();
+        let ui_fonts = load_ui_fonts(&db, scale)?;
         let features: Vec<FeatureOverride> = config
             .font_features
             .iter()
@@ -211,6 +223,7 @@ impl Ui {
             db,
             families,
             fonts,
+            ui_fonts,
             cell,
             shaper: Shaper::with_overrides(&features),
             rasterizer: Rasterizer::new(),
@@ -329,8 +342,10 @@ impl Ui {
             return Ok(());
         }
         let fonts = FontStack::load(&self.db, &self.families, self.font_size * scale)?;
+        let ui_fonts = load_ui_fonts(&self.db, scale)?;
         self.cell = fonts.cell_metrics();
         self.fonts = fonts;
+        self.ui_fonts = ui_fonts;
         self.scale = scale;
         self.padding = physical_padding(self.padding_logical, scale);
         self.header_height = physical_padding(self.header_height_logical, scale);
@@ -373,6 +388,7 @@ impl Ui {
             bold_italic: font.font_family_bold_italic,
         };
         let fonts = FontStack::load(&self.db, &families, font.font_size * self.scale)?;
+        let ui_fonts = load_ui_fonts(&self.db, self.scale)?;
         let features: Vec<FeatureOverride> = font
             .font_features
             .iter()
@@ -380,6 +396,7 @@ impl Ui {
             .collect();
         self.cell = fonts.cell_metrics();
         self.fonts = fonts;
+        self.ui_fonts = ui_fonts;
         self.families = families;
         self.shaper = Shaper::with_overrides(&features);
         self.features = font.font_features;
@@ -1066,28 +1083,25 @@ impl Ui {
         let layout = self.header_layout(scene.width, header.titles.len());
         let background = self.background;
         let foreground = self.foreground;
-        let header_bg = blend(background, foreground, 0.05);
-        let inactive_bg = blend(background, foreground, 0.13);
-        let hover_bg = blend(background, foreground, 0.20);
+        let active_fill = blend(background, foreground, TAB_ACTIVE_BLEND);
+        let active_hover_fill = blend(background, foreground, TAB_ACTIVE_HOVER_BLEND);
+        let hover_fill = blend(background, foreground, TAB_HOVER_BLEND);
         let dim = blend(
             background,
             foreground,
-            if header.focused { 0.62 } else { 0.40 },
+            if header.focused {
+                TAB_TEXT_DIM
+            } else {
+                TAB_TEXT_UNFOCUSED
+            },
         );
-        let bright = blend(background, foreground, 0.85);
-        let stroke = self.scale.round().max(1.0);
-        let cross_stroke = scaled(2.0, self.scale).max(1) as f32;
+        let bright = blend(background, foreground, TAB_TEXT_HOVER);
+        let stroke = (GLYPH_STROKE * self.scale).round().max(1.0);
         let radius = scaled(TAB_RADIUS, self.scale);
         let preferred_inset = scaled(TAB_TEXT_INSET, self.scale);
         let close_space = scaled(CLOSE_INSET, self.scale) + scaled(CLOSE_SIZE, self.scale);
-
-        scene.solids.push(SolidQuad {
-            x: 0.0,
-            y: 0.0,
-            width: scene.width as f32,
-            height: height as f32,
-            color: header_bg,
-        });
+        let ui_metrics = self.ui_fonts.cell_metrics();
+        let cross_size = (TAB_CROSS_SIZE * self.scale).round().max(4.0);
 
         for (index, (title, rect)) in header.titles.iter().zip(&layout.tabs).enumerate() {
             let active = index == header.active;
@@ -1095,19 +1109,21 @@ impl Ui {
                 header.hover,
                 Some(HeaderHit::Tab(hover) | HeaderHit::CloseTab(hover)) if hover == index
             );
-            let fill = if active {
-                background
+            if active {
+                let fill = if hovered {
+                    active_hover_fill
+                } else {
+                    active_fill
+                };
+                push_rounded(scene, *rect, radius, fill);
             } else if hovered {
-                hover_bg
-            } else {
-                inactive_bg
-            };
-            push_rounded(scene, *rect, radius, fill);
+                push_rounded(scene, *rect, radius, hover_fill);
+            }
 
             let close = layout.closes[index];
             // Keep room for an ellipsis even when a crowded tab loses its close button.
             let text_inset =
-                preferred_inset.min(rect.width.saturating_sub(self.cell.cell_width) / 2);
+                preferred_inset.min(rect.width.saturating_sub(ui_metrics.cell_width) / 2);
             let right = if close.width > 0 {
                 close_space
             } else {
@@ -1121,14 +1137,16 @@ impl Ui {
             } else {
                 dim
             };
-            let text = truncate(
-                title,
-                (max_width / self.cell.cell_width as f32).floor() as usize,
-            );
+            let style = if active {
+                FontStyle::Bold
+            } else {
+                FontStyle::Regular
+            };
+            let text = self.fit_ui_text(title, style, max_width);
             let baseline = rect.y as f32
-                + rect.height.saturating_sub(self.cell.cell_height) as f32 / 2.0
-                + self.cell.baseline as f32;
-            self.push_text(
+                + rect.height.saturating_sub(ui_metrics.cell_height) as f32 / 2.0
+                + ui_metrics.baseline as f32;
+            self.push_ui_text(
                 scene,
                 TextRun {
                     text: &text,
@@ -1137,30 +1155,40 @@ impl Ui {
                     color,
                     max_width,
                 },
+                style,
                 overflow,
             );
 
             if close.width > 0 && (active || hovered) {
                 let color = if header.hover == Some(HeaderHit::CloseTab(index)) {
                     foreground
+                } else if active {
+                    bright
                 } else {
                     dim
                 };
-                push_cross(scene, close, cross_stroke, color);
+                push_cross_of(scene, close, cross_size, stroke, color);
             }
         }
 
         let new_hover = header.hover == Some(HeaderHit::NewTab);
         if new_hover {
-            push_rounded(scene, layout.new_tab, scaled(4.0, self.scale), hover_bg);
+            push_rounded(
+                scene,
+                layout.new_tab,
+                scaled(NEW_TAB_RADIUS, self.scale),
+                hover_fill,
+            );
         }
         push_plus(
             scene,
             layout.new_tab,
+            (PLUS_SIZE * self.scale).round().max(4.0),
             stroke,
             if new_hover { foreground } else { dim },
         );
 
+        let caption_size = (CAPTION_GLYPH * self.scale).round().max(6.0);
         for (rect, button) in [
             (layout.minimize, CaptionButton::Minimize),
             (layout.maximize, CaptionButton::Maximize),
@@ -1171,7 +1199,7 @@ impl Ui {
                 let fill = if button == CaptionButton::Close {
                     CLOSE_HOVER
                 } else {
-                    hover_bg
+                    hover_fill
                 };
                 scene.solids.push(SolidQuad {
                     x: rect.x as f32,
@@ -1197,16 +1225,64 @@ impl Ui {
                 rect,
                 button,
                 header.maximized,
+                caption_size,
                 stroke,
-                cross_stroke,
                 color,
             );
         }
     }
 
+    fn fit_ui_text(&mut self, text: &str, style: FontStyle, max_width: f32) -> String {
+        if max_width <= 0.0 {
+            return String::new();
+        }
+        let face = self.ui_fonts.style_face(style);
+        let shaped = self.shaper.shape(self.ui_fonts.font(face), text);
+        if shaped.advance <= max_width + 0.5 {
+            return text.to_owned();
+        }
+        let ellipsis = self.shaper.shape(self.ui_fonts.font(face), "…");
+        let budget = (max_width - ellipsis.advance).max(0.0);
+        let mut advance = 0.0f32;
+        let mut cut = 0usize;
+        for glyph in &shaped.glyphs {
+            if advance + glyph.advance > budget + 0.5 {
+                cut = glyph.cluster as usize;
+                break;
+            }
+            advance += glyph.advance;
+        }
+        let mut out: String = text[..cut].to_owned();
+        out.push('…');
+        out
+    }
+
     fn push_text(&mut self, scene: &mut Scene, run: TextRun<'_>, overflow: &mut bool) {
         let face = self.fonts.style_face(FontStyle::Regular);
         let shaped = self.shaper.shape(self.fonts.font(face), run.text);
+        self.push_shaped(scene, &shaped, face as u16, &run, overflow);
+    }
+
+    fn push_ui_text(
+        &mut self,
+        scene: &mut Scene,
+        run: TextRun<'_>,
+        style: FontStyle,
+        overflow: &mut bool,
+    ) {
+        let face = self.ui_fonts.style_face(style);
+        let shaped = self.shaper.shape(self.ui_fonts.font(face), run.text);
+        self.push_shaped(scene, &shaped, UI_FACE_BASE + face as u16, &run, overflow);
+    }
+
+    fn push_shaped(
+        &mut self,
+        scene: &mut Scene,
+        shaped: &ShapedText,
+        face: u16,
+        run: &TextRun<'_>,
+        overflow: &mut bool,
+    ) {
         let mut advance = 0.0f32;
         for glyph in &shaped.glyphs {
             if advance + glyph.advance.max(0.0) > run.max_width + 0.5 {
@@ -1306,7 +1382,7 @@ impl Ui {
                 .find(|(offset, _)| *offset <= glyph.cluster)
                 .map(|(_, column)| *column as f32)
                 .unwrap_or(run.start as f32);
-            match self.glyph(run.key.face, glyph.glyph_id) {
+            match self.glyph(run.key.face.into(), glyph.glyph_id) {
                 GlyphLookup::Quad {
                     entry,
                     color: is_color,
@@ -1334,7 +1410,7 @@ impl Ui {
         }
     }
 
-    fn glyph(&mut self, face: u8, glyph_id: u16) -> GlyphLookup {
+    fn glyph(&mut self, face: u16, glyph_id: u16) -> GlyphLookup {
         let key = GlyphKey {
             face,
             glyph: glyph_id,
@@ -1345,10 +1421,15 @@ impl Ui {
         if let Some(entry) = self.color_atlas.lookup(key) {
             return quad(entry, true);
         }
-        let synth = self.fonts.synthesis(face);
+        let (stack, local) = if face >= UI_FACE_BASE {
+            (&self.ui_fonts, (face - UI_FACE_BASE) as u8)
+        } else {
+            (&self.fonts, face as u8)
+        };
+        let synth = stack.synthesis(local);
         let Some(image) = self
             .rasterizer
-            .rasterize(self.fonts.font(face), glyph_id, synth)
+            .rasterize(stack.font(local), glyph_id, synth)
         else {
             let blank = GlyphImage {
                 width: 0,
@@ -1373,6 +1454,16 @@ impl Ui {
         self.atlas_generation += 1;
         quad(entry, color)
     }
+}
+
+fn load_ui_fonts(db: &FontDatabase, scale: f32) -> Result<FontStack, UiError> {
+    FontStack::load(db, &FamilySet::single(UI_FAMILY), UI_FONT_SIZE * scale).map_err(|err| {
+        if err == FontError::NoFace {
+            UiError::NoFont
+        } else {
+            UiError::Font(err)
+        }
+    })
 }
 
 fn quad(entry: AtlasEntry, color: bool) -> GlyphLookup {
@@ -1767,11 +1858,10 @@ fn push_cross_of(scene: &mut Scene, rect: Rect, size: f32, stroke: f32, color: R
     push_line(scene, left, bottom, right, top, stroke, color);
 }
 
-fn push_plus(scene: &mut Scene, rect: Rect, stroke: f32, color: Rgb) {
+fn push_plus(scene: &mut Scene, rect: Rect, size: f32, stroke: f32, color: Rgb) {
     if rect.width == 0 {
         return;
     }
-    let size = (rect.width as f32 * 0.36).round().max(4.0);
     let cx = (rect.x as f32 + rect.width as f32 / 2.0).round();
     let cy = (rect.y as f32 + rect.height as f32 / 2.0).round();
     let half = (size / 2.0).round();
@@ -1784,11 +1874,10 @@ fn push_caption(
     rect: Rect,
     button: CaptionButton,
     maximized: bool,
+    size: f32,
     stroke: f32,
-    cross_stroke: f32,
     color: Rgb,
 ) {
-    let size = (rect.height as f32 * 0.28).round().max(6.0);
     let left = (rect.x as f32 + rect.width as f32 / 2.0 - size / 2.0).round();
     let top = (rect.y as f32 + rect.height as f32 / 2.0 - size / 2.0).round();
     let right = left + size;
@@ -1805,9 +1894,6 @@ fn push_caption(
             push_outline(scene, left, top + offset, inner, inner, stroke, color);
         }
         CaptionButton::Maximize => push_outline(scene, left, top, size, size, stroke, color),
-        CaptionButton::Close => {
-            let size = (rect.height as f32 * 0.22).round().max(4.0);
-            push_cross_of(scene, rect, size, cross_stroke, color);
-        }
+        CaptionButton::Close => push_cross_of(scene, rect, size, stroke, color),
     }
 }

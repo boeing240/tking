@@ -608,20 +608,27 @@ fn the_header_draws_each_title_inside_its_tab() {
     assert!(
         active.iter().any(|quad| quad.color
             == Rgb {
-                r: 40,
-                g: 42,
-                b: 54
+                r: 65,
+                g: 67,
+                b: 77
             }),
-        "the active tab uses the terminal background color"
+        "the active tab gets a soft fill over the terminal background"
     );
     assert!(
-        active.iter().any(|quad| quad.color
-            != Rgb {
-                r: 40,
-                g: 42,
-                b: 54
-            }),
-        "the inactive tab keeps its own shade"
+        !scene.solids.iter().any(|quad| quad.x == 0.0
+            && quad.y == 0.0
+            && quad.width == 800.0
+            && quad.height == header as f32),
+        "the header shares the terminal background instead of a band"
+    );
+    let inactive = layout.tabs[1];
+    assert!(
+        !scene.solids.iter().any(|quad| quad.x >= inactive.x as f32
+            && quad.x + quad.width <= (inactive.x + inactive.width) as f32
+            && quad.y >= inactive.y as f32
+            && quad.y + quad.height <= (inactive.y + inactive.height) as f32
+            && quad.width > 0.0),
+        "inactive tabs stay transparent"
     );
     assert!(
         !scene

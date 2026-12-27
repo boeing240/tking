@@ -137,6 +137,14 @@ The window has no native caption (ADR 0015): `crates/app` creates it with
 new-tab button and the minimize/maximize/close controls. Tabs are centred
 vertically (34 logical px tall, up to 170 wide, radius 10); each slot
 includes a trailing gap of up to 5 logical px that shrinks under pressure.
+The header shares the terminal background: no band or rule. Only the active
+tab gets a soft fill, inactive tabs stay transparent and show a subtle fill
+on hover. Tab titles use the interface stack (`Segoe UI`, 14 logical px,
+bold on the active tab) and truncate with an ellipsis by measured width; the
+interface stack shares the glyph atlas with the terminal faces through a
+face-index offset (`UI_FACE_BASE`). Plus, tab close and window-control glyphs
+are thin 1.5 logical px strokes; the active tab always shows its close mark,
+other tabs only on hover.
 `HeaderLayout::hit` is the one hit-test the app uses for clicks, hover and the
 pointer shape. The app turns those hits into workspace actions, drags the
 window from empty header space (`Window::drag_window`), resizes from its own

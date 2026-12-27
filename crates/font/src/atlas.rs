@@ -39,7 +39,7 @@ struct Shelf {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct GlyphKey {
     /// Index of the face in the [`FontStack`](crate::FontStack).
-    pub face: u8,
+    pub face: u16,
     /// Glyph id inside that face.
     pub glyph: u16,
 }
@@ -131,7 +131,7 @@ impl GlyphAtlas {
     pub fn get_or_insert(
         &mut self,
         rasterizer: &mut Rasterizer,
-        face: u8,
+        face: u16,
         font: &Font,
         glyph_id: u16,
         synth: Synthesis,
@@ -260,7 +260,7 @@ mod tests {
         );
     }
 
-    fn key(face: u8, glyph: u16) -> GlyphKey {
+    fn key(face: u16, glyph: u16) -> GlyphKey {
         GlyphKey { face, glyph }
     }
 

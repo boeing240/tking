@@ -199,6 +199,22 @@ pub(crate) const CLOSE_SIZE: f32 = 18.0;
 pub(crate) const CLOSE_INSET: f32 = 5.0;
 pub(crate) const NEW_TAB_SIZE: f32 = 30.0;
 pub(crate) const CAPTION_WIDTH: f32 = 46.0;
+
+/// Interface typography and the header's fill and glyph styling, in logical
+/// pixels and blend amounts over the terminal background.
+pub(crate) const UI_FAMILY: &str = "Segoe UI";
+pub(crate) const UI_FONT_SIZE: f32 = 14.0;
+pub(crate) const GLYPH_STROKE: f32 = 1.5;
+pub(crate) const TAB_CROSS_SIZE: f32 = 10.0;
+pub(crate) const PLUS_SIZE: f32 = 12.0;
+pub(crate) const CAPTION_GLYPH: f32 = 11.0;
+pub(crate) const TAB_ACTIVE_BLEND: f32 = 0.12;
+pub(crate) const TAB_ACTIVE_HOVER_BLEND: f32 = 0.15;
+pub(crate) const TAB_HOVER_BLEND: f32 = 0.06;
+pub(crate) const TAB_TEXT_DIM: f32 = 0.72;
+pub(crate) const TAB_TEXT_HOVER: f32 = 0.88;
+pub(crate) const TAB_TEXT_UNFOCUSED: f32 = 0.45;
+pub(crate) const NEW_TAB_RADIUS: f32 = 8.0;
 pub(crate) const FIND_BAR_WIDTH: f32 = 360.0;
 pub(crate) const FIND_BAR_HEIGHT: f32 = 30.0;
 pub(crate) const FIND_BAR_INSET: f32 = 8.0;
