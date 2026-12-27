@@ -11,8 +11,8 @@
 
 - [Фиксы окна и агента](plans/bugfix-0.14.4.md) — done: п. 1–3, 0.14.4
   (`a6da3db`, `v0.14.4`), agent 0.11.2 (`a7841b7`), каталог — 0.11.2.
-- [Пятно после увеличения окна](plans/bugfix-0.14.5.md) — сделано
-  2026-12-27 (`with_no_redirection_bitmap`, ADR 0031), ждёт релиза 0.14.5.
+- [Пятно после увеличения окна](plans/bugfix-0.14.5.md) — done: 0.14.5
+  (`e82ea42`, `v0.14.5`), окно без redirection bitmap (ADR 0031).
 - [Планы](plans/README.md) — индекс; планы агента — `tking-agent/docs/plans`.
 - Закрыто: [M20](plans/integration-regression.md), [ревью 0.14.0](plans/review-0.14.md);
   детали — history.

@@ -18,10 +18,13 @@ single instance and a quick terminal — the command-suggestion popup, the
 optional `agent` extension in its own repository (tking-agent 0.2–0.11.2:
 instructions, memory, compaction, persistent shell, interactive TUI, plan
 mode, subagents, bridge API 2) and agent mode inside a shell pane
-(`ctrl+shift+a`, 0.14.0). Current release 0.14.4 fixes header dragging,
-agent pane sizing and chat scrollback, and ships agent 0.11.2 in the
-catalog; 0.14.3 fixed live shell output in agent mode and window pane
-isolation. The Windows integration regression is closed (M20).
+(`ctrl+shift+a`, 0.14.0). Current release 0.14.5 drops the window
+redirection bitmap so an enlarged window keeps no grey rectangle of its old
+size, and moves background blur to the Windows 11 system backdrop; 0.14.4
+fixed header dragging, agent pane sizing and chat scrollback, and ships
+agent 0.11.2 in the catalog; 0.14.3 fixed live shell output in agent mode
+and window pane isolation. The Windows integration regression is closed
+(M20).
 See [`docs/ROADMAP.md`](docs/ROADMAP.md),
 [`docs/state.md`](docs/state.md), [`docs/plans/`](docs/plans/README.md) and
 the per-milestone evidence in [`docs/history.md`](docs/history.md).

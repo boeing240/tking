@@ -3954,3 +3954,41 @@ CI: `release.yml` run `52135916048` (`workflow_dispatch`, `publish=false`)
 скругления, под окном градиент тени. `cargo test --workspace` — 371 passed,
 0 failed, 2 ignored; `cargo fmt --all --check` и `cargo clippy --workspace
 --all-targets -- -D warnings` зелёные.
+
+### 2026-12-27 — релиз tking 0.14.5
+
+Коммиты `2048904` (фикс: окно без redirection bitmap, ADR 0031) и
+`e82ea42` (`chore: release 0.14.5`), `Cargo.toml`/`Cargo.lock` 0.14.5;
+`extensions/index.json` не менялся (agent 0.11.2). План
+[bugfix-0.14.5](plans/bugfix-0.14.5.md) закрыт.
+
+Windows 11 Pro 22631, масштаб 100%, без `TKING_SHELL_INTEGRATION`, прогоны
+последовательно на `e82ea42`:
+
+- `cargo fmt --all --check` — зелёный.
+- `cargo clippy --workspace --all-targets -- -D warnings` и
+  `cargo clippy -p tking-app --all-targets --features vm-tests -- -D warnings`
+  — зелёные.
+- `cargo test --workspace` — 371 passed, 0 failed, 2 ignored (`pane07`,
+  `agent_tests`).
+- `cargo test -p tking-app --features vm-tests --test vm` — 4 passed,
+  0 failed, 3,04 с.
+- `cargo test -p tking-app --lib -- --ignored agent_tests::` — 1 passed,
+  0 failed, 2,36 с (QA-профиль `%TEMP%\tking-agent-qa\appdata`, agent
+  0.11.2, `TKING_AGENT_DEBUG`, `TKING_AGENT_KEY_OPENAI=qa-dummy-key`).
+
+CI: `ci` run `52149886101` (push в `main`) — success; `release.yml` run
+`52149901535` (`workflow_dispatch`, `publish=false`) на `e82ea42` —
+success, создан черновик `v0.14.5`; ассеты черновика скачаны и сверены с
+`SHA256SUMS` (оба OK); `workflow_dispatch` с
+`publish=true` (run `52150595303`) — success, релиз опубликован
+2026-12-27T18:13:25Z без пересборки; тег `v0.14.5` указывает на `e82ea42`.
+Ассеты:
+
+- `tking-0.14.5-x86_64-pc-windows-gnu.zip` (2963755 байт, sha256
+  `f639ae8fc0445bff7eb28fe4a4a7a9eed609b01bb40df505659d72b59b5e919d`);
+- `tking-setup-0.14.5.exe` (7422464 байт, sha256
+  `5c712c5e8112a81401b5d42c5535b4a4653b27a7807fe5e68c8164dd48a91fb4`);
+- `SHA256SUMS`.
+
+Чистую VM для ассетов 0.14.5 не прогоняли; проверены SHA-256 черновика.
