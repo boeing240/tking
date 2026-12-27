@@ -233,15 +233,17 @@ The shell screen becomes visible again when the agent leaves
   `Track(fraction)`), drawn in the overlay layer; the app turns drags into
   `Session::scroll_to(row)` (a `vt-sys` wrapper over
   `ghostty_terminal_scroll_viewport`).
-- The window is `with_transparent(true)` and presents through
+- The window is `with_transparent(true)` and
+  `with_no_redirection_bitmap(true)` (ADR 0031: no GDI surface, so an
+  enlarged window keeps no stale white rectangle) and presents through
   DirectComposition (`CreateSwapChainForComposition`, premultiplied alpha,
   `FLIP_SEQUENTIAL`). The clear color carries `background-opacity`; shaders
   output premultiplied colors and the blend is `ONE / INV_SRC_ALPHA`; base
   solids scale by opacity, overlay solids stay opaque. `background-image` is
   decoded by WIC (`crates/app/src/background.rs`) and cover-fitted into a
-  quad with `background-image-opacity`; `background-blur` enables
-  `DwmEnableBlurBehindWindow` with a full-window region re-applied on
-  resize. `apply_config` diffs opacity, image and blur for hot reload.
+  quad with `background-image-opacity`; `background-blur` sets the Windows 11
+  system backdrop (`DWMWA_SYSTEMBACKDROP_TYPE = DWMSBT_TRANSIENTWINDOW`).
+  `apply_config` diffs opacity, image and blur for hot reload.
 
 ## Quick terminal and single instance
 

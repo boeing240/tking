@@ -3923,3 +3923,34 @@ CI: `release.yml` run `52135916048` (`workflow_dispatch`, `publish=false`)
 - `SHA256SUMS`.
 
 Чистую VM для ассетов 0.14.4 не прогоняли; проверены SHA-256 черновика.
+
+### 2026-12-27 — серое пятно старого размера после увеличения окна
+
+План [bugfix-0.14.5](plans/bugfix-0.14.5.md), ADR 0031. Симптом: окно
+420×300, увеличенное до 1000×700, оставляет внутри прямоугольник старого
+размера (43,43,58 против 29,29,44 при `background-opacity = 0.94`).
+Причина: GDI redirection surface окна (без `WS_EX_NOREDIRECTIONBITMAP`)
+никто не рисует, она белая; при увеличении Windows копирует её старое
+содержимое в новую поверхность — `PrintWindow(hwnd, hdc, 0)` показывает
+белый прямоугольник на месте старого окна, при `background-opacity = 0.0`
+виден (255,255,255). Ни повторный `DwmEnableBlurBehindWindow` (пустой
+регион, 5000×5000, acrylic-accent через `SetWindowCompositionAttribute`),
+ни `background-blur = false` пятно не убирали.
+
+Фикс: `with_no_redirection_bitmap(true)` в атрибутах окна
+(`crates/app/src/app.rs`); `titlebar::set_blur` вместо
+`DwmEnableBlurBehindWindow` (с новым стилем он делает окно непрозрачным —
+фон окрашивается в цвет caption) ставит системный backdrop
+`DWMWA_SYSTEMBACKDROP_TYPE = DWMSBT_TRANSIENTWINDOW` / `DWMSBT_NONE`, вызов
+на resize убран (`titlebar.rs`). Тень (`DwmExtendFrameIntoClientArea` 1 px)
+и `DWMWA_WINDOW_CORNER_PREFERENCE` работают.
+
+Проверка (Windows 11 Pro 22631, масштаб 100%, профиль пользователя
+`background-opacity = 0.94`, `background-blur = true`, catppuccin-mocha):
+реальное окно debug и release, `SetWindowPos` 420×300 → 1000×700 →
+1936×1048, снимок экрана — все пробы окна (33,33,48), пятна нет; после
+внешнего `DWMWA_SYSTEMBACKDROP_TYPE = DWMSBT_NONE` (эквивалент
+`background-blur = false`) — (29,29,44) без пятна; пиксель (0,0) вне
+скругления, под окном градиент тени. `cargo test --workspace` — 371 passed,
+0 failed, 2 ignored; `cargo fmt --all --check` и `cargo clippy --workspace
+--all-targets -- -D warnings` зелёные.

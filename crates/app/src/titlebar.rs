@@ -6,12 +6,11 @@ use std::mem::size_of;
 use tking_vt_sys::Rgb;
 use windows::Win32::Foundation::{BOOL, HWND};
 use windows::Win32::Graphics::Dwm::{
-    DWM_BB_BLURREGION, DWM_BB_ENABLE, DWM_BLURBEHIND, DWM_WINDOW_CORNER_PREFERENCE,
-    DWMWA_BORDER_COLOR, DWMWA_CAPTION_COLOR, DWMWA_TEXT_COLOR, DWMWA_USE_IMMERSIVE_DARK_MODE,
-    DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND, DwmEnableBlurBehindWindow,
+    DWM_SYSTEMBACKDROP_TYPE, DWM_WINDOW_CORNER_PREFERENCE, DWMSBT_NONE, DWMSBT_TRANSIENTWINDOW,
+    DWMWA_BORDER_COLOR, DWMWA_CAPTION_COLOR, DWMWA_SYSTEMBACKDROP_TYPE, DWMWA_TEXT_COLOR,
+    DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND,
     DwmExtendFrameIntoClientArea, DwmSetWindowAttribute,
 };
-use windows::Win32::Graphics::Gdi::{CreateRectRgn, DeleteObject, HGDIOBJ};
 use windows::Win32::UI::Controls::MARGINS;
 
 /// Ask DWM to draw a dark or light title bar.
@@ -100,27 +99,25 @@ pub fn set_shadow(hwnd: isize) {
     }
 }
 
-/// Blur what is behind the window, or keep only the per-pixel alpha.
+/// Ask DWM for the acrylic backdrop, or drop it.
 ///
-/// An empty blur region leaves the window transparent without blurring; the
-/// full client region blurs the desktop behind it.
-pub fn set_blur(hwnd: isize, enabled: bool, width: u32, height: u32) {
+/// The window has no redirection bitmap (`WS_EX_NOREDIRECTIONBITMAP`): the
+/// swap chain's alpha makes it translucent and DWM draws the backdrop behind
+/// it. Windows before 11 22H2 ignores the attribute.
+pub fn set_blur(hwnd: isize, enabled: bool) {
     let hwnd = HWND(hwnd as *mut c_void);
-    // SAFETY: `hwnd` is the live window handle, the region is deleted after
-    // the call copied it, and `behind` outlives the call.
+    let kind: DWM_SYSTEMBACKDROP_TYPE = if enabled {
+        DWMSBT_TRANSIENTWINDOW
+    } else {
+        DWMSBT_NONE
+    };
+    // SAFETY: `hwnd` is the live window handle and `kind` outlives the call.
     unsafe {
-        let region = if enabled {
-            CreateRectRgn(0, 0, width as i32, height as i32)
-        } else {
-            CreateRectRgn(0, 0, -1, -1)
-        };
-        let behind = DWM_BLURBEHIND {
-            dwFlags: DWM_BB_ENABLE | DWM_BB_BLURREGION,
-            fEnable: BOOL(1),
-            hRgnBlur: region,
-            fTransitionOnMaximized: BOOL(0),
-        };
-        let _ = DwmEnableBlurBehindWindow(hwnd, &behind);
-        let _ = DeleteObject(HGDIOBJ(region.0));
+        let _ = DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_SYSTEMBACKDROP_TYPE,
+            &kind as *const DWM_SYSTEMBACKDROP_TYPE as *const c_void,
+            size_of::<DWM_SYSTEMBACKDROP_TYPE>() as u32,
+        );
     }
 }

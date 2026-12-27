@@ -4,18 +4,18 @@
 
 ## Goal
 
-Стабилизация tking 0.14.x: M20 закрыт, 0.14.4 выпущен. ADRs 0004–0030.
+Стабилизация tking 0.14.x: M20 закрыт, 0.14.4–0.14.5 выпущены
+(ADR 0031 — окно без redirection bitmap). ADRs 0004–0031.
 
 ## Now
 
-- [Фиксы окна и агента](plans/bugfix-0.14.4.md) — done: п. 1–3 (окно,
-  агент на весь экран, скролл чата) 2026-12-27; релиз 0.14.4 (`a6da3db`,
-  `v0.14.4`) и agent 0.11.2 (`a7841b7`, `v0.11.2`), каталог — 0.11.2.
+- [Фиксы окна и агента](plans/bugfix-0.14.4.md) — done: п. 1–3, 0.14.4
+  (`a6da3db`, `v0.14.4`), agent 0.11.2 (`a7841b7`), каталог — 0.11.2.
+- [Пятно после увеличения окна](plans/bugfix-0.14.5.md) — сделано
+  2026-12-27 (`with_no_redirection_bitmap`, ADR 0031), ждёт релиза 0.14.5.
 - [Планы](plans/README.md) — индекс; планы агента — `tking-agent/docs/plans`.
-- [Ревью 0.14.0](plans/review-0.14.md) 1–7 в 0.14.1, спорные решения открыты.
-- [Копирование/вставка](decisions/0028-copy-paste-selection.md) в 0.14.2.
-- [M20](plans/integration-regression.md) закрыт (56/56); 0.14.3 выпущен
-  2026-12-27 (`v0.14.3`); детали — history.
+- Закрыто: [M20](plans/integration-regression.md), [ревью 0.14.0](plans/review-0.14.md);
+  детали — history.
 - Не коммитить: `tking-agent/docs_alias/`, `tking/.tmp-agent/`, `tking/.omo/`.
 
 ## Pitfalls
@@ -23,7 +23,11 @@
 ### Window and desktop
 
 - Frameless window owns drag, resize (5 px band), double-click maximize;
-  DWM shadow via `DwmExtendFrameIntoClientArea` 1 px. После `drag_window()`
+  DWM shadow via `DwmExtendFrameIntoClientArea` 1 px. Окно —
+  `with_no_redirection_bitmap(true)` (ADR 0031): без GDI-поверхности,
+  иначе при увеличении остаётся белый прямоугольник старого размера;
+  `DwmEnableBlurBehindWindow` с этим стилем делает окно непрозрачным,
+  `background-blur` ставит `DWMWA_SYSTEMBACKDROP_TYPE`. После `drag_window()`
   winit шлёт фиктивный `CursorMoved(0,0)` — гасить `ignore_origin_cursor`,
   иначе следующий press = `NorthWest`-resize. `winit` caches `VISIBLE`: toggle the
   quick window via `Window::set_visible`, not `ShowWindow`. State saves on
@@ -64,7 +68,7 @@
   colors (both `None` → nothing). `ghostty_tracked_grid_ref_snapshot` takes
   no terminal; a drag anchor must be tracked. Выделение: библиотека
   трекает ячейки (скролл, resize), но не перерисовку; `Session` фиксирует
-  текст в `end_selection`/`select_word_at`/`select_line_at`. `Ctrl+C` без
+  текст в `end_selection`/`select_word_at`/`select_line_at`; `Ctrl+C` без
   выделения — в программу.
 
 ### Config and themes
@@ -89,8 +93,7 @@
 - PS 5.1 clears screen (`ESC[2J`) on first prompt after marks; row lost by
   libghostty-vt — rows in `Session::prompt_rows`. Don't send `133;A`;
   `tking.ps1` sends `9;9`, `133;B/C/D`. `Restricted` refuses `.ps1` in
-  `%APPDATA%`. PS/cmd title with exe path ignored by `tab_title`; prompt row
-  with blank first cell skipped when painting bars.
+  `%APPDATA%`. PS/cmd title with exe path ignored by `tab_title`.
 
 ### Extensions and the bridge
 
@@ -100,8 +103,7 @@
   `terminal.read` `context.pane` fails and the agent TUI falls back to
   80×24. tking-agent `BridgeFrontend::apply` records `Input::Resize` in
   `cols/rows` so `size()`/`Tui::resize()` see the new size. VT агента —
-  обычный экран (не `?1049h`): на alt-screen прокрутка `DECSTBM` теряет
-  строки, колесо не листает чат.
+  обычный экран (не `?1049h`): на alt-screen прокрутка `DECSTBM` теряет строки.
 - Bridge: per-surface pipe `\\.\pipe\tking-ext-<pid>-<n>`, env `TKING_BRIDGE`
   + `TKING_BRIDGE_TOKEN`; `hello {token, api}`; `known_method` + `allows`;
   `workspace.zoom` (api 2) defaults to the calling pane; `workspace.open
@@ -111,18 +113,16 @@
   `{key, mods, text, action, unshifted}`; `State::route_key`,
   `ime_commit`/`paste_from_clipboard` → `paste`, `apply_layout` → `resize`;
   только при `agent_target` (Running). `AgentPane.status`: Starting до hello —
-  ввод глотается; `about_to_wait` → `poll_agent_starts`
-  (10 s) снимает режим; hello → Running. `agent.frame {ansi}` →
-  `agent_frame` (feed в VT + refresh, только при `agent_panes`), `agent.exit`
-  → `leave_agent_mode`. Отдельный VT рисует кадры; живой shell VT
-  получает свой вывод и отвечает PTY в фоне (ADR 0029).
+  ввод глотается; `about_to_wait` → `poll_agent_starts` (10 s) снимает
+  режим. `agent.frame {ansi}` → `agent_frame` (feed в VT + refresh),
+  `agent.exit` → `leave_agent_mode`. Отдельный VT рисует кадры; живой shell
+  VT отвечает PTY в фоне (ADR 0029).
 - Named pipes: один handle не переносит одновременные `ReadFile`/`WriteFile`
-  (`ERROR_PIPE_CLOSING`/232). Обе стороны — один I/O-поток: `PeekNamedPipe`
-  (2 мс) → `ReadFile`, запись между опросами (`events.try_recv`/
-  `jobs.try_recv`). `Pipe::close` — флаг + `CancelIoEx`, `CloseHandle` в
-  `drop`. `BridgeClosed` снимает bridge, если `Bridge::is_closed()`.
-  `WinHttpReadData` блокирует до заполнения буфера: 512 → ~0.3 s батчи;
-  SSE — UTF-8 per line; shell output whole (UTF-8/OEM).
+  (232). Обе стороны — один I/O-поток: `PeekNamedPipe` (2 мс) → `ReadFile`,
+  запись между опросами (`events.try_recv`/`jobs.try_recv`). `Pipe::close` —
+  флаг + `CancelIoEx`, `CloseHandle` в `drop`. `BridgeClosed` снимает bridge,
+  если `Bridge::is_closed()`. `WinHttpReadData` блокирует до заполнения
+  буфера: 512 → ~0.3 s батчи; SSE — UTF-8 per line.
 - Scrollbar: `ui::frame::scrollbar_visible` — одно условие для отрисовки и
   мыши; скрытая полоса не берёт мышь, `scroll_drag` чистят `apply_layout`/
   `cursor_moved`.
@@ -141,8 +141,7 @@
 - Проверки отдельно. `cargo test --workspace` без `TKING_SHELL_INTEGRATION`
   (иначе нет `OSC 9;9`). Обычный прогон буфер не трогает; VM-набор и
   `-- --ignored agent_tests::` — только на VM. Перед релизом — полный
-  набор. Без foreground `SendInput` даёт 5; сообщения —
-  `WM_*`; снимок — `PrintWindow(hwnd, hdc, 2)`.
+  набор. Без foreground `SendInput` даёт 5; снимок — `PrintWindow(hwnd, hdc, 2)`.
 - Headless-тесты (`app/headless.rs`): `State` с `TestWindow` и реальным
   ConPTY; `CommandSpec.env` заменяет окружение целиком; PS 5.1 читает
   `.ps1` без BOM как ANSI, `UTF8Encoding($false)` — без BOM. Фикстура:

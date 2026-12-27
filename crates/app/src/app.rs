@@ -904,7 +904,8 @@ impl State {
         let mut attributes = Window::default_attributes()
             .with_title(&config.title)
             .with_decorations(false)
-            .with_transparent(true);
+            .with_transparent(true)
+            .with_no_redirection_bitmap(true);
         if let Some(placement) = placement {
             attributes = attributes
                 .with_inner_size(PhysicalSize::new(placement.width, placement.height))
@@ -986,7 +987,7 @@ impl State {
             titlebar::set_rounded(hwnd);
             titlebar::set_shadow(hwnd);
         }
-        titlebar::set_blur(hwnd, config.background_blur, width, height);
+        titlebar::set_blur(hwnd, config.background_blur);
         let icons = icon::apply(hwnd);
         let notifier = notify::Notifier::new(hwnd, icons.1);
         let taskbar = taskbar::Taskbar::new(hwnd);
@@ -1567,8 +1568,7 @@ impl State {
                 .set_background_image(load_background(new.background_image.as_deref()));
         }
         if old.background_blur != new.background_blur {
-            let size = self.window.inner_size();
-            titlebar::set_blur(self.hwnd, new.background_blur, size.width, size.height);
+            titlebar::set_blur(self.hwnd, new.background_blur);
         }
         self.apply_layout();
         self.refresh();
@@ -4417,9 +4417,6 @@ impl State {
         if !self.window.is_maximized() && size.width > 0 && size.height > 0 {
             self.geometry.width = size.width;
             self.geometry.height = size.height;
-        }
-        if self.config.background_blur && size.width > 0 && size.height > 0 {
-            titlebar::set_blur(self.hwnd, true, size.width, size.height);
         }
         if let Some(gpu) = self.gpu.as_mut()
             && let Err(err) = gpu.resize(size.width, size.height)
