@@ -1,8 +1,10 @@
 # Ghostty parity — what tking lacks and in which order to add it
 
-Status: proposal for approval, 2026-12-12. Grounded in
+Status: superseded — proposal 2026-12-12; the gap table is the snapshot of
+that date. M8–M15 shipped (see `docs/ROADMAP.md`); what remains is in the
+ROADMAP backlog. Grounded in
 <https://ghostty.org/docs/features> and <https://ghostty.org/docs/config/reference>
-(read 2026-12-12) plus the current state of `crates/*`.
+(read 2026-12-12) plus the state of `crates/*` at the time.
 
 Ghostty is liked for four things: it looks and feels like a native app, it is
 fast and correct (GPU rendering, Unicode, ligatures), it has the daily-use

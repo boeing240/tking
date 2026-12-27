@@ -6,7 +6,7 @@ Ghostty). Windows first, with macOS and Linux planned.
 
 ## Status
 
-M0–M15 are complete: a usable Windows terminal with an installer, an
+M0–M19 are complete: a usable Windows terminal with an installer, an
 update check with silent auto-update, themes, a window icon, tabs and splits,
 scrollback search with links and clipboard policy, PowerShell shell
 integration (prompt marks, command status, notifications, taskbar progress),
@@ -14,12 +14,17 @@ the typography work — real and synthesized bold/italic faces, a font fallback
 chain, programming ligatures with `font-feature`, colour emoji with grapheme
 clusters, and Kitty graphics images — the desktop extras: scrollbar,
 translucency/blur/background picture, saved geometry and session restore,
-single instance and a quick terminal — and extensions: native extension
-programs with a host bridge and permissions, a catalog, manager and CLI, and
-the optional `agent` extension in its own repository. See
-[`docs/ROADMAP.md`](docs/ROADMAP.md),
-[`docs/state.md`](docs/state.md) and the per-milestone evidence in
-[`docs/history.md`](docs/history.md).
+single instance and a quick terminal — the command-suggestion popup, the
+optional `agent` extension in its own repository (tking-agent 0.2–0.11:
+instructions, memory, compaction, persistent shell, interactive TUI, plan
+mode, subagents, bridge API 2) and agent mode inside a shell pane
+(`ctrl+shift+a`, 0.14.0). Current release 0.14.2 fixes copy/paste in TUIs
+like omo (ADR 0028); 0.14.1 carries the 0.14.0 review fixes. The active work
+is the Windows integration regression
+([`docs/plans/integration-regression.md`](docs/plans/integration-regression.md)).
+See [`docs/ROADMAP.md`](docs/ROADMAP.md),
+[`docs/state.md`](docs/state.md), [`docs/plans/`](docs/plans/README.md) and
+the per-milestone evidence in [`docs/history.md`](docs/history.md).
 
 ## Install (Windows)
 

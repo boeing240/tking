@@ -1,7 +1,7 @@
 # State
 
 > Current position; evidence `docs/history.md`. Keep under 10 KB.
-> Last updated: 2026-12-25 (локальный PANE-06)
+> Last updated: 2026-12-27 (порядок в документации и планах)
 
 ## Goal
 
@@ -9,6 +9,7 @@
 
 ## Now
 
+- [Планы](plans/README.md) — индекс; планы агента — в `tking-agent/docs/plans`.
 - [Agent mode](plans/agent-mode.md) 1.1–1.5, 2.1–2.9 done (0.14.0; agent/каталог 0.11.1).
 - [Ревью 0.14.0](plans/review-0.14.md) 1–7 в 0.14.1, спорные решения открыты.
 - [Копирование/вставка](decisions/0028-copy-paste-selection.md) в 0.14.2.
@@ -113,16 +114,15 @@
   возвращает шелл.
 - Named pipes: один handle не переносит одновременные `ReadFile`/`WriteFile`
   (`ERROR_PIPE_CLOSING`/232). Обе стороны — один I/O-поток: `PeekNamedPipe`
-  (2 мс) → `ReadFile` если есть данные, запись между опросами (`serve` +
-  `events.try_recv`, `io_loop` + `jobs.try_recv`). `Pipe::close` — флаг +
-  `CancelIoEx`, `CloseHandle` в `drop`. `BridgeClosed` снимает bridge, если
-  `Bridge::is_closed()`. `WinHttpReadData` блокирует до заполнения буфера:
-  512 → ~0.3 s батчи; SSE — UTF-8 per line; shell output whole (UTF-8/OEM).
+  (2 мс) → `ReadFile`, запись между опросами (`events.try_recv`/
+  `jobs.try_recv`). `Pipe::close` — флаг + `CancelIoEx`, `CloseHandle` в
+  `drop`. `BridgeClosed` снимает bridge, если `Bridge::is_closed()`.
+  `WinHttpReadData` блокирует до заполнения буфера: 512 → ~0.3 s батчи;
+  SSE — UTF-8 per line; shell output whole (UTF-8/OEM).
 - Scrollbar: `ui::frame::scrollbar_visible` — одно условие для отрисовки и
   мыши; скрытая полоса не берёт мышь, `scroll_drag` чистят `apply_layout`/
   `cursor_moved`.
-- Extension env: `vars_os()` has hidden per-drive entries (`=C:` etc.);
-  `merge_env` drops `=` keys.
+- Extension env: `vars_os()` has hidden `=C:` entries; `merge_env` drops `=` keys.
 - Agent persistent shell: `cmd /Q /D /V:ON /K "chcp 866>nul"` +
   `CREATE_NO_WINDOW`; CP866 in, UTF-8 else CP866 out; `shell_input` →
   `status: idle|running|exited`; interrupt/kill kill-tree. CI clippy
@@ -131,11 +131,6 @@
   ЙЦУКЕН to QWERTY (Ctrl+F=`Char('а')`); no `Event::Paste` on Windows:
   `tui::key_input` splits bursts, `collect_paste` merges 120 ms before the
   inline/>500/block `[paste #N]` rule; choosers ignore pasted Enter 120 ms.
-
-### Agent
-
-- Live QA — игнор-тест `agent_tests`; TUI и tking-agent — см. его
-  `state.md`.
 
 ### Process and verification
 

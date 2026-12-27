@@ -1,5 +1,7 @@
 # M8 — Window chrome and identity (`0.3.0`)
 
+Status: done — milestone closed (`docs/ROADMAP.md`, M8).
+
 The window works but looks like a bare frame: the title bar shows the shell's
 exe path (`C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe`), there
 is no icon anywhere, and the frame is only half themed (dark mode, no caption

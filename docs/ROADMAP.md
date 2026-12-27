@@ -24,6 +24,7 @@ Ordered milestones. Each one must leave the repository in a buildable state.
 | M17 | Agent 0.2 + dialog.choose | done | tking-agent 0.2.0–0.5.0 (instructions, project memory, model compaction, persistent shell, interactive TUI, `dialog.choose` client with inline fallback, todo phases, plan chooser, session search and `/fork`, tking workspace commands, subagent v2: task params, background tasks, git worktree isolation and opt-in auto-merge) and tking 0.12.0 bridge `dialog.choose` under `dialogs` (ADR 0026); catalog at close: agent 0.5.0 |
 | M18 | Agent fullscreen (1B) | done | tking 0.13.0: bridge API 2, `workspace.open {fullscreen: true}`, `workspace.zoom {pane?, on}`; tking-agent 0.10.0: `request_fullscreen`, `--fullscreen`/`/fullscreen`/`TKING_FULLSCREEN=1`, `api: 2`, `min_tking: 0.13.0`; catalog at close: agent 0.10.0 |
 | M19 | Agent-mode in the pane (2A) | done | tking 0.14.0: `ctrl+shift+a` switches the focused shell pane to `agent.exe --agent-mode` (push commands `agent.frame`/`agent.input`/`agent.exit`, shell behind alt-screen, exit restores screen and input); tking-agent 0.11.0: `--agent-mode` frontend; catalog at close: agent 0.11.0 (ADR 0027) |
+| M20 | Stabilization 0.14.x | in progress | 0.14.1 fixes from the 0.14.0 review and 0.14.2 copy/paste (ADR 0028) shipped; Windows integration regression ([plan](plans/integration-regression.md)): scenarios run on a VM and the full test suite is green before a release |
 
 The extension catalog (`extensions/index.json`) points at Agent 0.11.1.
 

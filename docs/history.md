@@ -3544,3 +3544,18 @@ Windows 11 24H2+ (build 26100+) `ClosePseudoConsole` возвращается с
 порог 500 ms на закрытие страхует сборки до 24H2. Ревью: APPROVE
 (WATCH); замечания MEDIUM про неэкранированные пути и LOW про
 тавтологичные проверки исправлены до коммита.
+
+### 2026-12-27 — порядок в документации и планах
+
+Подтянуты 25 коммитов `origin/main` (fast-forward с `2f94f98` до `84cf158`):
+релизы 0.14.1/0.14.2, VM-набор, локальные CLIP/TAB/PANE-тесты и план
+`integration-regression.md`. Планы `agent-capabilities.md`, `agent-0.2.md`
+и `agent-next.md` перенесены в `boeing240/tking-agent/docs/plans` (владелец
+планов — репозиторий агента; статусы закрыты: 0.2–0.3 и 0.4.0–0.7.0).
+В tking добавлен индекс `docs/plans/README.md`, статусы `done`/`superseded`
+в планах m5–m15 и `ghostty-parity.md`; в ROADMAP добавлен M20
+(стабилизация 0.14.x, in progress); README `Status` обновлён с M0–M15 на
+M0–M19 и текущую стабилизацию; в `state.md` — ссылка на индекс, убрана
+ссылка на несуществующий `state.md` tking-agent, размер 9902 байта.
+Ссылки на планы в записях `history.md` до этой даты указывают на прежнее
+место файлов.
