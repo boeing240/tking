@@ -1,7 +1,7 @@
 # State
 
 > Current position; evidence `docs/history.md`. Keep under 10 KB.
-> Last updated: 2026-12-27 (единый стандарт документации и планов)
+> Last updated: 2026-12-27 (приоритеты аудита M20)
 
 ## Goal
 
@@ -10,12 +10,12 @@
 ## Now
 
 - [Планы](plans/README.md) — индекс; планы агента — в `tking-agent/docs/plans`.
-- [Agent mode](plans/agent-mode.md) 1.1–1.5, 2.1–2.9 done (0.14.0; agent/каталог 0.11.1).
 - [Ревью 0.14.0](plans/review-0.14.md) 1–7 в 0.14.1, спорные решения открыты.
 - [Копирование/вставка](decisions/0028-copy-paste-selection.md) в 0.14.2.
-- [Windows-регресс](plans/integration-regression.md): п. 1–2 done; п. 3 —
-  оконный CLIP-01 локально 10/10, на VM не прогнан; п. 4 — TAB-02,
-  PANE-01, PANE-06 (`headless/`), дальше WIN-01 и В-части — на VM.
+- [M20](plans/integration-regression.md#приоритеты-m20): новых фич нет.
+  Следующий фикс — WIN-09 (PTY/bridge между main и quick); затем EXT-06
+  и замеры PANE-07/TAB-04. На чистой VM начать с WIN-01/WIN-08 для
+  0.14.2. Оконный CLIP-01: локально 10/10, не на VM.
 - Не коммитить: `tking-agent/docs_alias/`, `tking/.tmp-agent/`, `tking/.omo/`.
 
 ## Pitfalls
