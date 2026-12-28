@@ -161,14 +161,18 @@ click, because a frameless winit window answers `HTCLIENT` everywhere.
 
 Modal confirmations and installer prompts use `crates/dialog` (ADR 0021):
 a frameless Win32 window painted with GDI in the palette it is given — a
-36 px caption strip with the title and a close mark, wrapped message text
-and rounded buttons (`Secondary`, `Primary`, `Danger`). `Dialog::show`
-disables the owner, centres the window, runs its own modal message loop and
-returns the chosen button index; Enter picks the default button, Escape and
-the close mark pick cancel, Tab/arrows move the focus and Space activates.
-The app maps its active theme (`background`, `foreground`, `ansi[4]`,
-`ansi[1]`); the installer uses Dracula. The app asks through the same dialog
-before closing a live terminal and before installing a downloaded update.
+36 px caption area with the title and a close mark, wrapped message text
+and rounded buttons (`Secondary`, `Primary`, `Danger`). The body and caption
+share one matte surface; the title, body and buttons use Segoe UI, and the
+palette derives its fills and labels from the active theme. Keyboard focus
+is an inset hairline plus the active fill, shown only after Tab/arrows.
+`Dialog::show` disables the owner, centres the window, runs its own modal
+message loop and returns the chosen button index; Enter picks the default
+button, Escape and the close mark pick cancel, Tab/arrows move the focus and
+Space activates. The app maps its active theme (`background`, `foreground`,
+`ansi[4]`, `ansi[1]`); the installer and startup errors use Glass. The app
+asks through the same dialog before closing a live terminal and before
+installing a downloaded update.
 `ListDialog` adds a scrollable list with title/subtitle/status rows and
 role buttons (the extension manager's Install/Remove/Update/Close); its
 selection and scroll math is pure and unit-tested.

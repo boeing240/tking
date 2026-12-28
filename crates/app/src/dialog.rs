@@ -175,7 +175,7 @@ pub fn extensions_manager(
 
 /// Report a startup error when no window exists yet.
 pub fn error(message: &str) {
-    let palette = Theme::dracula();
+    let palette = Theme::glass();
     Dialog::new("tking", message, &palette)
         .button("OK", Role::Primary)
         .default_button(0)

@@ -51,6 +51,17 @@ every corner. The focus ring is drawn only after Tab/arrow navigation (not on
 the default button at open) and always in the theme accent; hover and press
 still change the fill.
 
+## Update — M21 Glass UI (2026-12-28)
+
+G8 replaced the remaining Dracula-era dialog styling with the shared Glass
+vocabulary: one matte surface without a caption shade, Segoe UI for title,
+body, buttons and rows, theme-derived surface/control/active/label blends,
+and WCAG 4.5:1 text contrast. Keyboard focus is still shown only after
+Tab/arrows, but is now an inset hairline (accent on secondary buttons, the
+button text colour on primary/danger) plus the active fill instead of an
+outer accent frame. Startup errors and the installer use the built-in Glass
+palette; the original decisions above remain historical context.
+
 ## Verification
 
 - `tking-ui` scene test asserts no full-width 1 px solid sits at the bottom

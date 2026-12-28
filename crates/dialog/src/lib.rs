@@ -73,7 +73,17 @@ pub struct Theme {
 }
 
 impl Theme {
-    /// The built-in Dracula palette tking starts with.
+    /// The built-in Glass palette tking starts with.
+    pub const fn glass() -> Theme {
+        Theme {
+            background: Color::hex(0x1b2038),
+            foreground: Color::hex(0xf5f4ff),
+            accent: Color::hex(0x98b3ff),
+            danger: Color::hex(0xf58c9b),
+        }
+    }
+
+    /// The older built-in Dracula palette.
     pub const fn dracula() -> Theme {
         Theme {
             background: Color::hex(0x282a36),
@@ -482,9 +492,9 @@ mod windows_impl {
     const BUTTON_GAP: i32 = 8;
     const BUTTON_PAD: i32 = 14;
     const BUTTON_MIN: i32 = 78;
-    const RADIUS: i32 = 6;
+    const ITEM_RADIUS: i32 = 6;
     const CAPTION: i32 = 46;
-    const TITLE_PX: f32 = 13.0;
+    const TITLE_PX: f32 = 14.0;
     const BODY_PX: f32 = 14.0;
     const BUTTON_PX: f32 = 13.0;
     const LIST_WIDTH: i32 = 600;
@@ -492,7 +502,16 @@ mod windows_impl {
     const ROW_HEIGHT: i32 = 46;
     const ROW_GAP: i32 = 4;
     const ROW_SIDE: i32 = 12;
-    const LIST_RADIUS: i32 = 4;
+
+    /// Glass surface blends over the theme background, shared with the app's
+    /// overlays: surface, control, active and secondary label.
+    const SURFACE_BLEND: f32 = 0.09;
+    const CONTROL_BLEND: f32 = 0.13;
+    const ACTIVE_BLEND: f32 = 0.21;
+    const LABEL_BLEND: f32 = 0.75;
+    const MUTED_BLEND: f32 = 0.62;
+    const PRESSED_BLEND: f32 = 0.28;
+    const MIN_CONTRAST: f32 = 4.5;
 
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     enum Hit {
@@ -531,7 +550,7 @@ mod windows_impl {
                 )
             };
             Fonts {
-                title: create(TITLE_PX, FW_SEMIBOLD.0, w!("Cascadia Mono")),
+                title: create(TITLE_PX, FW_SEMIBOLD.0, w!("Segoe UI")),
                 body: create(BODY_PX, FW_NORMAL.0, w!("Segoe UI")),
                 button: create(BUTTON_PX, FW_SEMIBOLD.0, w!("Segoe UI")),
                 row: create(13.5, FW_SEMIBOLD.0, w!("Segoe UI")),
@@ -569,8 +588,7 @@ mod windows_impl {
         lines: Vec<Vec<u16>>,
         buttons: Vec<ButtonLayout>,
         radius: i32,
-        focus_gap: i32,
-        focus_width: i32,
+        focus_width: f32,
     }
 
     impl Layout {
@@ -656,9 +674,8 @@ mod windows_impl {
                 line_height,
                 lines,
                 buttons,
-                radius: px(RADIUS as f32),
-                focus_gap: px(2.0),
-                focus_width: (1.5 * scale).round().max(1.0) as i32,
+                radius: px(ITEM_RADIUS as f32),
+                focus_width: (1.25 * scale).round().max(1.0),
             }
         }
     }
@@ -1140,6 +1157,165 @@ mod windows_impl {
         LRESULT(0)
     }
 
+    /// The caption and body shared by both dialog kinds.
+    struct Chrome<'a> {
+        title: &'a [u16],
+        lines: &'a [Vec<u16>],
+        header: i32,
+        side: i32,
+        close: RECT,
+        body_top: i32,
+        line_height: i32,
+        scale: f32,
+        hover_close: bool,
+    }
+
+    fn paint_chrome(
+        mem: HDC,
+        width: i32,
+        height: i32,
+        theme: &Theme,
+        fonts: &Fonts,
+        chrome: Chrome<'_>,
+    ) {
+        // SAFETY: `mem` is the live paint DC and every GDI object is released
+        // before returning.
+        unsafe {
+            fill(mem, 0, 0, width, height, theme.background);
+
+            let old_font = SelectObject(mem, fonts.title);
+            SetBkMode(mem, TRANSPARENT);
+            let title_color = ensure_contrast(theme.foreground, theme.background, theme.foreground);
+            SetTextColor(mem, COLORREF(colorref(title_color)));
+            let mut tm: TEXTMETRICW = std::mem::zeroed();
+            let _ = GetTextMetricsW(mem, &mut tm);
+            let title_y = (chrome.header - tm.tmHeight) / 2;
+            let _ = TextOutW(mem, chrome.side, title_y, chrome.title);
+
+            if chrome.hover_close {
+                let close = chrome.close;
+                fill(
+                    mem,
+                    close.left,
+                    close.top,
+                    close.right - close.left,
+                    close.bottom - close.top,
+                    CLOSE_HOVER,
+                );
+            }
+            let cross = if chrome.hover_close {
+                Color::new(255, 255, 255)
+            } else {
+                let label = theme.background.blend(theme.foreground, LABEL_BLEND);
+                ensure_contrast(label, theme.background, theme.foreground)
+            };
+            draw_cross(mem, &chrome.close, chrome.scale, cross);
+
+            SelectObject(mem, fonts.body);
+            let body_color = ensure_contrast(theme.foreground, theme.background, theme.foreground);
+            SetTextColor(mem, COLORREF(colorref(body_color)));
+            for (index, line) in chrome.lines.iter().enumerate() {
+                if line.is_empty() {
+                    continue;
+                }
+                let y = chrome.body_top + index as i32 * chrome.line_height;
+                let _ = TextOutW(mem, chrome.side, y, line);
+            }
+            SelectObject(mem, old_font);
+        }
+    }
+
+    struct ButtonRow<'a> {
+        buttons: &'a [ButtonLayout],
+        roles: &'a [Button],
+        radius: f32,
+        focus_width: f32,
+        hovered: Option<usize>,
+        pressed: Option<usize>,
+        focused: usize,
+        focus_visible: bool,
+    }
+
+    fn paint_buttons(
+        mem: HDC,
+        bits: *mut u32,
+        width: i32,
+        height: i32,
+        theme: &Theme,
+        font: HFONT,
+        row: ButtonRow<'_>,
+    ) {
+        // SAFETY: `mem` is the live paint DC, `bits` is its DIB, and every GDI
+        // object is released before returning.
+        unsafe {
+            // Buttons are blended straight into the DIB so their rounded
+            // corners and the focus ring stay antialiased; GDI `RoundRect`
+            // draws them as a hard pixel staircase.
+            let _ = GdiFlush();
+            let r = row.radius;
+            for (index, button) in row.buttons.iter().enumerate() {
+                let role = row.roles[index].role;
+                let hovered = row.hovered == Some(index);
+                let pressed = row.pressed == Some(index) && hovered;
+                let focused = row.focus_visible && row.focused == index;
+                let (fill_color, text_color) =
+                    button_colors(theme, role, hovered, pressed, focused);
+                let rect = (
+                    button.rect.left as f32,
+                    button.rect.top as f32,
+                    button.rect.right as f32,
+                    button.rect.bottom as f32,
+                );
+                fill_rounded(bits, width, height, rect, r, fill_color);
+
+                if focused {
+                    let ring = focus_color(theme, role, fill_color, text_color);
+                    let inset = (row.focus_width * 2.0).min(r);
+                    let outer = (
+                        rect.0 + inset,
+                        rect.1 + inset,
+                        rect.2 - inset,
+                        rect.3 - inset,
+                    );
+                    let inner_inset = inset + row.focus_width;
+                    let inner = (
+                        rect.0 + inner_inset,
+                        rect.1 + inner_inset,
+                        rect.2 - inner_inset,
+                        rect.3 - inner_inset,
+                    );
+                    stroke_rounded(
+                        bits,
+                        width,
+                        height,
+                        outer,
+                        (r - inset).max(0.0),
+                        inner,
+                        (r - inner_inset).max(0.0),
+                        ring,
+                    );
+                }
+            }
+
+            SelectObject(mem, font);
+            for (index, button) in row.buttons.iter().enumerate() {
+                let role = row.roles[index].role;
+                let hovered = row.hovered == Some(index);
+                let pressed = row.pressed == Some(index) && hovered;
+                let focused = row.focus_visible && row.focused == index;
+                let (_, text_color) = button_colors(theme, role, hovered, pressed, focused);
+                SetTextColor(mem, COLORREF(colorref(text_color)));
+                let mut size = SIZE::default();
+                if !button.label.is_empty() {
+                    let _ = GetTextExtentPoint32W(mem, &button.label, &mut size);
+                }
+                let x = (button.rect.left + button.rect.right - size.cx) / 2;
+                let y = (button.rect.top + button.rect.bottom - size.cy) / 2;
+                let _ = TextOutW(mem, x, y, &button.label);
+            }
+        }
+    }
+
     fn paint(hwnd: HWND, state: &mut State) {
         // SAFETY: all GDI objects are created, used and released inside this
         // function; the window is live for the duration of WM_PAINT.
@@ -1175,114 +1351,47 @@ mod windows_impl {
             let old_bitmap = SelectObject(mem, bitmap);
             let theme = state.theme.clone();
             let layout = &state.layout;
-
-            fill(mem, 0, 0, width, height, theme.background);
-            let header_bg = theme.background.blend(theme.foreground, 0.05);
-            fill(mem, 0, 0, width, layout.header, header_bg);
-
-            let old_font = SelectObject(mem, state.fonts.title);
-            SetBkMode(mem, TRANSPARENT);
-            let title_color = theme.background.blend(theme.foreground, 0.9);
-            SetTextColor(mem, COLORREF(colorref(title_color)));
-            let mut tm: TEXTMETRICW = std::mem::zeroed();
-            let _ = GetTextMetricsW(mem, &mut tm);
-            let title_y = (layout.header - tm.tmHeight) / 2;
-            let _ = TextOutW(mem, layout.side, title_y, &state.title);
-
-            let hover_close = state.hover == Hit::Close;
-            if hover_close {
-                let close = layout.close;
-                fill(
-                    mem,
-                    close.left,
-                    close.top,
-                    close.right - close.left,
-                    close.bottom - close.top,
-                    CLOSE_HOVER,
-                );
-            }
-            let cross = if hover_close {
-                Color::new(255, 255, 255)
-            } else {
-                theme.background.blend(theme.foreground, 0.62)
+            paint_chrome(
+                mem,
+                width,
+                height,
+                &theme,
+                &state.fonts,
+                Chrome {
+                    title: &state.title,
+                    lines: &layout.lines,
+                    header: layout.header,
+                    side: layout.side,
+                    close: layout.close,
+                    body_top: layout.body_top,
+                    line_height: layout.line_height,
+                    scale: layout.scale,
+                    hover_close: state.hover == Hit::Close,
+                },
+            );
+            let hovered = match state.hover {
+                Hit::Button(index) => Some(index),
+                _ => None,
             };
-            draw_cross(mem, &layout.close, layout.scale, cross);
+            paint_buttons(
+                mem,
+                bits,
+                width,
+                height,
+                &theme,
+                state.fonts.button,
+                ButtonRow {
+                    buttons: &layout.buttons,
+                    roles: &state.buttons,
+                    radius: layout.radius as f32,
+                    focus_width: layout.focus_width,
+                    hovered,
+                    pressed: state.pressed,
+                    focused: state.focused,
+                    focus_visible: state.focus_visible,
+                },
+            );
 
-            SelectObject(mem, state.fonts.body);
-            SetTextColor(mem, COLORREF(colorref(theme.foreground)));
-            for (index, line) in layout.lines.iter().enumerate() {
-                if line.is_empty() {
-                    continue;
-                }
-                let y = layout.body_top + index as i32 * layout.line_height;
-                let _ = TextOutW(mem, layout.side, y, line);
-            }
-
-            // Buttons are blended straight into the DIB so their rounded
-            // corners and the focus ring stay antialiased; GDI `RoundRect`
-            // draws them as a hard pixel staircase.
-            let _ = GdiFlush();
-            let r = layout.radius as f32;
-            for (index, button) in layout.buttons.iter().enumerate() {
-                let role = state.buttons[index].role;
-                let hovered = state.hover == Hit::Button(index);
-                let pressed = state.pressed == Some(index) && hovered;
-                let (fill_color, _) = button_colors(&theme, role, hovered, pressed);
-                let rect = (
-                    button.rect.left as f32,
-                    button.rect.top as f32,
-                    button.rect.right as f32,
-                    button.rect.bottom as f32,
-                );
-                fill_rounded(bits, width, height, rect, r, fill_color);
-
-                if state.focused == index && state.focus_visible {
-                    let ring = theme.accent;
-                    let gap = layout.focus_gap as f32;
-                    let half = layout.focus_width as f32 / 2.0;
-                    let outer = (
-                        rect.0 - gap - half,
-                        rect.1 - gap - half,
-                        rect.2 + gap + half,
-                        rect.3 + gap + half,
-                    );
-                    let inner_gap = (gap - half).max(0.0);
-                    let inner = (
-                        rect.0 - inner_gap,
-                        rect.1 - inner_gap,
-                        rect.2 + inner_gap,
-                        rect.3 + inner_gap,
-                    );
-                    stroke_rounded(
-                        bits,
-                        width,
-                        height,
-                        outer,
-                        r + gap + half,
-                        inner,
-                        (r + inner_gap).max(0.0),
-                        ring,
-                    );
-                }
-            }
-
-            SelectObject(mem, state.fonts.button);
-            for (index, button) in layout.buttons.iter().enumerate() {
-                let role = state.buttons[index].role;
-                let hovered = state.hover == Hit::Button(index);
-                let pressed = state.pressed == Some(index) && hovered;
-                let (_, text_color) = button_colors(&theme, role, hovered, pressed);
-                SetTextColor(mem, COLORREF(colorref(text_color)));
-                let mut size = SIZE::default();
-                if !button.label.is_empty() {
-                    let _ = GetTextExtentPoint32W(mem, &button.label, &mut size);
-                }
-                let x = (button.rect.left + button.rect.right - size.cx) / 2;
-                let y = (button.rect.top + button.rect.bottom - size.cy) / 2;
-                let _ = TextOutW(mem, x, y, &button.label);
-            }
-
-            SelectObject(mem, old_font);
             let _ = BitBlt(hdc, 0, 0, width, height, mem, 0, 0, SRCCOPY);
             SelectObject(mem, old_bitmap);
             let _ = DeleteObject(HGDIOBJ::from(bitmap));
@@ -1291,19 +1400,42 @@ mod windows_impl {
         }
     }
 
-    fn button_colors(theme: &Theme, role: Role, hovered: bool, pressed: bool) -> (Color, Color) {
+    fn ensure_contrast(fg: Color, bg: Color, preferred: Color) -> Color {
+        if fg.contrast(bg) >= MIN_CONTRAST {
+            return fg;
+        }
+        if preferred.contrast(bg) >= MIN_CONTRAST {
+            return preferred;
+        }
+        let white = Color::new(255, 255, 255);
+        let black = Color::new(0, 0, 0);
+        if white.contrast(bg) >= black.contrast(bg) {
+            white
+        } else {
+            black
+        }
+    }
+
+    fn button_colors(
+        theme: &Theme,
+        role: Role,
+        hovered: bool,
+        pressed: bool,
+        focused: bool,
+    ) -> (Color, Color) {
         match role {
             Role::Secondary => {
                 let amount = if pressed {
-                    0.28
-                } else if hovered {
-                    0.20
+                    PRESSED_BLEND
+                } else if hovered || focused {
+                    ACTIVE_BLEND
                 } else {
-                    0.12
+                    CONTROL_BLEND
                 };
+                let fill = theme.background.blend(theme.foreground, amount);
                 (
-                    theme.background.blend(theme.foreground, amount),
-                    theme.background.blend(theme.foreground, 0.88),
+                    fill,
+                    ensure_contrast(theme.foreground, fill, theme.foreground),
                 )
             }
             Role::Primary | Role::Danger => {
@@ -1316,16 +1448,29 @@ mod windows_impl {
                     base.blend(theme.background, 0.18)
                 } else if hovered {
                     base.blend(theme.foreground, 0.16)
+                } else if focused {
+                    base.blend(theme.foreground, 0.10)
                 } else {
                     base
                 };
-                let text = if fill.contrast(theme.background) >= fill.contrast(theme.foreground) {
-                    theme.background
-                } else {
-                    theme.foreground
-                };
+                let preferred =
+                    if fill.contrast(theme.background) >= fill.contrast(theme.foreground) {
+                        theme.background
+                    } else {
+                        theme.foreground
+                    };
+                let text = ensure_contrast(preferred, fill, preferred);
                 (fill, text)
             }
+        }
+    }
+
+    /// A keyboard focus is an inset hairline, not an outer frame: the button
+    /// keeps its shape and the fill already changes to the active blend.
+    fn focus_color(theme: &Theme, role: Role, fill: Color, text: Color) -> Color {
+        match role {
+            Role::Secondary => ensure_contrast(theme.accent, fill, theme.accent),
+            Role::Primary | Role::Danger => text,
         }
     }
 
@@ -1497,8 +1642,7 @@ mod windows_impl {
         buttons: Vec<ButtonLayout>,
         radius: i32,
         row_radius: i32,
-        focus_gap: i32,
-        focus_width: i32,
+        focus_width: f32,
         row_side: i32,
     }
 
@@ -1632,10 +1776,9 @@ mod windows_impl {
                 row_rects,
                 scrollbar_track,
                 buttons,
-                radius: px(RADIUS as f32),
-                row_radius: px(LIST_RADIUS as f32),
-                focus_gap: px(2.0),
-                focus_width: (1.5 * scale).round().max(1.0) as i32,
+                radius: px(ITEM_RADIUS as f32),
+                row_radius: px(ITEM_RADIUS as f32),
+                focus_width: (1.25 * scale).round().max(1.0),
                 row_side: px(ROW_SIDE as f32),
             }
         }
@@ -2019,6 +2162,16 @@ mod windows_impl {
         LRESULT(0)
     }
 
+    fn row_fill(theme: &Theme, selected: bool, hovered: bool) -> Color {
+        if selected {
+            theme.background.blend(theme.foreground, ACTIVE_BLEND)
+        } else if hovered {
+            theme.background.blend(theme.foreground, SURFACE_BLEND)
+        } else {
+            theme.background
+        }
+    }
+
     fn paint_list(hwnd: HWND, state: &mut ListState) {
         // SAFETY: all GDI objects are created, used and released inside this
         // function; the window is live for the duration of WM_PAINT.
@@ -2055,47 +2208,24 @@ mod windows_impl {
             let theme = state.theme.clone();
             let layout = &state.layout;
 
-            fill(mem, 0, 0, width, height, theme.background);
-            let header_bg = theme.background.blend(theme.foreground, 0.05);
-            fill(mem, 0, 0, width, layout.header, header_bg);
-
-            let old_font = SelectObject(mem, state.fonts.title);
-            SetBkMode(mem, TRANSPARENT);
-            let title_color = theme.background.blend(theme.foreground, 0.9);
-            SetTextColor(mem, COLORREF(colorref(title_color)));
-            let mut tm: TEXTMETRICW = std::mem::zeroed();
-            let _ = GetTextMetricsW(mem, &mut tm);
-            let title_y = (layout.header - tm.tmHeight) / 2;
-            let _ = TextOutW(mem, layout.side, title_y, &state.title);
-
-            let hover_close = state.hover == ListHit::Close;
-            if hover_close {
-                let close = layout.close;
-                fill(
-                    mem,
-                    close.left,
-                    close.top,
-                    close.right - close.left,
-                    close.bottom - close.top,
-                    CLOSE_HOVER,
-                );
-            }
-            let cross = if hover_close {
-                Color::new(255, 255, 255)
-            } else {
-                theme.background.blend(theme.foreground, 0.62)
-            };
-            draw_cross(mem, &layout.close, layout.scale, cross);
-
-            SelectObject(mem, state.fonts.body);
-            SetTextColor(mem, COLORREF(colorref(theme.foreground)));
-            for (index, line) in layout.lines.iter().enumerate() {
-                if line.is_empty() {
-                    continue;
-                }
-                let y = layout.body_top + index as i32 * layout.line_height;
-                let _ = TextOutW(mem, layout.side, y, line);
-            }
+            paint_chrome(
+                mem,
+                width,
+                height,
+                &theme,
+                &state.fonts,
+                Chrome {
+                    title: &state.title,
+                    lines: &layout.lines,
+                    header: layout.header,
+                    side: layout.side,
+                    close: layout.close,
+                    body_top: layout.body_top,
+                    line_height: layout.line_height,
+                    scale: layout.scale,
+                    hover_close: state.hover == ListHit::Close,
+                },
+            );
 
             let _ = GdiFlush();
             for (slot, row_rect) in layout.row_rects.iter().enumerate() {
@@ -2105,11 +2235,7 @@ mod windows_impl {
                 let selected = state.view.selected() == Some(row);
                 let hovered = state.hover == ListHit::Row(row);
                 if selected || hovered {
-                    let color = if selected {
-                        theme.background.blend(theme.foreground, 0.12)
-                    } else {
-                        theme.background.blend(theme.foreground, 0.06)
-                    };
+                    let color = row_fill(&theme, selected, hovered);
                     let inset = (layout.row_side / 2) as f32;
                     let rounded = (
                         row_rect.left as f32 + inset,
@@ -2142,7 +2268,7 @@ mod windows_impl {
                     height,
                     track_f,
                     track_radius,
-                    theme.background.blend(theme.foreground, 0.10),
+                    theme.background.blend(theme.foreground, 0.08),
                 );
                 let track_height = (track.bottom - track.top) as f32;
                 let total = state.rows.len().max(1) as f32;
@@ -2165,18 +2291,30 @@ mod windows_impl {
                     height,
                     thumb,
                     track_radius,
-                    theme.background.blend(theme.foreground, 0.38),
+                    theme.background.blend(theme.foreground, 0.40),
                 );
             }
 
             let px = |logical: f32| (logical * layout.scale).round() as i32;
-            let muted = theme.background.blend(theme.foreground, 0.62);
-            let status_color = theme.background.blend(theme.foreground, 0.78);
             for (slot, row_rect) in layout.row_rects.iter().enumerate() {
                 let Some(row_index) = state.view.row_at(slot) else {
                     continue;
                 };
                 let row = &state.rows[row_index];
+                let selected = state.view.selected() == Some(row_index);
+                let hovered = state.hover == ListHit::Row(row_index);
+                let fill = row_fill(&theme, selected, hovered);
+                let title_color = ensure_contrast(theme.foreground, fill, theme.foreground);
+                let status_color = ensure_contrast(
+                    theme.background.blend(theme.foreground, LABEL_BLEND),
+                    fill,
+                    theme.foreground,
+                );
+                let muted = ensure_contrast(
+                    theme.background.blend(theme.foreground, MUTED_BLEND),
+                    fill,
+                    theme.foreground,
+                );
                 SelectObject(mem, state.fonts.small);
                 SetTextColor(mem, COLORREF(colorref(status_color)));
                 let status = ellipsize(
@@ -2193,7 +2331,7 @@ mod windows_impl {
                 let text_max = (status_x - px(10.0) - text_left).max(1);
 
                 SelectObject(mem, state.fonts.row);
-                SetTextColor(mem, COLORREF(colorref(theme.foreground)));
+                SetTextColor(mem, COLORREF(colorref(title_color)));
                 let title = ellipsize(mem, &row.title, text_max);
                 let title_units: Vec<u16> = title.encode_utf16().collect();
                 let _ = TextOutW(mem, text_left, row_rect.top + px(6.0), &title_units);
@@ -2205,68 +2343,29 @@ mod windows_impl {
                 let _ = TextOutW(mem, text_left, row_rect.top + px(25.0), &subtitle_units);
             }
 
-            let _ = GdiFlush();
-            let r = layout.radius as f32;
-            for (index, button) in layout.buttons.iter().enumerate() {
-                let role = state.buttons[index].role;
-                let hovered = state.hover == ListHit::Button(index);
-                let pressed = state.pressed == Some(index) && hovered;
-                let (fill_color, _) = button_colors(&theme, role, hovered, pressed);
-                let rect_f = (
-                    button.rect.left as f32,
-                    button.rect.top as f32,
-                    button.rect.right as f32,
-                    button.rect.bottom as f32,
-                );
-                fill_rounded(bits, width, height, rect_f, r, fill_color);
+            let hovered = match state.hover {
+                ListHit::Button(index) => Some(index),
+                _ => None,
+            };
+            paint_buttons(
+                mem,
+                bits,
+                width,
+                height,
+                &theme,
+                state.fonts.button,
+                ButtonRow {
+                    buttons: &layout.buttons,
+                    roles: &state.buttons,
+                    radius: layout.radius as f32,
+                    focus_width: layout.focus_width,
+                    hovered,
+                    pressed: state.pressed,
+                    focused: state.focused,
+                    focus_visible: state.focus_visible,
+                },
+            );
 
-                if state.focused == index && state.focus_visible {
-                    let ring = theme.accent;
-                    let gap = layout.focus_gap as f32;
-                    let half = layout.focus_width as f32 / 2.0;
-                    let outer = (
-                        rect_f.0 - gap - half,
-                        rect_f.1 - gap - half,
-                        rect_f.2 + gap + half,
-                        rect_f.3 + gap + half,
-                    );
-                    let inner_gap = (gap - half).max(0.0);
-                    let inner = (
-                        rect_f.0 - inner_gap,
-                        rect_f.1 - inner_gap,
-                        rect_f.2 + inner_gap,
-                        rect_f.3 + inner_gap,
-                    );
-                    stroke_rounded(
-                        bits,
-                        width,
-                        height,
-                        outer,
-                        r + gap + half,
-                        inner,
-                        (r + inner_gap).max(0.0),
-                        ring,
-                    );
-                }
-            }
-
-            SelectObject(mem, state.fonts.button);
-            for (index, button) in layout.buttons.iter().enumerate() {
-                let role = state.buttons[index].role;
-                let hovered = state.hover == ListHit::Button(index);
-                let pressed = state.pressed == Some(index) && hovered;
-                let (_, text_color) = button_colors(&theme, role, hovered, pressed);
-                SetTextColor(mem, COLORREF(colorref(text_color)));
-                let mut size = SIZE::default();
-                if !button.label.is_empty() {
-                    let _ = GetTextExtentPoint32W(mem, &button.label, &mut size);
-                }
-                let x = (button.rect.left + button.rect.right - size.cx) / 2;
-                let y = (button.rect.top + button.rect.bottom - size.cy) / 2;
-                let _ = TextOutW(mem, x, y, &button.label);
-            }
-
-            SelectObject(mem, old_font);
             let _ = BitBlt(hdc, 0, 0, width, height, mem, 0, 0, SRCCOPY);
             SelectObject(mem, old_bitmap);
             let _ = DeleteObject(HGDIOBJ::from(bitmap));

@@ -288,7 +288,7 @@ fn ask_to_launch(dir: &Path) {
         "tking {VERSION} is installed to\n{}\n\nLaunch tking now?",
         dir.display()
     );
-    let theme = Theme::dracula();
+    let theme = Theme::glass();
     let choice = Dialog::new("tking setup", &text, &theme)
         .button("Close", Role::Secondary)
         .button("Launch tking", Role::Primary)
@@ -303,7 +303,7 @@ fn ask_to_launch(dir: &Path) {
 }
 
 fn show_error(text: &str) {
-    let theme = Theme::dracula();
+    let theme = Theme::glass();
     Dialog::new("tking setup", text, &theme)
         .button("OK", Role::Primary)
         .default_button(0)
