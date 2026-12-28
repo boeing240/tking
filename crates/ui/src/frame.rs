@@ -11,10 +11,10 @@ pub struct PaneView<'a> {
     pub session: &'a mut Session,
     /// Only the focused pane draws a cursor.
     pub focused: bool,
-    /// Draw the scrollbar overlay when the pane has scrollback.
-    pub scrollbar: bool,
-    /// The pointer is over this pane's scrollbar; highlights the thumb.
-    pub scrollbar_hover: bool,
+    /// Scrollbar opacity, 0.0..=1.0; 0 hides the bar. Animated by the app.
+    pub scrollbar: f32,
+    /// Scrollbar hover weight, 0.0..=1.0; 1 adds the track and brightens the thumb.
+    pub scrollbar_hover: f32,
     /// Paint the pane in the overlay layer over its sibling, filling its
     /// area with the default background first. The panes before it keep
     /// their own rects and never see a resize.
@@ -28,10 +28,30 @@ pub struct Header<'a> {
     pub active: usize,
     /// What the pointer is over, from [`HeaderLayout::hit`].
     pub hover: Option<HeaderHit>,
+    /// Eased weights for hover and tab-switch transitions; `None` draws the
+    /// states immediately.
+    pub motion: Option<&'a HeaderMotion>,
     /// The window is maximized, so its control offers restore.
     pub maximized: bool,
     /// An unfocused window dims the header text.
     pub focused: bool,
+}
+
+/// Eased 0.0..=1.0 weights for the header's hover and tab-switch transitions.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct HeaderMotion {
+    /// Per tab: hovering the tab or its close button.
+    pub tabs: Vec<f32>,
+    /// Per tab: hovering the tab's close button.
+    pub closes: Vec<f32>,
+    /// Per tab: how active the tab is (1 for the selected tab).
+    pub active: Vec<f32>,
+    /// Hover over the new-tab button.
+    pub new_tab: f32,
+    /// Hover over each window control.
+    pub minimize: f32,
+    pub maximize: f32,
+    pub close: f32,
 }
 
 /// One frame of the window.

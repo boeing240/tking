@@ -16,9 +16,9 @@ use tking_core::{
 };
 use tking_pty::WinPtySystem;
 use tking_ui::{
-    CaptionButton, FindBar, FindBarHit, Frame, Header, HeaderHit, HeaderLayout, PaneView,
-    ScrollbarHit, ScrollbarLayout, SuggestionPopup, Ui, UiConfig, UiFont, scrollbar_layout,
-    scrollbar_visible,
+    CaptionButton, FindBar, FindBarHit, Frame, Header, HeaderHit, HeaderLayout, HeaderMotion,
+    PaneView, ScrollbarHit, ScrollbarLayout, SuggestionPopup, Ui, UiConfig, UiFont,
+    scrollbar_layout, scrollbar_visible,
 };
 use tking_vt_sys::{PasteOutcome, Rgb, SearchStatus};
 use windows::Win32::UI::WindowsAndMessaging::HICON;
@@ -44,6 +44,10 @@ use crate::{
 const INITIAL_COLS: u16 = 80;
 const INITIAL_ROWS: u16 = 24;
 const BLINK_INTERVAL: Duration = Duration::from_millis(500);
+/// How long a hover, tab-switch or scrollbar transition takes.
+const ANIMATION_DURATION: Duration = Duration::from_millis(120);
+/// How often a frame is drawn while a transition is in flight.
+const ANIMATION_FRAME: Duration = Duration::from_millis(16);
 /// How often the config files and the system theme are re-checked.
 const CONFIG_POLL: Duration = Duration::from_secs(1);
 /// How long an agent may take to connect and say hello before its pane goes
@@ -751,6 +755,219 @@ impl Proxy {
     }
 }
 
+/// One eased 0.0..=1.0 value that follows its target over a short transition.
+#[derive(Debug, Clone, Copy, Default)]
+struct Fade {
+    value: f32,
+    from: f32,
+    target: f32,
+    start: Option<Instant>,
+}
+
+impl Fade {
+    fn new(value: f32) -> Fade {
+        Fade {
+            value,
+            from: value,
+            target: value,
+            start: None,
+        }
+    }
+
+    /// Aim at `target`; a change starts a transition from the value on screen.
+    /// Without animation the value jumps to the target.
+    fn retarget(&mut self, now: Instant, target: f32, animate: bool) {
+        if !animate {
+            self.value = target;
+            self.from = target;
+            self.target = target;
+            self.start = None;
+            return;
+        }
+        if (self.target - target).abs() < 0.0001 {
+            return;
+        }
+        let current = self.sample(now);
+        self.from = current;
+        self.target = target;
+        self.start = Some(now);
+    }
+
+    fn sample(&mut self, now: Instant) -> f32 {
+        let Some(start) = self.start else {
+            self.value = self.target;
+            return self.value;
+        };
+        let elapsed = now.saturating_duration_since(start);
+        if elapsed >= ANIMATION_DURATION {
+            self.value = self.target;
+            self.start = None;
+            return self.value;
+        }
+        let t = elapsed.as_secs_f32() / ANIMATION_DURATION.as_secs_f32();
+        let eased = 1.0 - (1.0 - t).powi(3);
+        self.value = self.from + (self.target - self.from) * eased;
+        self.value
+    }
+
+    fn animating(&self) -> bool {
+        self.start.is_some()
+    }
+}
+
+/// Hover, tab-switch and scrollbar transitions of one window.
+#[derive(Debug, Default)]
+struct Motion {
+    tabs: Vec<Fade>,
+    closes: Vec<Fade>,
+    active: Vec<Fade>,
+    new_tab: Fade,
+    minimize: Fade,
+    maximize: Fade,
+    close: Fade,
+    scrollbars: HashMap<PaneId, Fade>,
+    scrollbar_hovers: HashMap<PaneId, Fade>,
+    /// When the next animation frame is due while a transition runs.
+    frame_at: Option<Instant>,
+}
+
+impl Motion {
+    fn sync_header(
+        &mut self,
+        now: Instant,
+        count: usize,
+        active: usize,
+        hover: Option<HeaderHit>,
+        animate: bool,
+    ) {
+        if self.tabs.len() != count {
+            self.tabs.resize_with(count, || Fade::new(0.0));
+            self.closes.resize_with(count, || Fade::new(0.0));
+            let old = self.active.len();
+            self.active.resize_with(count, || Fade::new(0.0));
+            for (index, fade) in self.active.iter_mut().enumerate().skip(old) {
+                *fade = Fade::new(if index == active { 1.0 } else { 0.0 });
+            }
+        }
+        for index in 0..count {
+            let hovered = matches!(
+                hover,
+                Some(HeaderHit::Tab(hit) | HeaderHit::CloseTab(hit)) if hit == index
+            );
+            let close_hovered = hover == Some(HeaderHit::CloseTab(index));
+            self.tabs[index].retarget(now, if hovered { 1.0 } else { 0.0 }, animate);
+            self.closes[index].retarget(now, if close_hovered { 1.0 } else { 0.0 }, animate);
+            self.active[index].retarget(now, if index == active { 1.0 } else { 0.0 }, animate);
+        }
+        self.new_tab.retarget(
+            now,
+            if hover == Some(HeaderHit::NewTab) {
+                1.0
+            } else {
+                0.0
+            },
+            animate,
+        );
+        self.minimize.retarget(
+            now,
+            if hover == Some(HeaderHit::Caption(CaptionButton::Minimize)) {
+                1.0
+            } else {
+                0.0
+            },
+            animate,
+        );
+        self.maximize.retarget(
+            now,
+            if hover == Some(HeaderHit::Caption(CaptionButton::Maximize)) {
+                1.0
+            } else {
+                0.0
+            },
+            animate,
+        );
+        self.close.retarget(
+            now,
+            if hover == Some(HeaderHit::Caption(CaptionButton::Close)) {
+                1.0
+            } else {
+                0.0
+            },
+            animate,
+        );
+    }
+
+    fn sync_scrollbar(
+        &mut self,
+        pane: PaneId,
+        now: Instant,
+        visible: bool,
+        hovered: bool,
+        animate: bool,
+    ) {
+        self.scrollbars
+            .entry(pane)
+            .or_insert_with(|| Fade::new(0.0))
+            .retarget(now, if visible { 1.0 } else { 0.0 }, animate);
+        self.scrollbar_hovers
+            .entry(pane)
+            .or_insert_with(|| Fade::new(0.0))
+            .retarget(now, if hovered { 1.0 } else { 0.0 }, animate);
+    }
+
+    fn retain_scrollbars(&mut self, panes: &[(PaneId, Rect)]) {
+        self.scrollbars
+            .retain(|pane, _| panes.iter().any(|(id, _)| id == pane));
+        self.scrollbar_hovers
+            .retain(|pane, _| panes.iter().any(|(id, _)| id == pane));
+    }
+
+    fn header_motion(&mut self, now: Instant) -> HeaderMotion {
+        HeaderMotion {
+            tabs: self.tabs.iter_mut().map(|fade| fade.sample(now)).collect(),
+            closes: self
+                .closes
+                .iter_mut()
+                .map(|fade| fade.sample(now))
+                .collect(),
+            active: self
+                .active
+                .iter_mut()
+                .map(|fade| fade.sample(now))
+                .collect(),
+            new_tab: self.new_tab.sample(now),
+            minimize: self.minimize.sample(now),
+            maximize: self.maximize.sample(now),
+            close: self.close.sample(now),
+        }
+    }
+
+    fn scrollbar_motion(&mut self, panes: &[PaneId], now: Instant) -> HashMap<PaneId, (f32, f32)> {
+        let mut out = HashMap::new();
+        for pane in panes {
+            let opacity = self.scrollbars.get_mut(pane).map_or(0.0, |f| f.sample(now));
+            let hover = self
+                .scrollbar_hovers
+                .get_mut(pane)
+                .map_or(0.0, |f| f.sample(now));
+            out.insert(*pane, (opacity, hover));
+        }
+        out
+    }
+
+    fn animating(&self) -> bool {
+        self.tabs.iter().any(Fade::animating)
+            || self.closes.iter().any(Fade::animating)
+            || self.active.iter().any(Fade::animating)
+            || self.new_tab.animating()
+            || self.minimize.animating()
+            || self.maximize.animating()
+            || self.close.animating()
+            || self.scrollbars.values().any(Fade::animating)
+            || self.scrollbar_hovers.values().any(Fade::animating)
+    }
+}
+
 struct State {
     proxy: Proxy,
     owner: WindowOwner,
@@ -772,6 +989,8 @@ struct State {
     header_hover: Option<HeaderHit>,
     /// The pane whose scrollbar the pointer is over.
     scrollbar_hover: Option<PaneId>,
+    /// Hover, tab-switch and scrollbar transitions.
+    motion: Motion,
     /// The pointer shape the window currently shows.
     cursor_icon: CursorIcon,
     /// The last press in empty header space, for double-click maximize.
@@ -1047,6 +1266,7 @@ impl State {
             header_layout,
             header_hover: None,
             scrollbar_hover: None,
+            motion: Motion::default(),
             cursor_icon: CursorIcon::Default,
             header_click: None,
             ignore_origin_cursor: false,
@@ -1369,6 +1589,45 @@ impl State {
             .is_some_and(|cursor| cursor.visible && cursor.blinking && cursor.in_viewport)
     }
 
+    /// Advance hover, tab-switch and scrollbar transitions to `now`.
+    fn sync_motion(&mut self, now: Instant) {
+        let animate = self.config.animations;
+        self.motion.sync_header(
+            now,
+            self.workspace.tab_count(),
+            self.workspace.active_index(),
+            self.header_hover,
+            animate,
+        );
+        let has_overlay = self.has_overlay();
+        let shown = scrollbar_visible(self.config.scrollbar, has_overlay);
+        let scale = self.ui.scale();
+        let targets: Vec<(PaneId, bool, bool)> = self
+            .pane_rects
+            .iter()
+            .map(|(pane, rect)| {
+                let visible = shown
+                    && self.surfaces.get(pane).is_some_and(|surface| {
+                        surface.session.scrollbar().is_ok_and(|bar| {
+                            scrollbar_layout(*rect, bar.total, bar.offset, bar.len, scale).is_some()
+                        })
+                    });
+                (
+                    *pane,
+                    visible,
+                    self.scrollbar_hover == Some(*pane) && visible,
+                )
+            })
+            .collect();
+        for (pane, visible, hovered) in targets {
+            // A floating pane hides every scrollbar at once: no fade may paint
+            // a bar over the overlay pane.
+            self.motion
+                .sync_scrollbar(pane, now, visible, hovered, animate && !has_overlay);
+        }
+        self.motion.retain_scrollbars(&self.pane_rects);
+    }
+
     fn about_to_wait(&mut self) -> Option<Instant> {
         self.poll_config();
         self.poll_agent_starts();
@@ -1390,6 +1649,17 @@ impl State {
         }
         if let Some(at) = agent_wake {
             wake = wake.min(at);
+        }
+        if let Some(at) = self.motion.frame_at {
+            let now = Instant::now();
+            if now >= at {
+                self.dirty = true;
+                self.window.request_redraw();
+                self.motion.frame_at = Some(now + ANIMATION_FRAME);
+            }
+            if let Some(at) = self.motion.frame_at {
+                wake = wake.min(at);
+            }
         }
         Some(wake)
     }
@@ -4491,6 +4761,15 @@ impl State {
         }
         self.dirty = false;
         let start = Instant::now();
+        self.sync_motion(start);
+        let header_motion = self.motion.header_motion(start);
+        let panes_with_bars: Vec<PaneId> = self.pane_rects.iter().map(|(pane, _)| *pane).collect();
+        let scrollbar_motion = self.motion.scrollbar_motion(&panes_with_bars, start);
+        if self.motion.animating() {
+            self.motion.frame_at = Some(start + ANIMATION_FRAME);
+        } else {
+            self.motion.frame_at = None;
+        }
 
         let size = self.window.inner_size();
         let titles: Vec<String> = (0..self.workspace.tab_count())
@@ -4500,6 +4779,7 @@ impl State {
             titles: &titles,
             active: self.workspace.active_index(),
             hover: self.header_hover,
+            motion: Some(&header_motion),
             maximized: self.window.is_maximized(),
             focused: self.focused,
         };
@@ -4529,13 +4809,15 @@ impl State {
             let mut panes = Vec::with_capacity(self.pane_rects.len());
             for (pane, surface) in self.surfaces.iter_mut() {
                 if let Some(rect) = rects.get(pane) {
+                    let (scrollbar, scrollbar_hover) =
+                        scrollbar_motion.get(pane).copied().unwrap_or((0.0, 0.0));
                     panes.push(PaneView {
                         id: *pane,
                         rect: *rect,
                         session: &mut surface.session,
                         focused: *pane == focused,
-                        scrollbar: self.config.scrollbar,
-                        scrollbar_hover: self.scrollbar_hover == Some(*pane),
+                        scrollbar,
+                        scrollbar_hover,
                         overlay: self.workspace.is_floating(*pane),
                     });
                 }

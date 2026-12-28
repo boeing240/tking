@@ -255,6 +255,13 @@ The shell screen becomes visible again when the agent leaves
   brightens the thumb (`PaneView.scrollbar_hover`, `State::scrollbar_hover`).
   The app turns drags into `Session::scroll_to(row)` (a `vt-sys` wrapper over
   `ghostty_terminal_scroll_viewport`).
+- Hover, tab-switch and scrollbar transitions are eased in the app's
+  `Motion` (`crates/app/src/app.rs`, 120 ms ease-out, 16 ms frames while a
+  transition runs; `about_to_wait` returns the next frame deadline and none
+  at rest). `animations = false` snaps every weight to its target. The UI
+  crate only receives the 0..=1 weights (`HeaderMotion`,
+  `PaneView.scrollbar`/`scrollbar_hover`); mouse hit-testing keeps using
+  the immediate hover state.
 - The window is `with_transparent(true)` and
   `with_no_redirection_bitmap(true)` (ADR 0031: no GDI surface, so an
   enlarged window keeps no stale white rectangle) and presents through

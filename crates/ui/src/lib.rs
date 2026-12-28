@@ -13,8 +13,9 @@ use std::sync::Arc;
 
 pub use frame::{
     CaptionButton, FindBar, FindBarHit, FindBarLayout, Frame, Header, HeaderHit, HeaderLayout,
-    PaneView, ScrollbarHit, ScrollbarLayout, SuggestionAnchor, SuggestionLayout, SuggestionPopup,
-    find_bar_layout, header_layout, scrollbar_layout, scrollbar_visible, suggestion_layout,
+    HeaderMotion, PaneView, ScrollbarHit, ScrollbarLayout, SuggestionAnchor, SuggestionLayout,
+    SuggestionPopup, find_bar_layout, header_layout, scrollbar_layout, scrollbar_visible,
+    suggestion_layout,
 };
 pub use scene::{BackgroundQuad, GlyphQuad, ImageQuad, Scene, SolidQuad};
 
@@ -558,8 +559,8 @@ impl Ui {
                 },
                 session,
                 focused: true,
-                scrollbar: false,
-                scrollbar_hover: false,
+                scrollbar: 0.0,
+                scrollbar_hover: 0.0,
                 overlay: false,
             }],
             header: None,
@@ -599,17 +600,24 @@ impl Ui {
                 // An overlay pane covers the scrollbar of the panes under it
                 // and its own text paints in the overlay layer, above any
                 // scrollbar solid, so no scrollbar is drawn while one is up.
-                if scrollbar_visible(pane.scrollbar, has_overlay)
+                if !has_overlay
+                    && pane.scrollbar > 0.001
                     && let Ok(bar) = pane.session.scrollbar()
                 {
-                    scrollbars.push((pane.rect, bar, pane.focused, pane.scrollbar_hover));
+                    scrollbars.push((
+                        pane.rect,
+                        bar,
+                        pane.focused,
+                        pane.scrollbar,
+                        pane.scrollbar_hover,
+                    ));
                 }
                 self.fill_pane(&mut scene, pane, &mut overflow)?;
             }
             if !scrollbars.is_empty() {
                 scene.begin_overlay();
-                for (rect, bar, focused, hovered) in scrollbars {
-                    self.fill_scrollbar(&mut scene, rect, bar, focused, hovered);
+                for (rect, bar, focused, opacity, hover) in scrollbars {
+                    self.fill_scrollbar(&mut scene, rect, bar, focused, opacity, hover);
                 }
             }
             if let Some(find) = &frame.find {
@@ -959,29 +967,31 @@ impl Ui {
         pane: Rect,
         bar: Scrollbar,
         focused: bool,
-        hovered: bool,
+        opacity: f32,
+        hover: f32,
     ) {
+        let opacity = opacity.clamp(0.0, 1.0);
+        let hover = hover.clamp(0.0, 1.0);
+        if opacity <= 0.001 {
+            return;
+        }
         let Some(layout) =
             frame::scrollbar_layout(pane, bar.total, bar.offset, bar.len, self.scale)
         else {
             return;
         };
         let radius = layout.thumb.width / 2;
-        if hovered {
-            let track = blend(
-                self.background,
-                self.foreground,
-                SCROLLBAR_TRACK_HOVER_BLEND,
-            );
+        let track_amount = SCROLLBAR_TRACK_HOVER_BLEND * hover * opacity;
+        if track_amount > 0.0005 {
+            let track = blend(self.background, self.foreground, track_amount);
             push_rounded(scene, layout.track, radius, track);
         }
-        let amount = if hovered {
-            SCROLLBAR_THUMB_HOVER_BLEND
-        } else if focused {
+        let base = if focused {
             SCROLLBAR_THUMB_FOCUSED_BLEND
         } else {
             SCROLLBAR_THUMB_BLEND
         };
+        let amount = lerp(base, SCROLLBAR_THUMB_HOVER_BLEND, hover) * opacity;
         let thumb = blend(self.background, self.foreground, amount);
         push_rounded(scene, layout.thumb, radius, thumb);
     }
@@ -1259,9 +1269,6 @@ impl Ui {
         let layout = self.header_layout(scene.width, header.titles.len());
         let background = self.background;
         let foreground = self.foreground;
-        let active_fill = blend(background, foreground, TAB_ACTIVE_BLEND);
-        let active_hover_fill = blend(background, foreground, TAB_ACTIVE_HOVER_BLEND);
-        let hover_fill = blend(background, foreground, TAB_HOVER_BLEND);
         let dim = blend(
             background,
             foreground,
@@ -1278,6 +1285,12 @@ impl Ui {
         let close_space = scaled(CLOSE_INSET, self.scale) + scaled(CLOSE_SIZE, self.scale);
         let ui_metrics = self.ui_fonts.cell_metrics();
         let cross_size = (TAB_CROSS_SIZE * self.scale).round().max(4.0);
+        let motion = header.motion;
+        let weight = |on: bool, animated: Option<f32>| {
+            animated
+                .unwrap_or(if on { 1.0 } else { 0.0 })
+                .clamp(0.0, 1.0)
+        };
 
         for (index, (title, rect)) in header.titles.iter().zip(&layout.tabs).enumerate() {
             let active = index == header.active;
@@ -1285,15 +1298,19 @@ impl Ui {
                 header.hover,
                 Some(HeaderHit::Tab(hover) | HeaderHit::CloseTab(hover)) if hover == index
             );
-            if active {
-                let fill = if hovered {
-                    active_hover_fill
-                } else {
-                    active_fill
-                };
-                push_rounded(scene, *rect, radius, fill);
-            } else if hovered {
-                push_rounded(scene, *rect, radius, hover_fill);
+            let close_hovered = header.hover == Some(HeaderHit::CloseTab(index));
+            let tab_hover = weight(hovered, motion.and_then(|m| m.tabs.get(index).copied()));
+            let close_hover = weight(
+                close_hovered,
+                motion.and_then(|m| m.closes.get(index).copied()),
+            );
+            let active_w = weight(active, motion.and_then(|m| m.active.get(index).copied()));
+
+            let active_amount = lerp(TAB_ACTIVE_BLEND, TAB_ACTIVE_HOVER_BLEND, tab_hover);
+            let hover_amount = TAB_HOVER_BLEND * tab_hover;
+            let fill = active_w * active_amount + (1.0 - active_w) * hover_amount;
+            if fill > 0.0005 {
+                push_rounded(scene, *rect, radius, blend(background, foreground, fill));
             }
 
             let close = layout.closes[index];
@@ -1306,13 +1323,13 @@ impl Ui {
                 text_inset
             };
             let max_width = rect.width.saturating_sub(text_inset + right) as f32;
-            let color = if active {
-                if header.focused { foreground } else { bright }
-            } else if hovered {
-                bright
+            let active_color = if header.focused { foreground } else { bright };
+            let target = if active_w >= tab_hover {
+                active_color
             } else {
-                dim
+                bright
             };
+            let color = blend(dim, target, active_w.max(tab_hover));
             let style = if active {
                 FontStyle::Bold
             } else {
@@ -1335,25 +1352,25 @@ impl Ui {
                 overflow,
             );
 
-            if close.width > 0 && (active || hovered) {
-                let color = if header.hover == Some(HeaderHit::CloseTab(index)) {
-                    foreground
-                } else if active {
-                    bright
-                } else {
-                    dim
-                };
+            let visible = active_w.max(tab_hover);
+            if close.width > 0 && visible > 0.01 {
+                let base = blend(dim, bright, active_w);
+                let color = blend(base, foreground, close_hover);
+                let color = blend(background, color, visible);
                 push_cross_of(scene, close, cross_size, stroke, color);
             }
         }
 
-        let new_hover = header.hover == Some(HeaderHit::NewTab);
-        if new_hover {
+        let new_hover = weight(
+            header.hover == Some(HeaderHit::NewTab),
+            motion.map(|m| m.new_tab),
+        );
+        if new_hover > 0.01 {
             push_rounded(
                 scene,
                 layout.new_tab,
                 scaled(NEW_TAB_RADIUS, self.scale),
-                hover_fill,
+                blend(background, foreground, TAB_HOVER_BLEND * new_hover),
             );
         }
         push_plus(
@@ -1361,21 +1378,30 @@ impl Ui {
             layout.new_tab,
             (PLUS_SIZE * self.scale).round().max(4.0),
             stroke,
-            if new_hover { foreground } else { dim },
+            blend(dim, foreground, new_hover),
         );
 
         let caption_size = (CAPTION_GLYPH * self.scale).round().max(6.0);
-        for (rect, button) in [
-            (layout.minimize, CaptionButton::Minimize),
-            (layout.maximize, CaptionButton::Maximize),
-            (layout.close, CaptionButton::Close),
+        for (rect, button, animated) in [
+            (
+                layout.minimize,
+                CaptionButton::Minimize,
+                motion.map(|m| m.minimize),
+            ),
+            (
+                layout.maximize,
+                CaptionButton::Maximize,
+                motion.map(|m| m.maximize),
+            ),
+            (layout.close, CaptionButton::Close, motion.map(|m| m.close)),
         ] {
             let hovered = header.hover == Some(HeaderHit::Caption(button));
-            if hovered {
+            let w = weight(hovered, animated);
+            if w > 0.01 {
                 let fill = if button == CaptionButton::Close {
-                    CLOSE_HOVER
+                    blend(background, CLOSE_HOVER, w)
                 } else {
-                    hover_fill
+                    blend(background, foreground, TAB_HOVER_BLEND * w)
                 };
                 scene.solids.push(SolidQuad {
                     x: rect.x as f32,
@@ -1385,9 +1411,7 @@ impl Ui {
                     color: fill,
                 });
             }
-            let color = if !hovered {
-                dim
-            } else if button == CaptionButton::Close {
+            let target = if button == CaptionButton::Close {
                 Rgb {
                     r: 255,
                     g: 255,
@@ -1396,6 +1420,7 @@ impl Ui {
             } else {
                 foreground
             };
+            let color = blend(dim, target, w);
             push_caption(
                 scene,
                 rect,
@@ -1710,6 +1735,17 @@ fn scale_grid_padding((x, y): (u32, u32), scale: f32) -> (u32, u32) {
 
 fn physical_padding(padding: u32, scale: f32) -> u32 {
     (padding as f32 * scale).round() as u32
+}
+
+/// Linear interpolation; the endpoints stay exact.
+fn lerp(from: f32, to: f32, amount: f32) -> f32 {
+    if amount <= 0.0 {
+        from
+    } else if amount >= 1.0 {
+        to
+    } else {
+        from + (to - from) * amount
+    }
 }
 
 /// Mix two colors; `amount` 0 keeps `from`, 1 gives `to`.

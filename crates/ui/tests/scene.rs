@@ -447,8 +447,8 @@ fn panes_draw_inside_their_own_rectangles() {
                 },
                 session: &mut left,
                 focused: true,
-                scrollbar: false,
-                scrollbar_hover: false,
+                scrollbar: 0.0,
+                scrollbar_hover: 0.0,
                 overlay: false,
             },
             PaneView {
@@ -461,8 +461,8 @@ fn panes_draw_inside_their_own_rectangles() {
                 },
                 session: &mut right,
                 focused: false,
-                scrollbar: false,
-                scrollbar_hover: false,
+                scrollbar: 0.0,
+                scrollbar_hover: 0.0,
                 overlay: false,
             },
         ],
@@ -519,8 +519,8 @@ fn an_overlay_pane_covers_its_sibling_in_the_overlay_layer() {
                 },
                 session: &mut base,
                 focused: false,
-                scrollbar: false,
-                scrollbar_hover: false,
+                scrollbar: 0.0,
+                scrollbar_hover: 0.0,
                 overlay: false,
             },
             PaneView {
@@ -533,8 +533,8 @@ fn an_overlay_pane_covers_its_sibling_in_the_overlay_layer() {
                 },
                 session: &mut overlay,
                 focused: true,
-                scrollbar: false,
-                scrollbar_hover: false,
+                scrollbar: 0.0,
+                scrollbar_hover: 0.0,
                 overlay: true,
             },
         ],
@@ -604,14 +604,15 @@ fn the_header_draws_each_title_inside_its_tab() {
             },
             session: &mut session,
             focused: true,
-            scrollbar: false,
-            scrollbar_hover: false,
+            scrollbar: 0.0,
+            scrollbar_hover: 0.0,
             overlay: false,
         }],
         header: Some(Header {
             titles: &titles,
             active: 0,
             hover: None,
+            motion: None,
             maximized: false,
             focused: true,
         }),
@@ -824,8 +825,8 @@ fn the_find_bar_draws_only_inside_its_rect() {
             rect: pane,
             session: &mut session,
             focused: true,
-            scrollbar: false,
-            scrollbar_hover: false,
+            scrollbar: 0.0,
+            scrollbar_hover: 0.0,
             overlay: false,
         }],
         header: None,
@@ -842,8 +843,8 @@ fn the_find_bar_draws_only_inside_its_rect() {
             rect: pane,
             session: &mut session,
             focused: true,
-            scrollbar: false,
-            scrollbar_hover: false,
+            scrollbar: 0.0,
+            scrollbar_hover: 0.0,
             overlay: false,
         }],
         header: None,
@@ -899,8 +900,8 @@ fn the_find_bar_paints_in_the_overlay_layer() {
             rect: pane,
             session: &mut session,
             focused: true,
-            scrollbar: false,
-            scrollbar_hover: false,
+            scrollbar: 0.0,
+            scrollbar_hover: 0.0,
             overlay: false,
         }],
         header: None,
@@ -917,8 +918,8 @@ fn the_find_bar_paints_in_the_overlay_layer() {
             rect: pane,
             session: &mut session,
             focused: true,
-            scrollbar: false,
-            scrollbar_hover: false,
+            scrollbar: 0.0,
+            scrollbar_hover: 0.0,
             overlay: false,
         }],
         header: None,
@@ -997,8 +998,8 @@ fn search_matches_get_a_soft_highlight_distinct_from_selection() {
             },
             session: &mut session,
             focused: true,
-            scrollbar: false,
-            scrollbar_hover: false,
+            scrollbar: 0.0,
+            scrollbar_hover: 0.0,
             overlay: false,
         }],
         header: None,
@@ -1044,8 +1045,8 @@ fn the_selected_match_gets_an_outline() {
             },
             session: &mut session,
             focused: true,
-            scrollbar: false,
-            scrollbar_hover: false,
+            scrollbar: 0.0,
+            scrollbar_hover: 0.0,
             overlay: false,
         }],
         header: None,
@@ -1142,46 +1143,45 @@ fn a_scrollbar_draws_only_when_enabled_and_no_pane_floats() {
         width: 400,
         height: 200,
     };
-    let build =
-        |ui: &mut Ui, session: &mut Session, scrollbar: bool, hover: bool, overlay: bool| {
-            let mut frame = Frame {
-                width: 400,
-                height: 200,
-                panes: vec![PaneView {
-                    id: PaneId(1),
-                    rect,
-                    session,
-                    focused: true,
-                    scrollbar,
-                    scrollbar_hover: hover,
-                    overlay,
-                }],
-                header: None,
-                find: None,
-                suggestions: None,
-            };
-            ui.build_frame(&mut frame).expect("scene")
+    let build = |ui: &mut Ui, session: &mut Session, scrollbar: f32, hover: f32, overlay: bool| {
+        let mut frame = Frame {
+            width: 400,
+            height: 200,
+            panes: vec![PaneView {
+                id: PaneId(1),
+                rect,
+                session,
+                focused: true,
+                scrollbar,
+                scrollbar_hover: hover,
+                overlay,
+            }],
+            header: None,
+            find: None,
+            suggestions: None,
         };
+        ui.build_frame(&mut frame).expect("scene")
+    };
 
-    let drawn = build(&mut ui, &mut session, true, false, false);
+    let drawn = build(&mut ui, &mut session, 1.0, 0.0, false);
     let (solids, _) = drawn.overlay.expect("the scrollbar uses the overlay layer");
     assert!(
         drawn.solids.len() > solids,
         "the scrollbar thumb draws without a track"
     );
-    let hovered = build(&mut ui, &mut session, true, true, false);
+    let hovered = build(&mut ui, &mut session, 1.0, 1.0, false);
     assert_ne!(
         hovered.solids, drawn.solids,
         "hover highlights the scrollbar"
     );
     assert!(
-        build(&mut ui, &mut session, false, false, false)
+        build(&mut ui, &mut session, 0.0, 0.0, false)
             .overlay
             .is_none(),
-        "scrollbar = false draws no bar"
+        "opacity 0 draws no bar"
     );
-    let floating_with = build(&mut ui, &mut session, true, false, true);
-    let floating_without = build(&mut ui, &mut session, false, false, true);
+    let floating_with = build(&mut ui, &mut session, 1.0, 0.0, true);
+    let floating_without = build(&mut ui, &mut session, 0.0, 0.0, true);
     assert_eq!(
         floating_with.solids, floating_without.solids,
         "a floating pane hides every scrollbar"

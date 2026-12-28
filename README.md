@@ -193,6 +193,7 @@ background-blur = true        # system acrylic where Windows provides it
 background-image = C:\Pictures\bg.png   # cover-fitted picture behind the grid
 background-image-opacity = 1.0
 scrollbar = true
+animations = true            # 120 ms hover, tab and scrollbar transitions
 ```
 
 Geometry and the session — tabs, splits and each pane's working directory —

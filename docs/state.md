@@ -8,8 +8,8 @@
 
 ## Now
 
-- G1–G8 готовы: шапка, тема, отступы, выделение, прокрутка, поиск,
-  подсказки, диалоги. Далее G9: микроанимации; G10: обои и DPI.
+- G1–G9 готовы, включая микроанимации 120 мс. Далее G10 (обои и DPI),
+  G11 (0.15.0).
 - [Планы](plans/README.md); агент — `tking-agent/docs/plans`.
 - Не коммитить: `tking-agent/docs_alias/`, `tking/.tmp-agent/`, `tking/.omo/`.
 
@@ -17,6 +17,10 @@
 
 ### Window and desktop
 
+- Анимации: `Motion`/`Fade` в `app.rs`, 120 мс ease-out, кадр 16 мс через
+  `about_to_wait`; в покое дедлайна нет. UI берёт `HeaderMotion` и
+  `PaneView.scrollbar{,_hover}: f32`, hit-test мгновенный; плавающая панель
+  скрывает полосу без фейда, `animations = false` — скачок.
 - Frameless: 5 px resize band, drag, double-click maximize; DWM shadow:
   `DwmExtendFrameIntoClientArea` (1 px). ADR 0031: no GDI redirection bitmap
   (stale resize rect); system backdrop only, no `DwmEnableBlurBehindWindow`.

@@ -141,6 +141,8 @@ pub struct Config {
     pub background_opacity: f32,
     /// Blur what is behind the window.
     pub background_blur: bool,
+    /// Animate hover, tab switch and scrollbar transitions.
+    pub animations: bool,
     /// Picture drawn behind the terminal grid.
     pub background_image: Option<PathBuf>,
     /// Alpha of the background picture, 0.0..=1.0.
@@ -261,6 +263,7 @@ impl Default for Config {
             scrollbar: true,
             background_opacity: 0.94,
             background_blur: true,
+            animations: true,
             background_image: None,
             background_image_opacity: 1.0,
             save_window_state: true,
@@ -327,6 +330,7 @@ impl Config {
                 parse_opacity(value).map(|opacity| config.background_opacity = opacity)
             }
             "background-blur" => parse_bool(value).map(|blur| config.background_blur = blur),
+            "animations" => parse_bool(value).map(|on| config.animations = on),
             "background-image" => {
                 parse_background_image(value).map(|path| config.background_image = Some(path))
             }
@@ -499,6 +503,7 @@ impl Config {
             "background-blur",
             bool_text(self.background_blur),
         );
+        push_line(&mut text, "animations", bool_text(self.animations));
         if let Some(path) = &self.background_image {
             push_line(&mut text, "background-image", &path.display().to_string());
         }
@@ -2583,6 +2588,7 @@ scrollback-lines = 4000
 scrollbar = false
 background-opacity = 0.5
 background-blur = true
+animations = false
 background-image = C:\\bg.png
 background-image-opacity = 0.3
 window-save-state = never
@@ -2613,6 +2619,7 @@ keybind = ctrl+alt+a=extension:agent.chat
         let (config, errors) = Config::parse(text);
         assert!(errors.is_empty(), "{errors:?}");
         assert_eq!(config.padding(), (3, 7));
+        assert!(!config.animations);
         let printed = config.to_text();
         let (again, errors) = Config::parse(&printed);
         assert!(errors.is_empty(), "{errors:?}\n{printed}");

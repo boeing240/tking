@@ -34,8 +34,8 @@ use winit::keyboard::ModifiersState;
 use winit::window::{CursorIcon, ResizeDirection, WindowId};
 
 use super::{
-    BLINK_INTERVAL, CONFIG_POLL, ConfigWatch, Proxy, Reaper, Role, State, UserEvent, WindowHost,
-    WindowOwner, notify, taskbar, ui_config,
+    BLINK_INTERVAL, CONFIG_POLL, ConfigWatch, Motion, Proxy, Reaper, Role, State, UserEvent,
+    WindowHost, WindowOwner, notify, taskbar, ui_config,
 };
 use crate::input;
 
@@ -191,6 +191,7 @@ fn state(
         header_layout,
         header_hover: None,
         scrollbar_hover: None,
+        motion: Motion::default(),
         cursor_icon: CursorIcon::Default,
         header_click: None,
         ignore_origin_cursor: false,
