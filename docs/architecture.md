@@ -102,8 +102,10 @@
    Panes are
    translated into their rectangles and the window header is drawn from the
    same font and atlas. The renderer paints one layer at a time — solids then
-   glyphs — so the find bar calls `Scene::begin_overlay` and everything it
-   pushes afterwards paints above the grid text it covers.
+   glyphs — so the find bar and command suggestions paint in the overlay
+   layer above the grid text they cover. Search uses the same layout for
+   paint and hit-testing. Suggestions stay clear of search and the input row
+   and show as many full rows as fit, keeping the selected item visible.
 5. `crates/app` uploads the atlas when its version changes, maps the scene
    into vertex buffers and presents the swap chain. Kitty graphics images
    travel the same way: the `Ui` caches decoded pixels by
@@ -307,8 +309,11 @@ The shell screen becomes visible again when the agent leaves
   does nothing rather than raising a dialog: omo pastes images on its own
   `Alt+V` binding, and `Ctrl+V` with nothing to paste stays silent.
 - The find bar, when focused, takes bare printable text, `Backspace`,
-  `Enter`/`Shift+Enter` and `Escape` before the binding table; every chord
-  with ctrl, alt or super still goes through bindings to the program.
+  `Enter`/`Shift+Enter` and `Escape` before popup shortcuts and bindings.
+  Chords with Ctrl, Alt or Super bypass search input.
+- A visible command popup uses `Ctrl+Up`/`Ctrl+Down` for selection, `Tab` to
+  replace the input without running it, and `Escape` to dismiss. If the
+  layout cannot display a row, popup shortcuts do not capture shell input.
 
 ## Selection and scrollback
 

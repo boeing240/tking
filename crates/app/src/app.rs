@@ -1820,6 +1820,17 @@ impl State {
             self.clear_suggestions();
             return;
         }
+        let find_pane = self.find.as_ref().and_then(|_| self.find_rect(pane));
+        if !self.pane_rects.iter().any(|&(id, rect)| {
+            id == pane
+                && self
+                    .ui
+                    .suggestion_popup_layout(rect, col, row, items.len(), find_pane)
+                    .is_some()
+        }) {
+            self.clear_suggestions();
+            return;
+        }
         let selected = self
             .suggest
             .as_ref()

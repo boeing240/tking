@@ -51,6 +51,12 @@ const SCROLLBAR_THUMB_HOVER_BLEND: f32 = 0.68;
 /// The faint track shown only while the pointer is over the scrollbar.
 const SCROLLBAR_TRACK_HOVER_BLEND: f32 = 0.08;
 
+/// Solid, theme-derived overlay surfaces keep the terminal text underneath hidden.
+const OVERLAY_SURFACE_BLEND: f32 = 0.09;
+const OVERLAY_CONTROL_BLEND: f32 = 0.13;
+const OVERLAY_ACTIVE_BLEND: f32 = 0.21;
+const OVERLAY_LABEL_BLEND: f32 = 0.75;
+
 /// Face index offset of the interface font stack in the shared glyph atlas.
 /// `FontStack` loads at most 36 faces (8 families, four styles each), well
 /// below this offset.
@@ -306,6 +312,36 @@ impl Ui {
     /// Where the find bar draws its parts inside `pane`.
     pub fn find_bar_layout(&self, pane: Rect) -> FindBarLayout {
         frame::find_bar_layout(pane, self.scale)
+    }
+
+    /// Where suggestions can display at least one full row, clear of search
+    /// and the input row. An invisible popup must not consume shell keys.
+    pub fn suggestion_popup_layout(
+        &self,
+        pane: Rect,
+        col: u16,
+        row: u32,
+        count: usize,
+        find_pane: Option<Rect>,
+    ) -> Option<SuggestionLayout> {
+        let layout = frame::suggestion_layout_avoiding(
+            pane,
+            SuggestionAnchor {
+                col,
+                row,
+                cell_width: self.cell.cell_width,
+                cell_height: self.cell.cell_height,
+                padding: self.pane_padding(pane.width, pane.height),
+            },
+            count,
+            self.scale,
+            find_pane.map(|rect| self.find_bar_layout(rect).rect),
+        );
+        let min_width = 2 * (layout.pad + scaled(8.0, self.scale));
+        (layout.rect.height > 0
+            && layout.rect.width > min_width
+            && layout.row_height >= self.ui_fonts.cell_metrics().cell_height)
+            .then_some(layout)
     }
 
     /// Current physical pixels per logical pixel.
@@ -584,7 +620,12 @@ impl Ui {
             }
             if let Some(suggestions) = &frame.suggestions {
                 scene.begin_overlay();
-                self.fill_suggestions(&mut scene, suggestions, &mut overflow);
+                self.fill_suggestions(
+                    &mut scene,
+                    suggestions,
+                    frame.find.as_ref().map(|find| find.pane),
+                    &mut overflow,
+                );
             }
             scene.images.sort_by_key(|quad| (quad.layer as i32, quad.z));
             let shown: HashSet<(u32, u64)> = scene
@@ -949,53 +990,83 @@ impl Ui {
         let layout = frame::find_bar_layout(find.pane, self.scale);
         let background = self.background;
         let foreground = self.foreground;
-        let fill = blend(background, foreground, 0.18);
-        let border = self
-            .selection_background
-            .unwrap_or_else(|| blend(background, foreground, 0.45));
-        let dim = blend(background, foreground, 0.62);
-        let radius = scaled(frame::FIND_BAR_RADIUS, self.scale);
-        push_rounded(scene, layout.rect, radius, fill);
-        push_outline(
+        let surface = blend(background, foreground, OVERLAY_SURFACE_BLEND);
+        let control = blend(background, foreground, OVERLAY_CONTROL_BLEND);
+        let field = if find.focused {
+            blend(background, foreground, OVERLAY_ACTIVE_BLEND)
+        } else {
+            control
+        };
+        let label = blend(background, foreground, OVERLAY_LABEL_BLEND);
+        let radius = scaled(frame::OVERLAY_ITEM_RADIUS, self.scale);
+        push_rounded(
             scene,
-            layout.rect.x as f32,
-            layout.rect.y as f32,
-            layout.rect.width as f32,
-            layout.rect.height as f32,
-            1.0,
-            border,
+            layout.rect,
+            scaled(frame::OVERLAY_RADIUS, self.scale),
+            surface,
         );
-
-        let cell_w = self.cell.cell_width as f32;
-        let baseline = layout.rect.y as f32
-            + layout.rect.height.saturating_sub(self.cell.cell_height) as f32 / 2.0
-            + self.cell.baseline as f32;
-        let pad = scaled(10.0, self.scale) as f32;
-
-        let max_chars = (layout.text.width as f32 / cell_w).floor().max(0.0) as usize;
-        let shown = truncate_head(find.needle, max_chars.saturating_sub(1));
-        let text_x = layout.text.x as f32 + pad;
-        let color = if find.focused { foreground } else { dim };
-        self.push_text(
-            scene,
-            TextRun {
-                text: &shown,
-                x: text_x,
-                baseline,
-                color,
-                max_width: layout.text.width as f32,
-            },
-            overflow,
-        );
-        if find.focused {
-            let caret_x = (text_x + shown.chars().count() as f32 * cell_w).round();
-            scene.solids.push(SolidQuad {
-                x: caret_x,
-                y: baseline - self.cell.baseline as f32,
-                width: 2.0,
-                height: self.cell.cell_height as f32,
-                color: foreground,
-            });
+        push_rounded(scene, layout.text, radius, field);
+        let metrics = self.ui_fonts.cell_metrics();
+        if layout.text.height >= metrics.cell_height {
+            let pad = scaled(8.0, self.scale);
+            let caret = if find.focused {
+                scaled(1.0, self.scale).max(1)
+            } else {
+                0
+            };
+            let width = layout.text.width.saturating_sub(2 * pad + caret) as f32;
+            if width > 0.0 {
+                let face = self.ui_fonts.style_face(FontStyle::Regular);
+                let font = self.ui_fonts.font(face);
+                let placeholder = find.needle.is_empty();
+                let shaped = if placeholder {
+                    self.shaper.shape(font, "Find")
+                } else {
+                    let mut chars = (width / metrics.cell_width.max(1) as f32) as usize + 1;
+                    loop {
+                        let text = truncate_head(find.needle, chars);
+                        let shaped = self.shaper.shape(font, &text);
+                        if shaped.advance <= width || chars == 0 {
+                            break shaped;
+                        }
+                        chars -= 1;
+                    }
+                };
+                let x = (layout.text.x + pad) as f32;
+                let y = layout.text.y + (layout.text.height - metrics.cell_height) / 2;
+                let ink = ensure_contrast(foreground, field, foreground);
+                let gap = if placeholder { (2 * caret) as f32 } else { 0.0 };
+                self.push_shaped(
+                    scene,
+                    &shaped,
+                    UI_FACE_BASE + face as u16,
+                    &TextRun {
+                        text: "",
+                        x: x + gap,
+                        baseline: (y + metrics.baseline) as f32,
+                        color: if placeholder {
+                            ensure_contrast(label, field, foreground)
+                        } else {
+                            ink
+                        },
+                        max_width: width - gap,
+                    },
+                    overflow,
+                );
+                if find.focused {
+                    scene.solids.push(SolidQuad {
+                        x: x + if placeholder {
+                            0.0
+                        } else {
+                            shaped.advance.round()
+                        },
+                        y: y as f32,
+                        width: caret as f32,
+                        height: metrics.cell_height as f32,
+                        color: ink,
+                    });
+                }
+            }
         }
 
         let counter = if find.running {
@@ -1007,72 +1078,75 @@ impl Ui {
                 find.total
             )
         };
-        let counter_cells = (layout.counter.width as f32 / cell_w).floor().max(0.0) as usize;
-        let counter = truncate(&counter, counter_cells);
-        let counter_width = counter.chars().count() as f32 * cell_w;
-        self.push_text(
-            scene,
-            TextRun {
-                text: &counter,
-                x: layout.counter.x as f32
-                    + (layout.counter.width as f32 - counter_width).max(0.0) / 2.0,
-                baseline,
-                color: dim,
-                max_width: layout.counter.width as f32,
-            },
-            overflow,
-        );
+        if layout.counter.height >= metrics.cell_height && layout.counter.width > 0 {
+            let face = self.ui_fonts.style_face(FontStyle::Regular);
+            let width = layout.counter.width.saturating_sub(scaled(6.0, self.scale)) as f32;
+            let text = self.fit_ui_text(&counter, FontStyle::Regular, width);
+            let shaped = self.shaper.shape(self.ui_fonts.font(face), &text);
+            let y = layout.counter.y + (layout.counter.height - metrics.cell_height) / 2;
+            self.push_shaped(
+                scene,
+                &shaped,
+                UI_FACE_BASE + face as u16,
+                &TextRun {
+                    text: &text,
+                    x: layout.counter.x as f32
+                        + (layout.counter.width as f32 - shaped.advance).max(0.0) / 2.0,
+                    baseline: (y + metrics.baseline) as f32,
+                    color: ensure_contrast(label, surface, foreground),
+                    max_width: width,
+                },
+                overflow,
+            );
+        }
 
-        let stroke = self.scale.round().max(1.0);
-        push_chevron(scene, layout.next, true, stroke, dim);
-        push_chevron(scene, layout.prev, false, stroke, dim);
-        push_cross(scene, layout.close, stroke, dim);
+        let stroke = (GLYPH_STROKE * self.scale).round().max(1.0);
+        let size = (TAB_CROSS_SIZE * self.scale).round().max(4.0);
+        let ink = ensure_contrast(label, control, foreground);
+        for rect in [layout.next, layout.prev, layout.close] {
+            push_rounded(scene, rect, radius, control);
+        }
+        if layout.close.width.min(layout.close.height) as f32 >= size + 2.0 * stroke {
+            push_chevron(scene, layout.next, true, stroke, ink);
+            push_chevron(scene, layout.prev, false, stroke, ink);
+            push_cross_of(scene, layout.close, size, stroke, ink);
+        }
     }
 
     fn fill_suggestions(
         &mut self,
         scene: &mut Scene,
         popup: &SuggestionPopup<'_>,
+        find_pane: Option<Rect>,
         overflow: &mut bool,
     ) {
-        if popup.items.is_empty() {
-            return;
-        }
-        let layout = frame::suggestion_layout(
+        let Some(layout) = self.suggestion_popup_layout(
             popup.pane,
-            SuggestionAnchor {
-                col: popup.col,
-                row: popup.row,
-                cell_width: self.cell.cell_width,
-                cell_height: self.cell.cell_height,
-                padding: self.pane_padding(popup.pane.width, popup.pane.height),
-            },
+            popup.col,
+            popup.row,
             popup.items.len(),
-            self.scale,
-        );
+            find_pane,
+        ) else {
+            return;
+        };
         let background = self.background;
         let foreground = self.foreground;
-        let fill = blend(background, foreground, 0.18);
-        let border = self
-            .selection_background
-            .unwrap_or_else(|| blend(background, foreground, 0.45));
-        let selected_fill = blend(background, foreground, 0.30);
-        let dim = blend(background, foreground, 0.62);
-        let radius = scaled(frame::SUGGESTION_RADIUS, self.scale);
-        push_rounded(scene, layout.rect, radius, fill);
-        push_outline(
-            scene,
-            layout.rect.x as f32,
-            layout.rect.y as f32,
-            layout.rect.width as f32,
-            layout.rect.height as f32,
-            1.0,
-            border,
-        );
-        let cell_w = self.cell.cell_width as f32;
+        let fill = blend(background, foreground, OVERLAY_SURFACE_BLEND);
+        let selected_fill = blend(background, foreground, OVERLAY_ACTIVE_BLEND);
+        let label = blend(background, foreground, OVERLAY_LABEL_BLEND);
         let row_h = layout.row_height;
         let pad = layout.pad;
-        for (index, item) in popup.items.iter().enumerate() {
+        let rows = (layout.rect.height.saturating_sub(2 * pad) / row_h) as usize;
+        let metrics = self.ui_fonts.cell_metrics();
+        push_rounded(
+            scene,
+            layout.rect,
+            scaled(frame::OVERLAY_RADIUS, self.scale),
+            fill,
+        );
+        let first = (popup.selected + 1).saturating_sub(rows);
+        let face = self.ui_fonts.style_face(FontStyle::Regular);
+        for (index, item) in popup.items.iter().skip(first).take(rows).enumerate() {
             let top = layout.rect.y + pad + index as u32 * row_h;
             let row_rect = Rect {
                 x: layout.rect.x + pad,
@@ -1080,41 +1154,61 @@ impl Ui {
                 width: layout.rect.width.saturating_sub(2 * pad),
                 height: row_h,
             };
-            let selected = index == popup.selected;
+            let selected = first + index == popup.selected;
             if selected {
-                push_rounded(scene, row_rect, scaled(4.0, self.scale), selected_fill);
+                push_rounded(
+                    scene,
+                    row_rect,
+                    scaled(frame::OVERLAY_ITEM_RADIUS, self.scale),
+                    selected_fill,
+                );
             }
-            let baseline = top as f32
-                + row_h.saturating_sub(self.cell.cell_height) as f32 / 2.0
-                + self.cell.baseline as f32;
+            let row_fill = if selected { selected_fill } else { fill };
+            let baseline =
+                top as f32 + (row_h - metrics.cell_height) as f32 / 2.0 + metrics.baseline as f32;
             let inner = scaled(8.0, self.scale) as f32;
-            let detail = truncate(&item.detail, 12);
-            let detail_width = detail.chars().count() as f32 * cell_w;
-            let text_width = (row_rect.width as f32 - inner * 2.0 - detail_width - cell_w).max(0.0);
-            let max_chars = (text_width / cell_w).floor().max(0.0) as usize;
-            let shown = truncate(&item.text, max_chars);
-            self.push_text(
+            let content = (row_rect.width as f32 - inner * 2.0).max(0.0);
+            let detail = self.fit_ui_text(&item.detail, FontStyle::Regular, content / 3.0);
+            let detail = self.shaper.shape(self.ui_fonts.font(face), &detail);
+            let show_detail = detail.advance > 0.0 && detail.advance <= content / 3.0;
+            let text_width = if show_detail {
+                (content - detail.advance - inner).max(0.0)
+            } else {
+                content
+            };
+            let style = if selected {
+                FontStyle::Bold
+            } else {
+                FontStyle::Regular
+            };
+            let shown = self.fit_ui_text(&item.text, style, text_width);
+            self.push_ui_text(
                 scene,
                 TextRun {
                     text: &shown,
                     x: row_rect.x as f32 + inner,
                     baseline,
-                    color: foreground,
+                    color: ensure_contrast(foreground, row_fill, foreground),
                     max_width: text_width,
                 },
+                style,
                 overflow,
             );
-            self.push_text(
-                scene,
-                TextRun {
-                    text: &detail,
-                    x: row_rect.x as f32 + row_rect.width as f32 - inner - detail_width,
-                    baseline,
-                    color: if selected { foreground } else { dim },
-                    max_width: detail_width + 1.0,
-                },
-                overflow,
-            );
+            if show_detail {
+                self.push_shaped(
+                    scene,
+                    &detail,
+                    UI_FACE_BASE + face as u16,
+                    &TextRun {
+                        text: "",
+                        x: row_rect.x as f32 + row_rect.width as f32 - inner - detail.advance,
+                        baseline,
+                        color: ensure_contrast(label, row_fill, foreground),
+                        max_width: detail.advance,
+                    },
+                    overflow,
+                );
+            }
         }
     }
 
@@ -1337,12 +1431,6 @@ impl Ui {
         let mut out: String = text[..cut].to_owned();
         out.push('…');
         out
-    }
-
-    fn push_text(&mut self, scene: &mut Scene, run: TextRun<'_>, overflow: &mut bool) {
-        let face = self.fonts.style_face(FontStyle::Regular);
-        let shaped = self.shaper.shape(self.fonts.font(face), run.text);
-        self.push_shaped(scene, &shaped, face as u16, &run, overflow);
     }
 
     fn push_ui_text(
@@ -1663,18 +1751,6 @@ fn push_chevron(scene: &mut Scene, rect: Rect, up: bool, stroke: f32, color: Rgb
     push_line(scene, cx, tip, cx + half, base, stroke, color);
 }
 
-fn truncate(title: &str, max_chars: usize) -> String {
-    if max_chars == 0 {
-        return String::new();
-    }
-    if title.chars().count() <= max_chars {
-        return title.to_owned();
-    }
-    let mut text: String = title.chars().take(max_chars - 1).collect();
-    text.push('…');
-    text
-}
-
 /// Colors of a selected cell: the theme's selection pair replaces the default
 /// background, while explicitly colored text keeps its foreground when it
 /// stays readable on the selection fill.
@@ -1972,11 +2048,6 @@ fn push_line(scene: &mut Scene, x0: f32, y0: f32, x1: f32, y1: f32, stroke: f32,
             color,
         });
     }
-}
-
-fn push_cross(scene: &mut Scene, rect: Rect, stroke: f32, color: Rgb) {
-    let size = (rect.width as f32 * 0.33).round().max(4.0);
-    push_cross_of(scene, rect, size, stroke, color);
 }
 
 /// A `×` with a `size` px diagonal, `stroke` px thick, centred on `rect`.

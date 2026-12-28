@@ -8,9 +8,8 @@
 
 ## Now
 
-- G1–G6 готовы (шапка, тема Glass, отступы, курсор/выделение/поиск,
-  полоса прокрутки). Далее G7: поиск и подсказки. G10: обои и DPI
-  (G4–G6 при 100%).
+- G1–G7 готовы: шапка, тема, отступы, выделение, прокрутка, поиск и
+  подсказки. Далее G8: диалоги. G10: обои и DPI (G4–G7 при 100%).
 - M20 закрыт; tking 0.14.5 (`e82ea42`, ADR 0031), agent 0.11.2.
 - [Планы](plans/README.md); агент — `tking-agent/docs/plans`.
 - Не коммитить: `tking-agent/docs_alias/`, `tking/.tmp-agent/`, `tking/.omo/`.
@@ -42,7 +41,9 @@
   EOF без пересылки; `shutdown` → `reaper.drain()`.
   Shared glyph atlas: overflow rebuilds the frame or UVs go stale.
 - Scenes: base solids, base glyphs, overlays (`begin_overlay` for find
-  bar/scrollbar). `Search` lives on the UI thread; convert
+  bar/scrollbar/suggestions). `suggestion_popup_layout` keeps hints clear
+  of search and input; an invisible popup does not capture shell keys.
+  `Search` lives on the UI thread; convert
   `GhosttySelection` to viewport at once; `search_set` never under a render
   borrow. Clipboard callbacks run inside `vt_write`: reply once, no
   re-entry. OSC 8/URLs untrusted: cap length, allow `http`/`https`/`mailto`.

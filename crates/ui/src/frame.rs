@@ -67,10 +67,11 @@ pub struct SuggestionLayout {
 }
 
 pub(crate) const SUGGESTION_WIDTH: f32 = 420.0;
-pub(crate) const SUGGESTION_ROW: f32 = 24.0;
+pub(crate) const SUGGESTION_ROW: f32 = 28.0;
 pub(crate) const SUGGESTION_GAP: f32 = 4.0;
-pub(crate) const SUGGESTION_RADIUS: f32 = 6.0;
-pub(crate) const SUGGESTION_PAD: f32 = 4.0;
+pub(crate) const OVERLAY_RADIUS: f32 = 10.0;
+pub(crate) const OVERLAY_ITEM_RADIUS: f32 = 6.0;
+pub(crate) const OVERLAY_PAD: f32 = 6.0;
 
 /// Where the input row and cursor sit, in cells, plus the grid metrics.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -90,6 +91,16 @@ pub fn suggestion_layout(
     count: usize,
     scale: f32,
 ) -> SuggestionLayout {
+    suggestion_layout_avoiding(pane, anchor, count, scale, None)
+}
+
+pub(crate) fn suggestion_layout_avoiding(
+    pane: Rect,
+    anchor: SuggestionAnchor,
+    count: usize,
+    scale: f32,
+    find: Option<Rect>,
+) -> SuggestionLayout {
     let SuggestionAnchor {
         col,
         row,
@@ -97,38 +108,45 @@ pub fn suggestion_layout(
         cell_height,
         padding: (padding_x, padding_y),
     } = anchor;
-    let pad = scaled(SUGGESTION_PAD, scale);
+    let pad = scaled(OVERLAY_PAD, scale);
     let gap = scaled(SUGGESTION_GAP, scale);
     let row_height = scaled(SUGGESTION_ROW, scale).max(1);
-    let width = scaled(SUGGESTION_WIDTH, scale)
-        .min(pane.width.saturating_sub(2 * pad))
-        .max(1);
-    let height = (count as u32)
-        .saturating_mul(row_height)
-        .saturating_add(2 * pad);
+    let width = scaled(SUGGESTION_WIDTH, scale).min(pane.width.saturating_sub(2 * pad));
     let anchor_x = pane
         .x
         .saturating_add(padding_x)
         .saturating_add(col as u32 * cell_width);
+    let x = anchor_x.min(pane.x + pane.width - width);
+    let bottom = pane.y + pane.height;
+    let top = find
+        .filter(|bar| bar.width > 0 && bar.height > 0 && bar.x < x + width && x < bar.x + bar.width)
+        .map_or(pane.y, |bar| {
+            (bar.y + bar.height + gap).clamp(pane.y, bottom)
+        });
     let input_top = pane
         .y
         .saturating_add(padding_y)
-        .saturating_add(row * cell_height);
-    let input_bottom = input_top.saturating_add(cell_height);
-    let mut y = if input_top >= pane.y.saturating_add(height).saturating_add(gap) {
-        input_top.saturating_sub(gap + height)
+        .saturating_add(row * cell_height)
+        .min(bottom);
+    let above_end = input_top.saturating_sub(gap).max(top);
+    let below_start = input_top
+        .saturating_add(cell_height + gap)
+        .clamp(top, bottom);
+    let rows_above = above_end.saturating_sub(top + 2 * pad) / row_height;
+    let rows_below = bottom.saturating_sub(below_start + 2 * pad) / row_height;
+    let count = u32::try_from(count).unwrap_or(u32::MAX);
+    let above = rows_above >= count || rows_above >= rows_below;
+    let rows = if above { rows_above } else { rows_below }.min(count);
+    let height = if rows > 0 {
+        rows * row_height + 2 * pad
     } else {
-        input_bottom.saturating_add(gap)
+        0
     };
-    if y.saturating_add(height) > pane.y.saturating_add(pane.height) {
-        y = pane.y.saturating_add(pane.height).saturating_sub(height);
-    }
-    y = y.max(pane.y);
-    let mut x = anchor_x;
-    if x.saturating_add(width) > pane.x.saturating_add(pane.width) {
-        x = pane.x.saturating_add(pane.width).saturating_sub(width);
-    }
-    x = x.max(pane.x);
+    let y = if above {
+        above_end - height
+    } else {
+        below_start
+    };
     SuggestionLayout {
         rect: Rect {
             x,
@@ -218,10 +236,9 @@ pub(crate) const TAB_TEXT_HOVER: f32 = 0.88;
 pub(crate) const TAB_TEXT_UNFOCUSED: f32 = 0.45;
 pub(crate) const NEW_TAB_RADIUS: f32 = 8.0;
 pub(crate) const FIND_BAR_WIDTH: f32 = 360.0;
-pub(crate) const FIND_BAR_HEIGHT: f32 = 30.0;
+pub(crate) const FIND_BAR_HEIGHT: f32 = 40.0;
 pub(crate) const FIND_BAR_INSET: f32 = 8.0;
-pub(crate) const FIND_BAR_RADIUS: f32 = 6.0;
-pub(crate) const FIND_BUTTON: f32 = 22.0;
+pub(crate) const FIND_BUTTON: f32 = 26.0;
 pub(crate) const FIND_COUNTER_WIDTH: f32 = 56.0;
 pub(crate) const SCROLLBAR_WIDTH: f32 = 6.0;
 pub(crate) const SCROLLBAR_INSET: f32 = 2.0;
@@ -349,20 +366,19 @@ pub enum FindBarHit {
 pub fn find_bar_layout(pane: Rect, scale: f32) -> FindBarLayout {
     let inset = scaled(FIND_BAR_INSET, scale);
     let margin = scaled(16.0, scale);
-    let height = scaled(FIND_BAR_HEIGHT, scale);
-    let width = scaled(FIND_BAR_WIDTH, scale)
-        .min(pane.width.saturating_sub(margin))
-        .max(1);
+    let height = scaled(FIND_BAR_HEIGHT, scale).min(pane.height.saturating_sub(inset));
+    let width = scaled(FIND_BAR_WIDTH, scale).min(pane.width.saturating_sub(margin));
     let rect = Rect {
         x: pane.x + pane.width.saturating_sub(inset + width),
         y: pane.y + inset,
         width,
         height,
     };
+    let pad = scaled(OVERLAY_PAD, scale).min(width / 2);
+    let gap = scaled(3.0, scale).min(width.saturating_sub(2 * pad) / 8);
     let button = scaled(FIND_BUTTON, scale)
         .min(height.saturating_sub(scaled(8.0, scale)))
-        .max(1);
-    let pad = scaled(6.0, scale);
+        .min(width.saturating_sub(2 * pad + 2 * gap) / 3);
     let button_y = rect.y + height.saturating_sub(button) / 2;
     let close = Rect {
         x: rect.x + rect.width.saturating_sub(pad + button),
@@ -371,29 +387,30 @@ pub fn find_bar_layout(pane: Rect, scale: f32) -> FindBarLayout {
         height: button,
     };
     let prev = Rect {
-        x: close.x.saturating_sub(button),
+        x: close.x - button - gap,
         y: button_y,
         width: button,
         height: button,
     };
     let next = Rect {
-        x: prev.x.saturating_sub(button),
+        x: prev.x - button - gap,
         y: button_y,
         width: button,
         height: button,
     };
-    let counter = Rect {
-        x: next.x.saturating_sub(scaled(FIND_COUNTER_WIDTH, scale)),
-        y: rect.y,
-        width: scaled(FIND_COUNTER_WIDTH, scale),
-        height,
-    };
     let text_x = rect.x + pad;
+    let counter_width = scaled(FIND_COUNTER_WIDTH, scale).min(next.x.saturating_sub(text_x) / 2);
+    let counter = Rect {
+        x: next.x - counter_width,
+        y: button_y,
+        width: counter_width,
+        height: button,
+    };
     let text = Rect {
         x: text_x,
-        y: rect.y,
-        width: counter.x.saturating_sub(text_x + pad),
-        height,
+        y: button_y,
+        width: counter.x.saturating_sub(text_x),
+        height: button,
     };
     FindBarLayout {
         rect,
