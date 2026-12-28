@@ -1,6 +1,6 @@
 # State
 
-> 2026-12-27. Evidence: `docs/history.md`. Budget: 10 KB.
+> 2026-12-28. Evidence: `docs/history.md`. Budget: 10 KB.
 
 ## Goal
 
@@ -8,9 +8,9 @@
 
 ## Now
 
-- G1–G5 готовы (шапка, тема Glass, отступы, курсор/выделение/поиск).
-  Далее G6: полоса прокрутки. G10: обои и DPI; `PrintWindow` показывает
-  только окно, G4–G5 проверяли при 100%.
+- G1–G6 готовы (шапка, тема Glass, отступы, курсор/выделение/поиск,
+  полоса прокрутки). Далее G7: поиск и подсказки. G10: обои и DPI
+  (G4–G6 при 100%).
 - M20 закрыт; tking 0.14.5 (`e82ea42`, ADR 0031), agent 0.11.2.
 - [Планы](plans/README.md); агент — `tking-agent/docs/plans`.
 - Не коммитить: `tking-agent/docs_alias/`, `tking/.tmp-agent/`, `tking/.omo/`.
@@ -21,17 +21,17 @@
 
 - Frameless: 5 px resize band, drag, double-click maximize; DWM shadow:
   `DwmExtendFrameIntoClientArea` (1 px). ADR 0031: no GDI redirection bitmap
-  (stale resize rectangle); system backdrop only, no `DwmEnableBlurBehindWindow`.
+  (stale resize rect); system backdrop only, no `DwmEnableBlurBehindWindow`.
   `drag_window()` emits fake `CursorMoved(0,0)` → `ignore_origin_cursor`,
   or next click starts `NorthWest` resize. Quick window: `Window::set_visible`,
-  not `ShowWindow` (winit caches `VISIBLE`). Only a clean exit saves state
-  (tests use `WM_CLOSE`). Build the window with `-p tking-app`.
+  not `ShowWindow` (winit caches `VISIBLE`). Clean exit only saves state
+  (`WM_CLOSE`); build with `-p tking-app`.
 
 ### Panes, rendering, search
 
 - Floating pane (ADR 0024): `SplitTree::rects` gives the sibling the whole
   area, the floating pane its split side, sorted last; `PaneView.overlay`
-  fills it opaquely.
+  fills it.
 - ConPTY keeps its own buffer: `spawn_surface` sets
   `Session::set_resize_pull_scrollback(false)` (growing appends blank rows).
 - `HashMap<PaneId, Surface>`: frames from `iter_mut()` filtered by visible
@@ -40,25 +40,23 @@
   `(exited)`. Закрытие не ждёт процессы: `Reaper` (`pty.kill()`+`drop`,
   `agent.kill()`+`wait()`); `Surface.closed` → `pump_output` дренирует до
   EOF без пересылки; `shutdown` → `reaper.drain()`.
-  Glyph atlas is shared: overflow clears and rebuilds the frame or UVs go
-  stale.
-- Scenes paint base solids, base glyphs, then overlays (`begin_overlay` for
-  find bar/scrollbar). `Search` lives on the UI thread; convert
+  Shared glyph atlas: overflow rebuilds the frame or UVs go stale.
+- Scenes: base solids, base glyphs, overlays (`begin_overlay` for find
+  bar/scrollbar). `Search` lives on the UI thread; convert
   `GhosttySelection` to viewport at once; `search_set` never under a render
   borrow. Clipboard callbacks run inside `vt_write`: reply once, no
   re-entry. OSC 8/URLs untrusted: cap length, allow `http`/`https`/`mailto`.
-- Highlight text: ANSI color kept only at contrast ≥ 4.5:1, else fallback
-  selection fg/white/black; search 1 soft cursor tint, 2 selection + cursor
-  box; `cursor-text` colors glyph under block cursor; stroke 2 logical px.
+- Highlight: ANSI kept at contrast ≥ 4.5:1 else selection fg/white/black;
+  search 1 soft cursor tint, 2 selection + cursor box; `cursor-text` for
+  block cursor glyph; stroke 2 logical px.
 
 ### Input and vt
 
 - `KeyInput.unshifted` = `key_without_modifiers()`; без него Kitty
   encoder drops a modified key with no text (Ctrl+D). Shift, съеденный
-  раскладкой ради текста (`,` на RU Slash, `А`, `!`), идёт в
-  `KeyInput.consumed_mods` (`app/src/input.rs::consumed_mods`) →
-  `ghostty_key_event_set_consumed_mods`, иначе Ghostty шлёт `CSI u`
-  вместо utf8. Numpad Enter — `KeyCode::Enter`
+  раскладкой ради текста (`,` RU Slash, `А`, `!`) → `KeyInput.consumed_mods`
+  (`input.rs::consumed_mods`) → `ghostty_key_event_set_consumed_mods`,
+  иначе `CSI u` вместо utf8. Numpad Enter — `KeyCode::Enter`
   (`input::numpad_code`) → `\x1b[57414u`; plain Enter — `\r`. Empty cells
   have no text (style runs break). `ghostty_tracked_grid_ref_snapshot` takes
   no terminal; a drag anchor must be tracked. Выделение: библиотека
@@ -122,6 +120,9 @@
   буфера: 512 → ~0.3 s батчи; SSE — UTF-8 per line.
 - Scrollbar: `ui::frame::scrollbar_visible` — для отрисовки и мыши;
   скрытая полоса не берёт мышь, `apply_layout`/`cursor_moved` очищают drag.
+  Покой — только ползунок (24%/40%); наведение — дорожка 8% и ползунок
+  68%; `State::scrollbar_hover` обновляют `cursor_moved`, `apply_layout`,
+  press/release.
 - Extension env: drop hidden `=C:` keys in `merge_env`.
 - Agent persistent shell: `cmd /Q /D /V:ON /K "chcp 866>nul"` +
   `CREATE_NO_WINDOW`; CP866 in, UTF-8 else CP866 out; `shell_input` →

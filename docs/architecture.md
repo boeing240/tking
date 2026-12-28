@@ -244,8 +244,10 @@ The shell screen becomes visible again when the agent leaves
   keep `crates/core` OS-free.
 - The scrollbar is a pure layout in `crates/ui/src/frame.rs`
   (`scrollbar_layout`, `ScrollbarLayout::hit` with `Thumb` and
-  `Track(fraction)`), drawn in the overlay layer; the app turns drags into
-  `Session::scroll_to(row)` (a `vt-sys` wrapper over
+  `Track(fraction)`), drawn in the overlay layer as a rounded translucent
+  thumb with no track at rest; hovering the bar adds a faint track and
+  brightens the thumb (`PaneView.scrollbar_hover`, `State::scrollbar_hover`).
+  The app turns drags into `Session::scroll_to(row)` (a `vt-sys` wrapper over
   `ghostty_terminal_scroll_viewport`).
 - The window is `with_transparent(true)` and
   `with_no_redirection_bitmap(true)` (ADR 0031: no GDI surface, so an

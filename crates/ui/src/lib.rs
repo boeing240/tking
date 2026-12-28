@@ -44,6 +44,12 @@ const CURSOR_STROKE: f32 = 2.0;
 const MIN_HIGHLIGHT_CONTRAST: f32 = 4.5;
 /// How far a search match moves from the background toward the cursor color.
 const SEARCH_MATCH_MIX: f32 = 0.24;
+/// Scrollbar thumb blend over the background: at rest, focused and hovered.
+const SCROLLBAR_THUMB_BLEND: f32 = 0.24;
+const SCROLLBAR_THUMB_FOCUSED_BLEND: f32 = 0.40;
+const SCROLLBAR_THUMB_HOVER_BLEND: f32 = 0.68;
+/// The faint track shown only while the pointer is over the scrollbar.
+const SCROLLBAR_TRACK_HOVER_BLEND: f32 = 0.08;
 
 /// Face index offset of the interface font stack in the shared glyph atlas.
 /// `FontStack` loads at most 36 faces (8 families, four styles each), well
@@ -517,6 +523,7 @@ impl Ui {
                 session,
                 focused: true,
                 scrollbar: false,
+                scrollbar_hover: false,
                 overlay: false,
             }],
             header: None,
@@ -559,14 +566,14 @@ impl Ui {
                 if scrollbar_visible(pane.scrollbar, has_overlay)
                     && let Ok(bar) = pane.session.scrollbar()
                 {
-                    scrollbars.push((pane.rect, bar, pane.focused));
+                    scrollbars.push((pane.rect, bar, pane.focused, pane.scrollbar_hover));
                 }
                 self.fill_pane(&mut scene, pane, &mut overflow)?;
             }
             if !scrollbars.is_empty() {
                 scene.begin_overlay();
-                for (rect, bar, focused) in scrollbars {
-                    self.fill_scrollbar(&mut scene, rect, bar, focused);
+                for (rect, bar, focused, hovered) in scrollbars {
+                    self.fill_scrollbar(&mut scene, rect, bar, focused, hovered);
                 }
             }
             if let Some(find) = &frame.find {
@@ -903,27 +910,39 @@ impl Ui {
         });
     }
 
-    /// Draw the find bar over the grid, after every pane so it stays on top.
-    fn fill_scrollbar(&self, scene: &mut Scene, pane: Rect, bar: Scrollbar, focused: bool) {
+    /// Draw the scrollbar overlay: a rounded thumb without a track at rest,
+    /// with a faint track and a brighter thumb while hovered.
+    fn fill_scrollbar(
+        &self,
+        scene: &mut Scene,
+        pane: Rect,
+        bar: Scrollbar,
+        focused: bool,
+        hovered: bool,
+    ) {
         let Some(layout) =
             frame::scrollbar_layout(pane, bar.total, bar.offset, bar.len, self.scale)
         else {
             return;
         };
-        let track = blend(self.background, self.foreground, 0.08);
-        let thumb = blend(
-            self.background,
-            self.foreground,
-            if focused { 0.38 } else { 0.22 },
-        );
-        scene.solids.push(SolidQuad {
-            x: layout.track.x as f32,
-            y: layout.track.y as f32,
-            width: layout.track.width as f32,
-            height: layout.track.height as f32,
-            color: track,
-        });
-        push_rounded(scene, layout.thumb, layout.thumb.width / 2, thumb);
+        let radius = layout.thumb.width / 2;
+        if hovered {
+            let track = blend(
+                self.background,
+                self.foreground,
+                SCROLLBAR_TRACK_HOVER_BLEND,
+            );
+            push_rounded(scene, layout.track, radius, track);
+        }
+        let amount = if hovered {
+            SCROLLBAR_THUMB_HOVER_BLEND
+        } else if focused {
+            SCROLLBAR_THUMB_FOCUSED_BLEND
+        } else {
+            SCROLLBAR_THUMB_BLEND
+        };
+        let thumb = blend(self.background, self.foreground, amount);
+        push_rounded(scene, layout.thumb, radius, thumb);
     }
 
     fn fill_find(&mut self, scene: &mut Scene, find: &FindBar<'_>, overflow: &mut bool) {

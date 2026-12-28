@@ -448,6 +448,7 @@ fn panes_draw_inside_their_own_rectangles() {
                 session: &mut left,
                 focused: true,
                 scrollbar: false,
+                scrollbar_hover: false,
                 overlay: false,
             },
             PaneView {
@@ -461,6 +462,7 @@ fn panes_draw_inside_their_own_rectangles() {
                 session: &mut right,
                 focused: false,
                 scrollbar: false,
+                scrollbar_hover: false,
                 overlay: false,
             },
         ],
@@ -518,6 +520,7 @@ fn an_overlay_pane_covers_its_sibling_in_the_overlay_layer() {
                 session: &mut base,
                 focused: false,
                 scrollbar: false,
+                scrollbar_hover: false,
                 overlay: false,
             },
             PaneView {
@@ -531,6 +534,7 @@ fn an_overlay_pane_covers_its_sibling_in_the_overlay_layer() {
                 session: &mut overlay,
                 focused: true,
                 scrollbar: false,
+                scrollbar_hover: false,
                 overlay: true,
             },
         ],
@@ -601,6 +605,7 @@ fn the_header_draws_each_title_inside_its_tab() {
             session: &mut session,
             focused: true,
             scrollbar: false,
+            scrollbar_hover: false,
             overlay: false,
         }],
         header: Some(Header {
@@ -820,6 +825,7 @@ fn the_find_bar_draws_only_inside_its_rect() {
             session: &mut session,
             focused: true,
             scrollbar: false,
+            scrollbar_hover: false,
             overlay: false,
         }],
         header: None,
@@ -837,6 +843,7 @@ fn the_find_bar_draws_only_inside_its_rect() {
             session: &mut session,
             focused: true,
             scrollbar: false,
+            scrollbar_hover: false,
             overlay: false,
         }],
         header: None,
@@ -893,6 +900,7 @@ fn the_find_bar_paints_in_the_overlay_layer() {
             session: &mut session,
             focused: true,
             scrollbar: false,
+            scrollbar_hover: false,
             overlay: false,
         }],
         header: None,
@@ -910,6 +918,7 @@ fn the_find_bar_paints_in_the_overlay_layer() {
             session: &mut session,
             focused: true,
             scrollbar: false,
+            scrollbar_hover: false,
             overlay: false,
         }],
         header: None,
@@ -989,6 +998,7 @@ fn search_matches_get_a_soft_highlight_distinct_from_selection() {
             session: &mut session,
             focused: true,
             scrollbar: false,
+            scrollbar_hover: false,
             overlay: false,
         }],
         header: None,
@@ -1035,6 +1045,7 @@ fn the_selected_match_gets_an_outline() {
             session: &mut session,
             focused: true,
             scrollbar: false,
+            scrollbar_hover: false,
             overlay: false,
         }],
         header: None,
@@ -1131,37 +1142,46 @@ fn a_scrollbar_draws_only_when_enabled_and_no_pane_floats() {
         width: 400,
         height: 200,
     };
-    let build = |ui: &mut Ui, session: &mut Session, scrollbar: bool, overlay: bool| {
-        let mut frame = Frame {
-            width: 400,
-            height: 200,
-            panes: vec![PaneView {
-                id: PaneId(1),
-                rect,
-                session,
-                focused: true,
-                scrollbar,
-                overlay,
-            }],
-            header: None,
-            find: None,
-            suggestions: None,
+    let build =
+        |ui: &mut Ui, session: &mut Session, scrollbar: bool, hover: bool, overlay: bool| {
+            let mut frame = Frame {
+                width: 400,
+                height: 200,
+                panes: vec![PaneView {
+                    id: PaneId(1),
+                    rect,
+                    session,
+                    focused: true,
+                    scrollbar,
+                    scrollbar_hover: hover,
+                    overlay,
+                }],
+                header: None,
+                find: None,
+                suggestions: None,
+            };
+            ui.build_frame(&mut frame).expect("scene")
         };
-        ui.build_frame(&mut frame).expect("scene")
-    };
 
-    let drawn = build(&mut ui, &mut session, true, false);
+    let drawn = build(&mut ui, &mut session, true, false, false);
     let (solids, _) = drawn.overlay.expect("the scrollbar uses the overlay layer");
     assert!(
         drawn.solids.len() > solids,
-        "the scrollbar track and thumb draw"
+        "the scrollbar thumb draws without a track"
+    );
+    let hovered = build(&mut ui, &mut session, true, true, false);
+    assert_ne!(
+        hovered.solids, drawn.solids,
+        "hover highlights the scrollbar"
     );
     assert!(
-        build(&mut ui, &mut session, false, false).overlay.is_none(),
+        build(&mut ui, &mut session, false, false, false)
+            .overlay
+            .is_none(),
         "scrollbar = false draws no bar"
     );
-    let floating_with = build(&mut ui, &mut session, true, true);
-    let floating_without = build(&mut ui, &mut session, false, true);
+    let floating_with = build(&mut ui, &mut session, true, false, true);
+    let floating_without = build(&mut ui, &mut session, false, false, true);
     assert_eq!(
         floating_with.solids, floating_without.solids,
         "a floating pane hides every scrollbar"

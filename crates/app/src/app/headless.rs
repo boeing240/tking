@@ -190,6 +190,7 @@ fn state(
         pane_rects: Vec::new(),
         header_layout,
         header_hover: None,
+        scrollbar_hover: None,
         cursor_icon: CursorIcon::Default,
         header_click: None,
         ignore_origin_cursor: false,

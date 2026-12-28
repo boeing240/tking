@@ -13,6 +13,8 @@ pub struct PaneView<'a> {
     pub focused: bool,
     /// Draw the scrollbar overlay when the pane has scrollback.
     pub scrollbar: bool,
+    /// The pointer is over this pane's scrollbar; highlights the thumb.
+    pub scrollbar_hover: bool,
     /// Paint the pane in the overlay layer over its sibling, filling its
     /// area with the default background first. The panes before it keep
     /// their own rects and never see a resize.

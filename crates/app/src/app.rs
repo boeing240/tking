@@ -770,6 +770,8 @@ struct State {
     header_layout: HeaderLayout,
     /// What the pointer is over in the header.
     header_hover: Option<HeaderHit>,
+    /// The pane whose scrollbar the pointer is over.
+    scrollbar_hover: Option<PaneId>,
     /// The pointer shape the window currently shows.
     cursor_icon: CursorIcon,
     /// The last press in empty header space, for double-click maximize.
@@ -1044,6 +1046,7 @@ impl State {
             pane_rects: Vec::new(),
             header_layout,
             header_hover: None,
+            scrollbar_hover: None,
             cursor_icon: CursorIcon::Default,
             header_click: None,
             ignore_origin_cursor: false,
@@ -3774,6 +3777,7 @@ impl State {
             self.scroll_drag = None;
         }
         self.header_hover = self.header_hit(self.cursor);
+        self.scrollbar_hover = self.scrollbar_hit(self.cursor).map(|(pane, _, _)| pane);
         self.update_cursor();
 
         let rects = self.pane_rects.clone();
@@ -4056,9 +4060,12 @@ impl State {
         };
         let hover_changed = hover != self.header_hover;
         self.header_hover = hover;
+        let bar_hover = self.scrollbar_hit(position).map(|(pane, _, _)| pane);
+        let bar_changed = bar_hover != self.scrollbar_hover;
+        self.scrollbar_hover = bar_hover;
         self.update_link_hover();
         self.update_cursor();
-        if hover_changed {
+        if hover_changed || bar_changed {
             self.refresh();
         }
         if !self.dragging {
@@ -4127,6 +4134,7 @@ impl State {
                     return;
                 }
                 if let Some((bar_pane, layout, hit)) = self.scrollbar_hit(self.cursor) {
+                    self.scrollbar_hover = Some(bar_pane);
                     if self.workspace.focus_pane(bar_pane) {
                         self.update_title();
                         self.sync_taskbar();
@@ -4192,6 +4200,7 @@ impl State {
             }
             ElementState::Released => {
                 self.scroll_drag = None;
+                self.scrollbar_hover = self.scrollbar_hit(self.cursor).map(|(pane, _, _)| pane);
                 let plain_click = self.dragging && !self.drag_moved;
                 self.dragging = false;
                 if let Some(pane) = self.press_pane.take()
@@ -4515,6 +4524,7 @@ impl State {
                         session: &mut surface.session,
                         focused: *pane == focused,
                         scrollbar: self.config.scrollbar,
+                        scrollbar_hover: self.scrollbar_hover == Some(*pane),
                         overlay: self.workspace.is_floating(*pane),
                     });
                 }
