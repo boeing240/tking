@@ -4442,3 +4442,42 @@ padding-y 4. Ревью кода — APPROVE, замечание о тесте �
 
 Не меняли: шрифт и padding терминала (решение G4 и `5f10134`),
 прозрачность окна, рамку и радиус окна, картинки README `assets/glass-*.png`.
+
+### M21 — релиз 0.15.1, 2027-01-01
+
+Хотфикс шапки `458fd65` выпущен как 0.15.1: `Cargo.toml` и девять
+пакетов в `Cargo.lock` — 0.15.1, в README раздел «What's new in 0.15.1»,
+снимки `assets/glass-tabs.png` (1040×360) и `assets/glass-split.png`
+(1280×320) пересняты с release-сборки через config-команду с приглашением
+и цветной строкой команды (как в 0.15.0); в `glass-tabs` строка git log
+больше не переносится.
+
+Проверки на `458fd65`: `cargo fmt --all --check` — 0; `cargo clippy
+--workspace --all-targets -- -D warnings` — 0; `cargo clippy -p tking-app
+--all-targets --features vm-tests -- -D warnings` — 0; `cargo test
+--workspace` — 28 бинарников, 0 failed (`.omo/rel/checks.log`);
+`cargo test -p tking-app --features vm-tests --test vm` — 4 passed,
+2.72 с; `cargo test -p tking-app --lib -- --ignored agent_tests::` —
+1 passed, 2.46 с (QA-профиль `%TEMP%\tking-agent-qa\appdata`, agent
+0.11.2, `TKING_AGENT_DEBUG`, `TKING_AGENT_KEY_OPENAI=qa-dummy-key`).
+CI на `458fd65` — success (run 53160094809), на `cfa0204` — success
+(run 53161289985).
+
+Пакет с `cfa0204`: `cargo xtask package`/`setup`/`checksums`. ZIP —
+9 записей, README и оба снимка совпали с репозиторием по sha256,
+`tking.exe --version` — `tking 0.15.1`, `tking-gui.exe` в чистом
+профиле открыл окно 852×540 и закрылся с кодом 0. Установщик
+`dist/tking-setup-0.15.1.exe --silent --dir=%TEMP%\tking-setup-check
+--no-shortcut`: файлы и `assets/` на месте, `tking.exe --version` —
+0.15.1, запись Uninstall с `DisplayVersion 0.15.1`, PATH 495 → 547;
+удаление вернуло PATH (495) и удалило каталог, запись Uninstall
+восстановлена из бэкапа (у пользователя установлен 0.15.0 в
+`%LOCALAPPDATA%\Programs\tking`).
+
+Выпуск (ADR 0030): пуш тега `v0.15.1` → run 53161296406 собрал черновик
+`v0.15.1` (ассеты: ZIP 3086248 Б, установщик 7578112 Б, SHA256SUMS
+194 Б); ассеты скачаны, SHA256SUMS совпал, ZIP черновика — 0.15.1 с тем
+же README и снимками. `workflow_dispatch publish=true` (run 53161824784)
+опубликовал черновик без пересборки. Релиз
+https://github.com/boeing240/tking/releases/tag/v0.15.1, тег `v0.15.1`
+→ `cfa0204`.
