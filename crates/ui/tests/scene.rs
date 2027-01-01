@@ -734,10 +734,24 @@ fn many_tabs_shrink_to_fit_before_the_controls() {
         last.x + last.width < layout.minimize.x,
         "20 tabs still end left of the controls"
     );
-    assert_eq!(
-        layout.closes[19].width, 0,
-        "narrow tabs keep no close button"
-    );
+    for (width, count, scale) in [(800, 20, 1.0), (420, 5, 1.0), (840, 10, 2.0)] {
+        let layout = tking_ui::header_layout(width, (52.0 * scale) as u32, count, scale);
+        for (index, (tab, close)) in layout.tabs.iter().zip(&layout.closes).enumerate() {
+            assert!(close.width > 0 && close.x >= tab.x);
+            assert!(close.x + close.width <= tab.x + tab.width);
+            assert_eq!(
+                layout.hit(
+                    f64::from(close.x + close.width / 2),
+                    f64::from(close.y + close.height / 2)
+                ),
+                Some(HeaderHit::CloseTab(index))
+            );
+            assert_eq!(
+                layout.hit(f64::from(tab.x + tab.width / 2), f64::from(tab.y + 2)),
+                Some(HeaderHit::Tab(index))
+            );
+        }
+    }
 }
 
 #[test]

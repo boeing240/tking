@@ -293,7 +293,8 @@ pub fn header_layout(width: u32, height: u32, count: usize, scale: f32) -> Heade
     // rather than pushing the new-tab button into the window controls.
     let tab_area = available.saturating_sub(new_tab_size);
     let slot = (tab_area as usize / count.max(1)) as u32;
-    let gap = scaled(TAB_GAP, scale).min(slot / 2);
+    let close_size = scaled(CLOSE_SIZE, scale);
+    let gap = scaled(TAB_GAP, scale).min(slot.saturating_sub(close_size));
     let tab_width = (slot - gap).min(scaled(TAB_MAX_WIDTH, scale));
 
     let tabs: Vec<Rect> = (0..count)
@@ -305,13 +306,14 @@ pub fn header_layout(width: u32, height: u32, count: usize, scale: f32) -> Heade
         })
         .collect();
 
-    let close_size = scaled(CLOSE_SIZE, scale);
     let close_inset = scaled(CLOSE_INSET, scale);
+    let min_close = scaled(TAB_CROSS_SIZE, scale) + 2 * scaled(GLYPH_STROKE, scale);
     let closes = tabs
         .iter()
         .map(|tab| {
-            // A tab narrower than the text plus the button keeps no button.
-            if tab.width < close_size * 3 {
+            // Give up the title and inset before giving up the cross itself.
+            let size = close_size.min(tab.width).min(tab.height);
+            if size < min_close {
                 return Rect {
                     x: tab.x + tab.width,
                     y: tab.y,
@@ -320,12 +322,12 @@ pub fn header_layout(width: u32, height: u32, count: usize, scale: f32) -> Heade
                 };
             }
             Rect {
-                x: tab.x + tab.width - close_inset - close_size,
+                x: tab.x + tab.width - size - close_inset.min((tab.width - size) / 2),
                 // Centred on the header row, so the tab crosses line up with
                 // the new-tab button and the window controls.
-                y: (height.saturating_sub(close_size)) / 2,
-                width: close_size,
-                height: close_size,
+                y: (height - size) / 2,
+                width: size,
+                height: size,
             }
         })
         .collect();

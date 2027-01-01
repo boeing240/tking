@@ -20,10 +20,9 @@ pub use frame::{
 pub use scene::{BackgroundQuad, GlyphQuad, ImageQuad, Scene, SolidQuad};
 
 use frame::{
-    CAPTION_GLYPH, CLOSE_INSET, CLOSE_SIZE, GLYPH_STROKE, NEW_TAB_RADIUS, PLUS_SIZE,
-    TAB_ACTIVE_BLEND, TAB_ACTIVE_HOVER_BLEND, TAB_CROSS_SIZE, TAB_HOVER_BLEND, TAB_RADIUS,
-    TAB_TEXT_DIM, TAB_TEXT_HOVER, TAB_TEXT_INSET, TAB_TEXT_UNFOCUSED, UI_FAMILY, UI_FONT_SIZE,
-    scaled,
+    CAPTION_GLYPH, GLYPH_STROKE, NEW_TAB_RADIUS, PLUS_SIZE, TAB_ACTIVE_BLEND,
+    TAB_ACTIVE_HOVER_BLEND, TAB_CROSS_SIZE, TAB_HOVER_BLEND, TAB_RADIUS, TAB_TEXT_DIM,
+    TAB_TEXT_HOVER, TAB_TEXT_INSET, TAB_TEXT_UNFOCUSED, UI_FAMILY, UI_FONT_SIZE, scaled,
 };
 
 use tking_core::{FontFeature, PaneId, PromptMarkKind, Rect, Session};
@@ -1282,7 +1281,6 @@ impl Ui {
         let stroke = (GLYPH_STROKE * self.scale).round().max(1.0);
         let radius = scaled(TAB_RADIUS, self.scale);
         let preferred_inset = scaled(TAB_TEXT_INSET, self.scale);
-        let close_space = scaled(CLOSE_INSET, self.scale) + scaled(CLOSE_SIZE, self.scale);
         let ui_metrics = self.ui_fonts.cell_metrics();
         let cross_size = (TAB_CROSS_SIZE * self.scale).round().max(4.0);
         let motion = header.motion;
@@ -1314,11 +1312,15 @@ impl Ui {
             }
 
             let close = layout.closes[index];
-            // Keep room for an ellipsis even when a crowded tab loses its close button.
-            let text_inset =
-                preferred_inset.min(rect.width.saturating_sub(ui_metrics.cell_width) / 2);
-            let right = if close.width > 0 {
-                close_space
+            let visible = active_w.max(tab_hover);
+            let show_close = close.width > 0 && visible > 0.01;
+            // A proportional inset leaves room for the ellipsis even when it
+            // is wider than the UI font's nominal cell.
+            let text_inset = preferred_inset.min(rect.width / 8);
+            // Keep wide titles stable on hover. Crowded inactive tabs can use
+            // the button's space until the cross actually appears.
+            let right = if close.width > 0 && (show_close || rect.width >= close.width * 3) {
+                rect.x + rect.width - close.x
             } else {
                 text_inset
             };
@@ -1352,8 +1354,7 @@ impl Ui {
                 overflow,
             );
 
-            let visible = active_w.max(tab_hover);
-            if close.width > 0 && visible > 0.01 {
+            if show_close {
                 let base = blend(dim, bright, active_w);
                 let color = blend(base, foreground, close_hover);
                 let color = blend(background, color, visible);
