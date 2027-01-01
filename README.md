@@ -93,7 +93,8 @@ update-url = https://api.github.com/repos/boeing240/tking/releases/latest
 ## Appearance
 
 The config file also sets the look; the default is Tking Glass, with
-Cascadia Mono at 16 px when installed, 26 px padding and a bar cursor:
+Cascadia Mono at 16 px when installed, 26 px horizontal and 4 px vertical
+padding, and a bar cursor:
 
 ```
 theme = tking-glass             # any name from `tking --list-themes`
@@ -106,7 +107,7 @@ font-feature = -calt           # liga/calt/clig are on; -tag turns one off
 kitty-image-protocol = detect  # detect, enabled or disabled
 font-size = 16
 window-padding-x = 26
-window-padding-y = 26
+window-padding-y = 4
 cursor-style = bar              # bar, block, underline, block_hollow
 cursor-blink = false
 ```

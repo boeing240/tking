@@ -406,8 +406,10 @@ impl Config {
     /// Horizontal and vertical padding in logical pixels.
     pub fn padding(&self) -> (u32, u32) {
         // Old configs could use either key to set both axes.
-        let x = self.padding_x.or(self.padding_y).unwrap_or(26);
-        (x, self.padding_y.unwrap_or(x))
+        (
+            self.padding_x.or(self.padding_y).unwrap_or(26),
+            self.padding_y.or(self.padding_x).unwrap_or(4),
+        )
     }
 
     /// Parse config text, collecting one error per unusable line.
@@ -2629,7 +2631,7 @@ keybind = ctrl+alt+a=extension:agent.chat
     #[test]
     fn to_text_round_trips_the_defaults() {
         let config = Config::default();
-        assert_eq!(config.padding(), (26, 26));
+        assert_eq!(config.padding(), (26, 4));
         let printed = config.to_text();
         let (again, errors) = Config::parse(&printed);
         assert!(errors.is_empty(), "{errors:?}\n{printed}");

@@ -9,10 +9,9 @@
 ## Now
 
 - G1–G9 готовы. [G10](history.md#g10--визуальная-приёмка-2027-01-01):
-  на `bf05ad6` проверены окна (100% DPI), композиция и CPU.
-  На `b707b6c` проверено окно при 125/150%, восстановлено 100%.
-  Осталось 200% (192 DPI) на другом дисплее/VM: здесь максимум
-  штатного списка 175%. Затем G11 (0.15.0).
+  100/125/150%, композиция и CPU проверены; 200% недоступно (макс. 175%).
+  После G10 отступы X/Y → 26/4, окно проверено при 100%.
+  G11 (0.15.0) на паузе; обновить снимки перед выпуском.
 - [Планы](plans/README.md); агент — `tking-agent/docs/plans`.
 - Не коммитить: `tking-agent/docs_alias/`, `tking/.tmp-agent/`, `tking/.omo/`.
 
@@ -69,7 +68,7 @@
   `ThemeOverrides`. `build.rs` builds the catalog from
   `crates/core/themes/*.conf`; `%APPDATA%\tking\themes` wins for named themes.
   Omitted theme keys use Dracula.
-  Один `window-padding-x/y` задаёт обе оси; два ключа работают независимо.
+  Один `window-padding-x/y` задаёт обе оси; два — независимо.
   `ConfigLoad.watched` (root + includes, read or not);
   `ConfigWatch.record` before error check keeps working config.
   `global:` keybind names only `toggle_quick_terminal`.

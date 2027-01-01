@@ -424,7 +424,7 @@ depth cap of 16) and returns the config, `ConfigError { file, line, message }`
 and the files it touched. `Config::to_text` prints the same syntax back and
 round-trips through `parse`.
 
-`window-padding-x` and `window-padding-y` default to 26 logical pixels.
+`window-padding-x` defaults to 26 logical pixels and `window-padding-y` to 4.
 An unset axis inherits the other axis when it is set, preserving older
 single-key configs. The UI scales these values, then uses them for pane
 minimums, grid origins, hit-testing and popup placement. If a pane is too
