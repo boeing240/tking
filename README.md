@@ -4,6 +4,20 @@ Cross-platform terminal emulator with a Rust frontend built on
 [`libghostty-vt`](https://ghostty.org/docs/vt) (the terminal core extracted from
 Ghostty). Windows first, with macOS and Linux planned.
 
+![Glass tabs with a colour Git history in PowerShell](assets/glass-tabs.png)
+
+## What's new in 0.15.0
+
+Glass brings the tabs and terminal onto one surface. The active tab has a
+rounded background. On narrow tabs the title shortens first to leave room
+for the close button. The search bar, command suggestions and dialogs use
+the current theme. Set `animations = false` to turn off the transitions.
+
+The default grid now starts 4 logical pixels below the header, with 26 on
+each side. Existing padding settings still take precedence.
+
+![Two PowerShell panes in the Workspace tab](assets/glass-split.png)
+
 ## Status
 
 M0–M19 are complete: a usable Windows terminal with an installer, an
@@ -18,9 +32,9 @@ single instance and a quick terminal — the command-suggestion popup, the
 optional `agent` extension in its own repository (tking-agent 0.2–0.11.2:
 instructions, memory, compaction, persistent shell, interactive TUI, plan
 mode, subagents, bridge API 2) and agent mode inside a shell pane
-(`ctrl+shift+a`, 0.14.0). Current release 0.14.5 drops the window
+(`ctrl+shift+a`, 0.14.0). Version 0.14.5 dropped the window
 redirection bitmap so an enlarged window keeps no grey rectangle of its old
-size, and moves background blur to the Windows 11 system backdrop; 0.14.4
+size, and moved background blur to the Windows 11 system backdrop; 0.14.4
 fixed header dragging, agent pane sizing and chat scrollback, and ships
 agent 0.11.2 in the catalog; 0.14.3 fixed live shell output in agent mode
 and window pane isolation. The Windows integration regression is closed
@@ -47,7 +61,8 @@ tking-setup.exe --uninstall     remove the installation
 ```
 
 A portable `tking-<version>-x86_64-pc-windows-gnu.zip` with `tking.exe`,
-`tking-gui.exe` and `ghostty-vt.dll` is published next to the installer;
+`tking-gui.exe`, `ghostty-vt.dll`, `README.md`, `assets/` and the
+libghostty-vt license is published next to the installer;
 unpack and run `tking-gui.exe`. `tking.exe` is the console CLI and launcher:
 `tking ...` commands run in the shell, and a bare `tking` starts
 `tking-gui.exe` detached.
@@ -157,7 +172,9 @@ running config and prints `file:line: message` to stderr. `command`,
 
 The window draws its own header instead of a Windows caption: the tabs, a `+`
 button for a new tab and the minimize/maximize/close controls share one row in
-the theme colors, and the active tab merges with the terminal below it. Drag
+the theme colors; the active tab has a rounded background that stands out from
+that surface, and its title shortens first on narrow tabs so the close button
+stays reachable. Drag
 the window by empty header space, double-click the header to maximize, and
 resize from the window edges; the pointer changes shape over tabs, the
 buttons and the edges. The close control asks before it kills a running
@@ -444,8 +461,9 @@ cargo xtask sign --strict dist/*.exe
 Signing needs `TKING_PFX` + `TKING_PFX_PASSWORD`, `TKING_CERT_SHA1` or
 `TKING_CERT_SUBJECT`; without a certificate the command reports that signing
 was skipped. `signtool.exe` is used when available, otherwise PowerShell's
-`Set-AuthenticodeSignature`. CI (`.github/workflows/release.yml`) builds and
-publishes the same artifacts on a `v*` tag.
+`Set-AuthenticodeSignature`. The release workflow builds a draft on a `v*`
+tag or a manual run. After verifying the draft ZIP, installer and checksums,
+run the same workflow with `publish=true` to publish without rebuilding.
 
 ## Licensing
 

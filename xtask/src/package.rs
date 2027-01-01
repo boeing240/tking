@@ -56,6 +56,12 @@ pub fn package(root: &Path, args: &[String]) -> Result<(), String> {
     }
     copy(&dll, &stage.join("ghostty-vt.dll"))?;
     copy(&root.join("README.md"), &stage.join("README.md"))?;
+    let assets = stage.join("assets");
+    fs::create_dir_all(&assets)
+        .map_err(|err| format!("cannot create {}: {err}", assets.display()))?;
+    for image in ["glass-tabs.png", "glass-split.png"] {
+        copy(&root.join("assets").join(image), &assets.join(image))?;
+    }
 
     let license = root.join("vendor").join("libghostty-vt-LICENSE.txt");
     if license.is_file() {
