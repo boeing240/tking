@@ -6,6 +6,14 @@ Ghostty). Windows first, with macOS and Linux planned.
 
 ![Glass tabs with a colour Git history in PowerShell](assets/glass-tabs.png)
 
+## What's new in 0.15.1
+
+The Glass header now matches its design: the tab title is 15 px with a wider
+left inset, the close cross is smaller and sits further from the tab edge,
+inactive titles are brighter and the window controls are 10 px. Narrow tabs
+keep an ellipsis beside the cross. The terminal, its font and padding are
+unchanged from 0.15.0.
+
 ## What's new in 0.15.0
 
 Glass brings the tabs and terminal onto one surface. The active tab has a
