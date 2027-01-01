@@ -1,6 +1,6 @@
 # State
 
-> 2026-12-28. Evidence: `docs/history.md`. Budget: 10 KB.
+> 2027-01-01. Evidence: `docs/history.md`. Budget: 10 KB.
 
 ## Goal
 
@@ -8,8 +8,9 @@
 
 ## Now
 
-- G1–G9 готовы, включая микроанимации 120 мс. Далее G10 (обои и DPI),
-  G11 (0.15.0).
+- G1–G9 готовы. [G10](history.md#g10--визуальная-приёмка-2027-01-01):
+  на `bf05ad6` проверены окна (100% DPI), композиция и CPU.
+  Осталось окно при 125/150/200% на отдельном дисплее/VM; затем G11 (0.15.0).
 - [Планы](plans/README.md); агент — `tking-agent/docs/plans`.
 - Не коммитить: `tking-agent/docs_alias/`, `tking/.tmp-agent/`, `tking/.omo/`.
 
@@ -17,42 +18,34 @@
 
 ### Window and desktop
 
-- Анимации: `Motion`/`Fade` в `app.rs`, 120 мс ease-out, кадр 16 мс через
-  `about_to_wait`; в покое дедлайна нет. UI берёт `HeaderMotion` и
-  `PaneView.scrollbar{,_hover}: f32`, hit-test мгновенный; плавающая панель
-  скрывает полосу без фейда, `animations = false` — скачок.
-- Frameless: 5 px resize band, drag, double-click maximize; DWM shadow:
-  `DwmExtendFrameIntoClientArea` (1 px). ADR 0031: no GDI redirection bitmap
-  (stale resize rect); system backdrop only, no `DwmEnableBlurBehindWindow`.
-  `drag_window()` emits fake `CursorMoved(0,0)` → `ignore_origin_cursor`,
-  or next click starts `NorthWest` resize. Quick window: `Window::set_visible`,
-  not `ShowWindow` (winit caches `VISIBLE`). Clean exit only saves state
-  (`WM_CLOSE`); build with `-p tking-app`.
+- `Motion`/`Fade`: 120 мс, кадр 16 мс через `about_to_wait`, в покое
+  без дедлайна. Hit-test мгновенный; плавающая панель скрывает полосу
+  без фейда, `animations = false` — скачок.
+- Frameless: resize 5 px, тень DWM — `DwmExtendFrameIntoClientArea` 1 px.
+  ADR 0031: только системный backdrop, без GDI redirection bitmap.
+  Ложный `CursorMoved(0,0)` после `drag_window()` → `ignore_origin_cursor`.
+  Quick window: `Window::set_visible`, не `ShowWindow` (winit кэширует
+  `VISIBLE`). Сохранение состояния только при чистом выходе (`WM_CLOSE`).
 
 ### Panes, rendering, search
 
-- Floating pane (ADR 0024): `SplitTree::rects` gives the sibling the whole
-  area, the floating pane its split side, sorted last; `PaneView.overlay`
-  fills it.
-- ConPTY keeps its own buffer: `spawn_surface` sets
-  `Session::set_resize_pull_scrollback(false)` (growing appends blank rows).
-- `HashMap<PaneId, Surface>`: frames from `iter_mut()` filtered by visible
-  rects; keys/wheel/selection go to the focused pane. `close_surface`
-  closes pane/tab/window; live child → close dialog, exited keeps pane
-  `(exited)`. Закрытие не ждёт процессы: `Reaper` (`pty.kill()`+`drop`,
-  `agent.kill()`+`wait()`); `Surface.closed` → `pump_output` дренирует до
-  EOF без пересылки; `shutdown` → `reaper.drain()`.
-  Shared glyph atlas: overflow rebuilds the frame or UVs go stale.
-- Scenes: base solids, base glyphs, overlays (`begin_overlay` for find
-  bar/scrollbar/suggestions). `suggestion_popup_layout` keeps hints clear
-  of search and input; an invisible popup does not capture shell keys.
-  `Search` lives on the UI thread; convert
-  `GhosttySelection` to viewport at once; `search_set` never under a render
-  borrow. Clipboard callbacks run inside `vt_write`: reply once, no
-  re-entry. OSC 8/URLs untrusted: cap length, allow `http`/`https`/`mailto`.
-- Highlight: ANSI kept at contrast ≥ 4.5:1 else selection fg/white/black;
-  search 1 soft cursor tint, 2 selection + cursor box; `cursor-text` for
-  block cursor glyph; stroke 2 logical px.
+- Floating pane (ADR 0024): `SplitTree::rects` gives its sibling the whole
+  area and sorts the split-side overlay last; `PaneView.overlay` fills it.
+- ConPTY owns scrollback: `spawn_surface` calls
+  `Session::set_resize_pull_scrollback(false)`; growth adds blank rows.
+- `HashMap<PaneId, Surface>`: `iter_mut()` renders visible rects; input
+  goes to focus. `close_surface`: pane/tab/window, prompt for live child,
+  keep dead pane `(exited)`. `Reaper`: `pty.kill()`+`drop`, `agent.kill()`+
+  `wait()`. `Surface.closed` → drain to EOF; `shutdown` → `reaper.drain()`.
+  Glyph atlas overflow rebuilds frame to refresh UVs.
+- `begin_overlay` layers find/scrollbar/suggestions over base solids and
+  glyphs. `suggestion_popup_layout` avoids search/input; a hidden popup
+  leaves keys to the shell. UI-thread `Search`: convert `GhosttySelection`
+  to viewport immediately; no `search_set` under render borrow.
+  Clipboard in `vt_write`: reply once, no re-entry. Cap untrusted OSC 8
+  URLs; allow `http`/`https`/`mailto`.
+- ANSI contrast ≥ 4.5:1 else selection fg/white/black. Search: tint, or
+  selection + cursor box. Block glyph: `cursor-text`; stroke 2 logical px.
 
 ### Input and vt
 
