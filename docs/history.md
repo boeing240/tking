@@ -4363,3 +4363,53 @@ release-сборка предыдущей проверки (с `bf05ad6` изм�
 Независимое ревью одобрило исправление. Единственное замечание к M21
 касалось старых снимков до правок. Повторное ревью новых снимков —
 APPROVE (`.omo/evidence/G10-gate-review.md`, локально). G11 на паузе.
+
+### M21 — релиз 0.15.0, 2027-01-01
+
+Кандидат `6a1564e` (`chore(release): prepare 0.15.0`) в `origin/main`:
+версия 0.15.0 во всех 9 пакетах, README с разделом «What's new in 0.15.0»
+и снимками `assets/glass-tabs.png`/`glass-split.png`, `xtask package`
+кладёт снимки в ZIP рядом с README. Ревью кода — APPROVE без блокеров
+(`.omo/evidence/G11-code-review.md`, локально).
+
+Приёмка на этом ПК (решение пользователя вместо VM; результаты ниже —
+локальные, не VM):
+
+- `cargo fmt --all --check` — 0.
+- `cargo clippy --workspace --all-targets -- -D warnings` — 0;
+  `cargo clippy -p tking-app --all-targets --features vm-tests -- -D warnings`
+  — 0.
+- `cargo test --workspace` без `TKING_SHELL_INTEGRATION` — 0 failed
+  (лог `.omo/g11/workspace-tests.log`).
+- `cargo test -p tking-app --features vm-tests --test vm` — 4 passed,
+  0 failed, 2.83 с (100% DPI).
+- `cargo test -p tking-app --lib -- --ignored agent_tests::` — 1 passed,
+  2.60 с (QA-профиль `%TEMP%\tking-agent-qa\appdata`, agent 0.11.2,
+  `TKING_AGENT_DEBUG`, `TKING_AGENT_KEY_OPENAI=qa-dummy-key`).
+- CI на `6a1564e` (run 53150746921) — success.
+- `cargo xtask package` и `cargo xtask setup` с того же коммита. ZIP
+  распакован в `%TEMP%`: `tking.exe --version` — `tking 0.15.0`,
+  `tking-gui.exe` в изолированном профиле открыл окно 852×540 и закрылся
+  с кодом 0 (кадр `.omo/g11/zip-window.png`); в архиве README,
+  `assets/glass-*.png`, лицензия.
+- Установщик `dist/tking-setup-0.15.0.exe` — `--silent --dir=...
+  --no-shortcut`: файлы на месте, Uninstall 0.15.0 и запись в PATH
+  указывают на temp-каталог; `tking.exe --version` — 0.15.0;
+  `uninstall.exe --uninstall --silent --dir=...` удалил каталог, ключ и
+  запись PATH (длина вернулась к 495). Потом восстановлены ключ
+  `HKCU\...\Uninstall\tking` (0.14.5) и PATH из бэкапа побайтно; хеш
+  пользовательского `tking-gui.exe` (`C9EA79C1…`) и ярлык не изменились.
+
+Выпуск (ADR 0030): `workflow_dispatch publish=false` на `main` (run
+53151404272) создал черновик `v0.15.0` с тремя ассетами; ассеты черновика
+скачаны и сверены — SHA256SUMS совпал, ZIP с README и снимками,
+`tking.exe --version` — 0.15.0. `workflow_dispatch publish=true` (run
+53152122526) опубликовал тот же черновик без пересборки. Релиз
+https://github.com/boeing240/tking/releases/tag/v0.15.0, тег `v0.15.0` →
+`6a1564e`. Дайджесты опубликованных ассетов совпали с проверенными: ZIP
+`02012076a64d8f646514af142a179b9938a398286cdeb895313c82da40359d02`,
+установщик
+`fd39f566031c73e8187999a535548cbc649d1920354562f99e17a7fdb840d1e5`,
+SHA256SUMS `3ed9e1faba1e9303c3b5ac930947e050601bb2459e6fd09673cbde782a5edeb2`.
+
+200% DPI недоступно (список Windows до 175%) — записано в G10.
