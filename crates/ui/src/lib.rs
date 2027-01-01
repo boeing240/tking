@@ -2130,7 +2130,15 @@ fn push_caption(
     match button {
         CaptionButton::Minimize => {
             let middle = (top + bottom) / 2.0;
-            push_line(scene, left, middle, right, middle, stroke, color);
+            push_line(
+                scene,
+                left - stroke / 2.0,
+                middle,
+                right + stroke / 2.0,
+                middle,
+                stroke,
+                color,
+            );
         }
         CaptionButton::Maximize if maximized => {
             let offset = (size * 0.2).round().max(1.0);
